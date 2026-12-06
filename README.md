@@ -1,8 +1,8 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# TSE
+# Effect Lang
 
-TSE is a language that compiles to TypeScript with [Effect](https://effect.website) 4. It keeps TypeScript's
+Effect Lang is a language that compiles to TypeScript with [Effect](https://effect.website) 4. It keeps TypeScript's
 expressions, types and npm packages, and replaces the generators, `pipe` chains and class boilerplate of Effect code
 with keywords.
 
@@ -21,9 +21,9 @@ fn greeting(id: string) {
 
 TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`.
 
-TSE is an unofficial prototype and a proposal to the Effect team. It is not affiliated with or endorsed by Effect.
-Source files use the `.effect` extension to show what an official format could look like; the idea and the extension
-are theirs to take.
+Effect Lang is an unofficial prototype and a proposal to the Effect team. It is not affiliated with or endorsed by
+Effect. Source files use the `.effect` extension to show what an official format could look like; the idea and the
+extension are theirs to take.
 
 ## Status
 
@@ -56,16 +56,16 @@ The packages are not published, so this works inside the repository's workspace,
 1. Type-check with TypeScript 7.1: add the content mapper to `tsconfig.json` and run `tsc --runExternalCode`.
 
    ```json
-   "contentMappers": [{ "package": "@tse-lang/content-mapper", "extensions": [".effect"] }]
+   "contentMappers": [{ "package": "@effect-lang/content-mapper", "extensions": [".effect"] }]
    ```
 
 2. Compile with Vite+, Vite or Vitest: add the plugin to `vite.config.ts`. For `vp pack`, list it under `pack.plugins`
    as well.
 
    ```ts
-   import tse from "@tse-lang/vite-plugin";
+   import effectLang from "@effect-lang/vite-plugin";
 
-   export default defineConfig({ plugins: [tse()] });
+   export default defineConfig({ plugins: [effectLang()] });
    ```
 
 3. Edit: in VS Code, install the `.vsix` that `just vscode` builds, next to the TypeScript 7 extension. In Zed,

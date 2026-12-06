@@ -1,6 +1,6 @@
 # Architecture
 
-This document is for people who change the TSE compiler or its tools. The language itself is described in the
+This document is for people who change the Effect Lang compiler or its tools. The language itself is described in the
 [language reference](language.md).
 
 TypeScript integration targets TypeScript 7.1 content mappers only. Earlier TypeScript versions are out of scope.
@@ -9,10 +9,10 @@ TypeScript integration targets TypeScript 7.1 content mappers only. Earlier Type
 
 ```
 crates/
-  tse_compiler/    the language: scanner, parser, lowering to TypeScript, span map, formatter
-  tse_mapper/      the content mapper protocol: one JSON-RPC request in, one response out
-  tse_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers
-  tse_cli/         `tse emit` and `tse fmt`
+  effect_lang_compiler/    the language: scanner, parser, lowering to TypeScript, span map, formatter
+  effect_lang_mapper/      the content mapper protocol: one JSON-RPC request in, one response out
+  effect_lang_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers
+  effect_lang_cli/         `effect-lang emit` and `effect-lang fmt`
 packages/
   wasm/            the compiler built by `just wasm` (generated, not committed)
   content-mapper/  the process TypeScript starts; it only frames messages for `handle`
@@ -20,12 +20,12 @@ packages/
 editors/
   vscode/          language id, TextMate grammar, content mapper registration
   zed/             language definition and the TypeScript 7 language server
-  tree-sitter-tse/ the grammar for Zed, extending tree-sitter-typescript
+  tree-sitter-effect/ the grammar for Zed, extending tree-sitter-typescript
 examples/library/  a library built from `.effect` files
 tests/             fixtures type-checked by `tsc` and run by Vitest
 ```
 
-All language logic is in `tse_compiler`, which has no dependencies. Everything else is an adapter. The compiler runs as
+All language logic is in `effect_lang_compiler`, which has no dependencies. Everything else is an adapter. The compiler runs as
 WebAssembly in both JavaScript hosts, so one artifact serves every platform.
 
 ## How TypeScript 7.1 sees `.effect` files
@@ -95,7 +95,7 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 `just test` runs all of them; CI runs the same recipes.
 
 - **Rust tests** cover the scanner, parser, span map, protocol, formatter, and the constructs the compiler rejects
-  (`crates/tse_compiler/tests/diagnostics.rs`). One test checks that formatting changes only whitespace in the
+  (`crates/effect_lang_compiler/tests/diagnostics.rs`). One test checks that formatting changes only whitespace in the
   generated code.
 - **Type fixtures.** `tests/fixtures` must type-check through the content mapper with no errors.
   `tests/type-errors` holds deliberate mistakes; `tests/type-errors.test.ts` asserts the line and column of each.
@@ -113,4 +113,4 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 - **Zed needs the grammar repository.** `editors/zed/extension.toml` points at a commit of this repository. While the
   repository is private, use a `file://` URL for local development.
 - **The formatter only changes whitespace.** It does not break long lines or join short ones.
-- **Generated code is readable but not pretty.** `tse emit` shows it as is.
+- **Generated code is readable but not pretty.** `effect-lang emit` shows it as is.

@@ -1,11 +1,11 @@
-import tse from "@tse-lang/vite-plugin";
+import effectLang from "@effect-lang/vite-plugin";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
-  plugins: [tse()],
+  plugins: [effectLang()],
   pack: {
     entry: ["src/index.ts"],
-    plugins: [tse()],
+    plugins: [effectLang()],
     dts: false,
     sourcemap: true,
   },

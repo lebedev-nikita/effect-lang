@@ -1,0 +1,45 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "scopeName": "source.effect.keywords",
+  "injectionSelector": "L:source.effect -comment -string",
+  "patterns": [
+    {
+      "comment": "Declarations",
+      "match": "\\b(struct|enum|error|service|layer)\\s+([A-Za-z_$][\\w$]*)",
+      "captures": {
+        "1": { "name": "storage.type.effect" },
+        "2": { "name": "entity.name.type.effect" }
+      }
+    },
+    {
+      "comment": "fn declarations and expressions",
+      "match": "\\b(fn)\\b(?:\\s+([A-Za-z_$][\\w$]*))?",
+      "captures": {
+        "1": { "name": "storage.type.function.effect" },
+        "2": { "name": "entity.name.function.effect" }
+      }
+    },
+    {
+      "comment": "Keywords",
+      "match": "\\b(match|scope|defer|release|par|panic|throws|uses|where|is|not)\\b",
+      "name": "keyword.control.effect"
+    },
+    {
+      "comment": "await.signal",
+      "match": "\\bawait\\.signal\\b",
+      "name": "variable.language.effect"
+    },
+    {
+      "comment": "Enum variants: .Name",
+      "match": "(?<![\\w$)\\]])\\.([A-Z][\\w$]*)",
+      "captures": {
+        "1": { "name": "entity.name.type.enum.effect" }
+      }
+    },
+    {
+      "comment": "Postfix ! runs an effect",
+      "match": "(?<=[\\w$)\\]`])!(?!=)",
+      "name": "keyword.operator.run.effect"
+    }
+  ]
+}

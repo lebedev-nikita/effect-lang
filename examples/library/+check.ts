@@ -1,7 +1,7 @@
 // Imports the built library the way a consumer would and checks one success and one failure.
 import { Effect, Exit } from "effect";
 
-import { Empty, greet } from "tse-example-library";
+import { Empty, greet } from "effect-lang-example-library";
 
 const ok = await Effect.runPromise(greet("Ann"));
 const failed = await Effect.runPromiseExit(greet(""));

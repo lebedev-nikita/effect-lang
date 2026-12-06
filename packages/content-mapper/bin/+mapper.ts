@@ -3,7 +3,7 @@
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { handle } = require("@tse-lang/wasm") as { handle: (message: string) => string };
+const { handle } = require("@effect-lang/wasm") as { handle: (message: string) => string };
 
 let buffer = Buffer.alloc(0);
 
@@ -20,7 +20,7 @@ process.stdin.on("data", (chunk: Buffer) => {
     if (headerEnd === -1) return;
     const match = /Content-Length:\s*(\d+)/i.exec(buffer.subarray(0, headerEnd).toString("ascii"));
     if (match === null) {
-      process.stderr.write("tse content mapper: missing Content-Length header\n");
+      process.stderr.write("effect-lang content mapper: missing Content-Length header\n");
       process.exit(1);
     }
     const length = Number(match[1]);

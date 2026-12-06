@@ -3,11 +3,11 @@
 
 use zed_extension_api::{self as zed, LanguageServerId, Result, Worktree, serde_json};
 
-struct Tse;
+struct EffectLang;
 
-impl zed::Extension for Tse {
+impl zed::Extension for EffectLang {
     fn new() -> Self {
-        Tse
+        EffectLang
     }
 
     fn language_server_command(&mut self, _id: &LanguageServerId, worktree: &Worktree) -> Result<zed::Command> {
@@ -29,4 +29,4 @@ impl zed::Extension for Tse {
     }
 }
 
-zed::register_extension!(Tse);
+zed::register_extension!(EffectLang);

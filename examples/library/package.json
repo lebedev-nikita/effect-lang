@@ -1,5 +1,5 @@
 {
-  "name": "tse-example-library",
+  "name": "effect-lang-example-library",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -17,10 +17,10 @@
     "effect": "^4.2.0"
   },
   "devDependencies": {
-    "@tse-lang/content-mapper": "workspace:*",
-    "@tse-lang/vite-plugin": "workspace:*",
+    "@effect-lang/content-mapper": "workspace:*",
+    "@effect-lang/vite-plugin": "workspace:*",
     "typescript": "7.1.1-rc",
     "vite-plus": "1.6.0",
-    "tse-example-library": "workspace:*"
+    "effect-lang-example-library": "workspace:*"
   }
 }

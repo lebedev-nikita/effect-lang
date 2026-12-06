@@ -6,15 +6,15 @@
   "workspaces": [
     "packages/*",
     "editors/vscode",
-    "editors/tree-sitter-tse",
+    "editors/tree-sitter-effect",
     "examples/*"
   ],
   "scripts": {
     "prepare": "skills-npm --agents claude-code,fx,pi --yes"
   },
   "devDependencies": {
-    "@tse-lang/content-mapper": "workspace:*",
-    "@tse-lang/vite-plugin": "workspace:*",
+    "@effect-lang/content-mapper": "workspace:*",
+    "@effect-lang/vite-plugin": "workspace:*",
     "@types/node": "^24.19.2",
     "effect": "^4.2.0",
     "skills-npm": "^4.2.0",

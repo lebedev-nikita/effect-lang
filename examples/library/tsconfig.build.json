@@ -14,7 +14,7 @@
   "include": ["src"],
   "contentMappers": [
     {
-      "package": "@tse-lang/content-mapper",
+      "package": "@effect-lang/content-mapper",
       "extensions": [".effect"],
       "outputExtensions": { ".effect": ".js" }
     }

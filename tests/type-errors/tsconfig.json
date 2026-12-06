@@ -1,5 +1,5 @@
 {
   "extends": "../tsconfig.json",
   "include": ["*.effect"],
-  "contentMappers": [{ "package": "@tse-lang/content-mapper", "extensions": [".effect"] }]
+  "contentMappers": [{ "package": "@effect-lang/content-mapper", "extensions": [".effect"] }]
 }

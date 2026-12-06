@@ -1,0 +1,9 @@
+[package]
+name = "effect_lang_compiler"
+description = "Compiles Effect Lang source to TypeScript with Effect, with a map back to the source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

@@ -1,6 +1,6 @@
-# TSE language reference
+# Effect Lang language reference
 
-TSE is a language that compiles to TypeScript using [Effect](https://effect.website) 4. It keeps TypeScript's
+Effect Lang is a language that compiles to TypeScript using [Effect](https://effect.website) 4. It keeps TypeScript's
 expressions, types and npm interop, and replaces the generator, `pipe` and class boilerplate of Effect code with
 keywords.
 
@@ -45,19 +45,19 @@ Most examples below are fragments that use names declared elsewhere.
 
 ## How it works
 
-The compiler is purely syntactic. It rewrites TSE into TypeScript without knowing any types, and `tsc` checks the
+The compiler is purely syntactic. It rewrites Effect Lang into TypeScript without knowing any types, and `tsc` checks the
 result. Consequences that shape the language:
 
 - Types of results, errors and dependencies are inferred by TypeScript, as in hand-written Effect code.
 - Running an effect is always marked in the source (`!`), because the compiler cannot tell an effect from a value.
-- A missing `match` arm or a non-boolean condition is reported by `tsc`, not by the TSE compiler.
+- A missing `match` arm or a non-boolean condition is reported by `tsc`, not by the Effect Lang compiler.
 
 ## Relationship to TypeScript
 
 Expressions, types, imports and exports, destructuring, template literals, `interface`, `type`, arrow functions and
-`function` declarations use TypeScript syntax. `export` works on every TSE declaration. The differences:
+`function` declarations use TypeScript syntax. `export` works on every Effect Lang declaration. The differences:
 
-| TypeScript | TSE |
+| TypeScript | Effect Lang |
 |---|---|
 | `===`, `!==` | `==`, `!=` with the same strict meaning. `===` and `!==` are syntax errors. |
 | `cond ? a : b` | `if (cond) { a } else { b }` |
@@ -614,7 +614,7 @@ classes and schemas.
 
 ## What the compiler emits
 
-| TSE | TypeScript with Effect 4 |
+| Effect Lang | TypeScript with Effect 4 |
 |---|---|
 | `fn f(a) { … }` | `const f = Effect.fn("f")(function*(a) { … })` |
 | `fn (a) { … }` | `Effect.fnUntraced(function*(a) { … })` |
@@ -653,7 +653,7 @@ through a marker object that the enclosing function checks.
 
 ## End-to-end example
 
-`tse emit` prints this for the example at the top of this document:
+`effect-lang emit` prints this for the example at the top of this document:
 
 ```ts
 import * as $Context from "effect/Context"

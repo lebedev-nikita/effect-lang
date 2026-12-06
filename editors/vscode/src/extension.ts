@@ -9,7 +9,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const typescript = vscode.extensions.getExtension<ExtensionAPI>(TYPESCRIPT_EXTENSION);
   if (typescript === undefined) {
     void vscode.window.showWarningMessage(
-      `TSE needs the TypeScript 7 extension (${TYPESCRIPT_EXTENSION}) for type checking.`,
+      `Effect Lang needs the TypeScript 7 extension (${TYPESCRIPT_EXTENSION}) for type checking.`,
     );
     return;
   }

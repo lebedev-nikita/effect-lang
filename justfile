@@ -10,12 +10,12 @@ install:
 
 # Build the compiler to WebAssembly for the content mapper and the Vite plugin.
 wasm:
-    cargo build -p tse_wasm --target wasm32-unknown-unknown --release
-    mise x -- wasm-bindgen --target nodejs --out-dir packages/wasm/dist target/wasm32-unknown-unknown/release/tse_wasm.wasm
+    cargo build -p effect_lang_wasm --target wasm32-unknown-unknown --release
+    mise x -- wasm-bindgen --target nodejs --out-dir packages/wasm/dist target/wasm32-unknown-unknown/release/effect_lang_wasm.wasm
 
 # Print the TypeScript generated for a .effect file.
 emit file *args:
-    cargo run -q -p tse_cli -- emit {{ file }} {{ args }}
+    cargo run -q -p effect_lang_cli -- emit {{ file }} {{ args }}
 
 # Type-check the test fixtures through the content mapper.
 typecheck: install wasm
@@ -27,14 +27,14 @@ test: wasm install
     vp exec tsc -p tests --runExternalCode --pretty false
     vp test
 
-# Regenerate the tree-sitter parser after changing editors/tree-sitter-tse/grammar.js.
+# Regenerate the tree-sitter parser after changing editors/tree-sitter-effect/grammar.js.
 grammar: install
-    cd editors/tree-sitter-tse && ./node_modules/.bin/tree-sitter generate
+    cd editors/tree-sitter-effect && ./node_modules/.bin/tree-sitter generate
 
 # Check that the grammar parses every fixture without errors.
 [script("bash", "-euo", "pipefail")]
 grammar-test: install
-    cd editors/tree-sitter-tse
+    cd editors/tree-sitter-effect
     status=0
     for f in ../../tests/fixtures/*.effect ../../tests/type-errors/*.effect; do
       if ./node_modules/.bin/tree-sitter parse "$f" | grep -qE "ERROR|MISSING"; then
@@ -57,11 +57,11 @@ example: install wasm
 
 # Format .effect files in place.
 fmt:
-    cargo run -q -p tse_cli -- fmt tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
+    cargo run -q -p effect_lang_cli -- fmt tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
     cargo fmt --all
 
 # Check formatting, lints and types.
 check: install
-    cargo run -q -p tse_cli -- fmt --check tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
+    cargo run -q -p effect_lang_cli -- fmt --check tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
     cargo fmt --all --check
     cargo clippy --workspace -- -D warnings

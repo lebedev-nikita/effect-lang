@@ -18,7 +18,7 @@ interface CompileResult {
 }
 
 const require = createRequire(import.meta.url);
-const wasm = require("@tse-lang/wasm") as {
+const wasm = require("@effect-lang/wasm") as {
   compile(source: string, fileName: string, keyBase: string): string;
 };
 
@@ -26,10 +26,10 @@ const wasm = require("@tse-lang/wasm") as {
 const keyBase = (root: string, file: string): string =>
   relative(root, file).replace(/\.effect$/, "").split(sep).join("/");
 
-export default function tse(): Plugin {
+export default function effectLang(): Plugin {
   let root = process.cwd();
   return {
-    name: "tse",
+    name: "effect-lang",
     enforce: "pre",
     configResolved(config) {
       root = config.root;
@@ -42,7 +42,7 @@ export default function tse(): Plugin {
       if (first !== undefined) {
         const more = result.diagnostics.length > 1 ? ` (and ${result.diagnostics.length - 1} more)` : "";
         this.error({
-          message: `tse${first.code}: ${first.message}${more}`,
+          message: `effect${first.code}: ${first.message}${more}`,
           id: file,
           loc: { file, line: first.line, column: first.column },
         });

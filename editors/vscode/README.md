@@ -1,7 +1,7 @@
-# TSE for VS Code
+# Effect Lang for VS Code
 
 Highlights `.effect` files and lets the TypeScript 7 language server type-check them through the
-TSE content mapper.
+Effect Lang content mapper.
 
 Requirements:
 
@@ -9,7 +9,7 @@ Requirements:
 - A trusted workspace whose `tsconfig.json` lists the content mapper:
 
   ```json
-  "contentMappers": [{ "package": "@tse-lang/content-mapper", "extensions": [".effect"] }]
+  "contentMappers": [{ "package": "@effect-lang/content-mapper", "extensions": [".effect"] }]
   ```
 
 VS Code asks for permission to run the content mapper the first time.
