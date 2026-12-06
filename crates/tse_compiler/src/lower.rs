@@ -168,6 +168,9 @@ pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Di
     l.analyze(module);
     let body = l.stmt_list(&module.stmts, 0, src.len() as u32, Target::Discard);
     let mut out = l.prelude();
+    if !out.is_empty() && !src.starts_with('\n') {
+        out.push_text("\n");
+    }
     out.push(body);
     out.push_text("\nexport {}\n");
     (out, l.diags)
@@ -1363,6 +1366,18 @@ impl<'a> Lowerer<'a> {
             let run = Code::text("yield* ").with(gen_c);
             return self.apply_target(run, target);
         }
+        let (mut c, k) = self.run_wrapped(gen_c, esc);
+        if *target != Target::Discard {
+            let v = self.apply_target(Code::text(format!("{k}.$v")), target);
+            c.push_text(self.nl());
+            c.push(v);
+        }
+        c
+    }
+
+    /// Runs a wrapped nested generator into a temporary and leaves the enclosing code where it
+    /// returned, broke or continued. Returns the statements and the temporary.
+    fn run_wrapped(&mut self, gen_c: Code, esc: Escapes) -> (Code, String) {
         let k = self.temp();
         let nl = self.nl();
         let mut c = Code::text(format!("const {k} = yield* ")).with(gen_c);
@@ -1381,12 +1396,7 @@ impl<'a> Lowerer<'a> {
             c.push_text(format!("{nl}if (\"$c\" in {k}) "));
             c.push(b);
         }
-        if *target != Target::Discard {
-            let v = self.apply_target(Code::text(format!("{k}.$v")), target);
-            c.push_text(nl);
-            c.push(v);
-        }
-        c
+        (c, k)
     }
 
     /// The expression form of a nested generator's result.
@@ -1394,11 +1404,9 @@ impl<'a> Lowerer<'a> {
         if !wrap {
             return Code::text("(yield* ").with(gen_c).with_text(")");
         }
-        let t = self.temp();
-        self.push_pre(Code::text(format!("let {t}")));
-        let code = self.finish_gen(gen_c, wrap, esc, &Target::Assign(t.clone()));
-        self.push_pre(code);
-        Code::text(t)
+        let (c, k) = self.run_wrapped(gen_c, esc);
+        self.push_pre(c);
+        Code::text(format!("{k}.$v"))
     }
 
     /// The statements of `block` as a nested generator, between `prefix` and `suffix`.
@@ -1713,7 +1721,11 @@ impl<'a> Lowerer<'a> {
             match &c.kind {
                 CatchKind::Tags(pats) => {
                     self.used.predicate = true;
-                    handler.push_text(format!("\n{inner}{}if (", if first { "" } else { "else " }));
+                    handler.push_text(if first {
+                        format!("\n{inner}if (")
+                    } else {
+                        " else if (".to_string()
+                    });
                     for (j, p) in pats.iter().enumerate() {
                         if let Pat::Variant { var, .. } = p {
                             if j > 0 {
@@ -1733,22 +1745,30 @@ impl<'a> Lowerer<'a> {
                 }
                 CatchKind::All(name) => {
                     has_all = true;
-                    handler.push_text(format!("\n{inner}{}{{", if first { "" } else { "else " }));
+                    handler.push_text(if first {
+                        format!("\n{inner}{{")
+                    } else {
+                        " else {".to_string()
+                    });
                     handler.push_text(format!("\n{inner}  const "));
                     handler.push_src(*name);
                     handler.push_text(" = $e;");
                 }
             }
-            handler.push(arm);
+            handler.push_text(format!("\n{inner}  "));
+            handler.push(arm.trimmed(self.src));
             handler.push_text(format!("\n{inner}}}"));
             first = false;
         }
         if !has_all {
             let fail = self.effect("fail");
-            handler.push_text(format!(
-                "\n{inner}{}return yield* {fail}($e)",
-                if first { "" } else { "else " }
-            ));
+            if first {
+                handler.push_text(format!("\n{inner}return yield* {fail}($e)"));
+            } else {
+                handler.push_text(format!(
+                    " else {{\n{inner}  return yield* {fail}($e)\n{inner}}}"
+                ));
+            }
         }
         self.indent = saved;
         handler.push_text(format!("{}}})))", self.nl()));

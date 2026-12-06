@@ -4,9 +4,8 @@ TSE is a language that compiles to TypeScript using [Effect](https://effect.webs
 expressions, types and npm interop, and replaces the generator, `pipe` and class boilerplate of Effect code with
 keywords.
 
-Source files use the `.effect` extension. Nothing in this document is implemented yet; see the
-[implementation plan](implementation-plan.md). Every construct below was checked by writing its TypeScript output by
-hand and compiling it with `typescript@7.1.1-rc` against `effect@4.2.0`.
+Source files use the `.effect` extension. The compiler, its tools and the editor support are described in
+[architecture](architecture.md). The generated code targets `effect@4.2` and is checked with `typescript@7.1.1-rc`.
 
 ```ts
 error NotFound { id: string }
@@ -645,7 +644,7 @@ classes and schemas.
 | `x is .T` | `x._tag === "T"` |
 | `.T({ a })`, `.T()` | `{ _tag: "T", a }`, `{ _tag: "T" }` |
 | `E.T()` | A constructor function generated for each variant of `E` |
-| `match` | `switch` with an `absurd` default |
+| `match` | An `if` chain that ends in an `absurd` check |
 | `if … else` or `match` as a value | Statements that assign a temporary |
 | A condition | The condition, plus never-executed `satisfies boolean` checks for it and for each operand of `!`, `&&`, `\|\|` |
 
@@ -654,63 +653,53 @@ through a marker object that the enclosing function checks.
 
 ## End-to-end example
 
-The example at the top of this document compiles to:
+`tse emit` prints this for the example at the top of this document:
 
 ```ts
 import * as $Context from "effect/Context"
 import * as $Effect from "effect/Effect"
 import * as $Layer from "effect/Layer"
+import * as $Predicate from "effect/Predicate"
 import * as $Schema from "effect/Schema"
-
-const $skip: boolean = true
 
 class NotFound extends $Schema.TaggedError<NotFound>()("NotFound", { id: $Schema.String }) {
   static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(NotFound))(input)
   static encode = (value: NotFound) => $Schema.encodeEffect($Schema.toCodecJson(NotFound))(value)
 }
 
-class User extends $Schema.Class<User>("User")({
-  id: $Schema.String,
-  name: $Schema.String,
-  role: $Schema.Literals(["admin", "member"])
-}) {
+class User extends $Schema.Class<User>("User")({ id: $Schema.String, name: $Schema.String, role: $Schema.Literals(["admin", "member"]) }) {
   static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(User))(input)
   static encode = (value: User) => $Schema.encodeEffect($Schema.toCodecJson(User))(value)
 }
 
 class Users extends $Context.Service<Users, {
-  find(id: string): $Effect.Effect<User, NotFound>
+  find(id: string): $Effect.Effect<User, NotFound, never>
 }>()("Users") {
   static find = (id: string) => Users.use(($s) => $s.find(id))
 }
 
 const UsersMemory = $Layer.effect(Users, $Effect.gen(function*() {
   const users = new Map([["1", new User({ id: "1", name: "Ann", role: "admin" })]])
-  return Users.of({
-    find: $Effect.fn("Users.find")(function*(id) {
-      const user = users.get(id)
-      $skip || ((user === undefined) satisfies boolean)
-      if (user === undefined) { return yield* $Effect.fail(new NotFound({ id })) }
-      return user
-    })
+
+  const find: Users["Service"]["find"] = $Effect.fn("Users.find")(function*(id) {
+    const user = users.get(id)
+    if (user === undefined) { return yield* $Effect.fail(new NotFound({ id })) }
+    return user
   })
+
+  return Users.of({ find })
 }))
 
 const greeting = $Effect.fn("greeting")(function*(id: string) {
-  const $1 = yield* $Effect.gen(function*() {
-    return { $value: yield* Users.find(id) }
-  }).pipe($Effect.catchTags({
-    NotFound: () => $Effect.gen(function*() {
-      return { $return: "hello, stranger" }
-    })
-  }))
-  if ("$return" in $1) return $1.$return
-  const user = $1.$value
-  $skip || ((user.role === "admin") satisfies boolean)
-  if (user.role === "admin") {
-    return `hello, admin ${user.name}`
-  } else {
-    return `hello, ${user.name}`
-  }
+  const $1 = yield* $Effect.gen(function*() { return { $v: yield* Users.find(id) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    if ($Predicate.isTagged($e, "NotFound")) {
+      return { $r: "hello, stranger" }
+    } else {
+      return yield* $Effect.fail($e)
+    }
+  })))
+  if ("$r" in $1) return $1.$r
+  const user = $1.$v
+  if (user.role === "admin") { return `hello, admin ${user.name}` } else { return `hello, ${user.name}` }
 })
 ```

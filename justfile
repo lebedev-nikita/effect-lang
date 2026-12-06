@@ -11,7 +11,7 @@ install:
 # Build the compiler to WebAssembly for the content mapper and the Vite plugin.
 wasm:
     cargo build -p tse_wasm --target wasm32-unknown-unknown --release
-    wasm-bindgen --target nodejs --out-dir packages/wasm/dist target/wasm32-unknown-unknown/release/tse_wasm.wasm
+    mise x -- wasm-bindgen --target nodejs --out-dir packages/wasm/dist target/wasm32-unknown-unknown/release/tse_wasm.wasm
 
 # Print the TypeScript generated for a .effect file.
 emit file *args:

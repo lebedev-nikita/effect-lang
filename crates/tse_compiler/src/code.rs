@@ -119,6 +119,49 @@ impl Code {
         self.0.is_empty()
     }
 
+    /// The same code without whitespace at its start and end.
+    pub fn trimmed(mut self, src: &str) -> Code {
+        while let Some(first) = self.0.first_mut() {
+            match first {
+                Piece::Src { start, end } => {
+                    let text = &src[*start as usize..*end as usize];
+                    *start += (text.len() - text.trim_start().len()) as u32;
+                    if start < end {
+                        break;
+                    }
+                }
+                Piece::Text(t) => {
+                    *t = t.trim_start().to_string();
+                    if !t.is_empty() {
+                        break;
+                    }
+                }
+                Piece::Mapped { .. } => break,
+            }
+            self.0.remove(0);
+        }
+        while let Some(last) = self.0.last_mut() {
+            match last {
+                Piece::Src { start, end } => {
+                    let text = &src[*start as usize..*end as usize];
+                    *end -= (text.len() - text.trim_end().len()) as u32;
+                    if start < end {
+                        break;
+                    }
+                }
+                Piece::Text(t) => {
+                    *t = t.trim_end().to_string();
+                    if !t.is_empty() {
+                        break;
+                    }
+                }
+                Piece::Mapped { .. } => break,
+            }
+            self.0.pop();
+        }
+        self
+    }
+
     /// The text this code renders to.
     pub fn render_text(&self, src: &str) -> String {
         let mut out = String::new();

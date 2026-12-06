@@ -27,8 +27,46 @@ are theirs to take.
 
 ## Status
 
-The language is designed but not implemented. There is nothing to install yet.
+The compiler, the TypeScript integration, the Vite plugin and the editor extensions work. Nothing is published yet.
+Type checking relies on content mappers from TypeScript 7.1, which is still a release candidate.
 
 - [Language reference](docs/language.md): the syntax, with examples and the TypeScript each construct compiles to.
-- [Implementation plan](docs/implementation-plan.md): the architecture, the TypeScript 7.1 content mapper integration,
-  and the order of work.
+- [Architecture](docs/architecture.md): how the compiler and its tools fit together, and what is not done.
+
+## Build
+
+You need [Rust](https://rustup.rs), [Vite+](https://viteplus.dev) and [mise](https://mise.jdx.dev), which installs
+the other pinned tools:
+
+```sh
+mise install
+rustup target add wasm32-unknown-unknown wasm32-wasip2
+just install
+just test
+```
+
+`just` lists the other recipes: `emit` prints the TypeScript generated for a file, `fmt` formats `.effect` files,
+`vscode` packages the VS Code extension, and `example` builds a library from `.effect` files.
+
+## Use in a project
+
+The packages are not published, so this works inside the repository's workspace, as in `tests/` and
+`examples/library/`.
+
+1. Type-check with TypeScript 7.1: add the content mapper to `tsconfig.json` and run `tsc --runExternalCode`.
+
+   ```json
+   "contentMappers": [{ "package": "@tse-lang/content-mapper", "extensions": [".effect"] }]
+   ```
+
+2. Compile with Vite+, Vite or Vitest: add the plugin to `vite.config.ts`. For `vp pack`, list it under `pack.plugins`
+   as well.
+
+   ```ts
+   import tse from "@tse-lang/vite-plugin";
+
+   export default defineConfig({ plugins: [tse()] });
+   ```
+
+3. Edit: in VS Code, install the `.vsix` that `just vscode` builds, next to the TypeScript 7 extension. In Zed,
+   install `editors/zed` as a dev extension. Both run the project's TypeScript 7 language server.
