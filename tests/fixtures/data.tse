@@ -1,0 +1,111 @@
+import { Schema } from "effect"
+
+export enum Payment {
+  Card { last4: string }
+  Transfer { iban: string }
+  Cash
+}
+
+export type Reason = "limit" | "fraud"
+
+export struct Order {
+  id: string
+  total: number where Schema.isGreaterThanOrEqualTo(0)
+  payment: Payment
+  tags: string[]
+  note?: string
+  createdAt: Date
+}
+
+export error Declined {
+  order: Order
+  reason: Reason
+}
+
+export type Email = string where Schema.isPattern(/^[^@\s]+@[^@\s]+$/)
+
+export struct Contact {
+  name: string where Schema.isMinLength(1), Schema.isMaxLength(20)
+  email: Email
+  balance: bigint
+  site?: URL
+}
+
+// Recursion inside one file, and a reference to a declaration further down.
+export struct Category {
+  name: string
+  children: Category[]
+  owner?: Author
+}
+
+export struct Author {
+  name: string
+  posts: Post[]
+}
+
+export struct Post {
+  title: string
+  author?: Author
+}
+
+export enum Tree {
+  Leaf { value: number }
+  Branch { left: Tree, right: Tree }
+}
+
+export const sum = (t: Tree): number => match (t) {
+  .Leaf({ value }) => value,
+  .Branch(b) => sum(b.left) + sum(b.right),
+}
+
+export const describe = (p: Payment) => match (p) {
+  .Card({ last4 }) => `card ${last4}`,
+  .Transfer(t) => `transfer to ${t.iban}`,
+  .Cash => "cash",
+}
+
+export const kind = (p: Payment) => match (p) {
+  .Card | .Transfer => "cashless",
+  .Cash => "cash",
+}
+
+export const status = (code: number) => match (code) {
+  200 | 201 => "ok",
+  404 => "missing",
+  _ => "error",
+}
+
+export const narrow = (p: Payment) => {
+  if (p is .Cash) { return "cash" }
+  if (p is not .Card) { return `transfer to ${p.iban}` }
+  `card ${p.last4}`
+}
+
+export const make = (id: string): Order => new Order({
+  id,
+  total: 10,
+  payment: .Card({ last4: "4242" }),
+  tags: [],
+  createdAt: new Date(0),
+})
+
+export const cash: Payment = .Cash()
+export const full: Payment = Payment.Transfer({ iban: "DE00" })
+export const fullCash: Payment = Payment.Cash()
+
+export fn roundTrip(order: Order) {
+  const json = Order.encode(order)!
+  const back = Order.decode(json)!
+  back
+}
+
+export fn declinedRoundTrip(e: Declined) {
+  Declined.decode(Declined.encode(e)!)!
+}
+
+export fn decodePayment(input: unknown) { Payment.decode(input)! }
+export fn decodeReason(input: unknown) { Reason.decode(input)! }
+export fn decodeContact(input: unknown) { Contact.decode(input)! }
+export fn decodeCategory(input: unknown) { Category.decode(input)! }
+export fn decodeAuthor(input: unknown) { Author.decode(input)! }
+export fn decodeTree(input: unknown) { Tree.decode(input)! }

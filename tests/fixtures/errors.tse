@@ -1,0 +1,104 @@
+import { Effect } from "effect"
+
+export error NotFound { id: string }
+export error Banned { reason: string }
+export error Timeout { after: number }
+export error Refused { reason: string }
+
+export fn find(id: string) {
+  if (id == "missing") { throw new NotFound({ id }) }
+  if (id == "banned") { throw new Banned({ reason: "spam" }) }
+  if (id == "slow") { throw new Timeout({ after: 5 }) }
+  if (id == "boom") { panic("boom") }
+  `user ${id}`
+}
+
+export fn lookup(id: string) {
+  try { find(id)! }
+    catch .NotFound { "guest" }
+    catch .Banned(e) { throw new Refused({ reason: e.reason }) }
+    catch .Timeout({ after }) {
+      const note = `timed out after ${after}`
+      note
+    }
+}
+
+export fn lookupOrNull(id: string) {
+  const user = try { find(id)! } catch e { null }
+  user
+}
+
+export fn either(id: string) {
+  try { find(id)! } catch .NotFound | .Timeout { "soft failure" }
+}
+
+export fn greeting(id: string) {
+  const user = try { find(id)! } catch .NotFound {
+    return "hello, stranger"
+  } catch .Banned | .Timeout {
+    return "go away"
+  }
+  `hello, ${user}`
+}
+
+export fn parse(text: string) {
+  const json = try JSON.parse(text)
+  json as unknown
+}
+
+export fn parseOrDefault(text: string) {
+  try {
+    const value = JSON.parse(text) as { n: number }
+    value.n
+  } catch e {
+    e._tag
+  }
+}
+
+export fn firstFound(ids: string[]) {
+  const found: string[] = []
+  for (const id of ids) {
+    try {
+      found.push(find(id)!)
+    } catch .NotFound {
+      continue
+    } catch .Banned {
+      break
+    } catch .Timeout {
+      return "timeout"
+    }
+  }
+  found.join(",")
+}
+
+const delayed = (value: string, signal?: AbortSignal) =>
+  new Promise<string>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(value), 20)
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer)
+      reject(new Error("aborted"))
+    })
+  })
+
+export const aborted: string[] = []
+
+export fn fetchValue(value: string) {
+  const result = await delayed(value, await.signal)
+  result.toUpperCase()
+}
+
+export fn fetchFailing() {
+  await Promise.reject(new Error("nope"))
+}
+
+export fn withTimeout() {
+  const signal = new AbortController().signal
+  signal.addEventListener("abort", () => aborted.push("never"))
+  fetchValue("slow").pipe(Effect.timeout("5 millis"))!
+}
+
+export fn deadline(id: string) {
+  const user = find(id)!
+  if (user.length > 100) { return "long" }
+  user
+}

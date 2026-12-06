@@ -1,0 +1,72 @@
+import { Effect, Layer, Ref } from "effect"
+
+export error NotFound { id: string }
+
+export struct User {
+  id: string
+  name: string
+}
+
+export service Log {
+  fn info(message: string)
+  fn lines(): string[]
+}
+
+export service Users {
+  fn find(id: string): User throws NotFound
+  fn rename(id: string, name: string): User throws NotFound
+  fn count(): number
+}
+
+export layer LogMemory: Log {
+  const buffer: string[] = []
+
+  fn info(message) { void buffer.push(message) }
+  fn lines() { [...buffer] }
+}
+
+export layer UsersSeeded(seed: User[]): Users {
+  const store = Ref.make(new Map(seed.map((u) => [u.id, u])))!
+  Log.info(`seeded ${seed.length}`)!
+  defer Log.info("users stopped")!
+
+  fn find(id) {
+    const users = Ref.get(store)!
+    const user = users.get(id)
+    if (user == undefined) { throw new NotFound({ id }) }
+    user
+  }
+
+  fn rename(id, name) {
+    const user = find(id)!
+    const renamed = new User({ ...user, name })
+    Ref.update(store, (m) => new Map(m).set(id, renamed))!
+    renamed
+  }
+
+  fn count() { Ref.get(store)!.size }
+}
+
+export fn renameAll(ids: string[], suffix: string) {
+  const names: string[] = []
+  for (const id of ids) {
+    const user = Users.find(id)!
+    names.push(Users.rename(id, `${user.name}${suffix}`)!.name)
+  }
+  Log.info(`renamed ${names.length}`)!
+  names
+}
+
+const seed = [new User({ id: "1", name: "Ann" }), new User({ id: "2", name: "Bob" })]
+
+export const app = UsersSeeded(seed).pipe(Layer.provideMerge(LogMemory))
+
+export fn program() {
+  const names = renameAll(["1", "2"], "!")!
+  const total = Users.count()!
+  ({ names, total })
+}
+
+export fn logLines() {
+  Log.lines()!
+}

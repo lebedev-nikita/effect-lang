@@ -1,0 +1,60 @@
+import { Effect, Exit } from "effect";
+import { expect, test } from "vite-plus/test";
+
+import * as D from "./fixtures/data.tse";
+
+const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e);
+const exit = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromiseExit(e);
+
+test("variants and match", () => {
+  expect(D.describe(D.Payment.Card({ last4: "1" }))).toBe("card 1");
+  expect(D.describe(D.full)).toBe("transfer to DE00");
+  expect(D.describe(D.cash)).toBe("cash");
+  expect(D.describe(D.fullCash)).toBe("cash");
+  expect(D.kind(D.full)).toBe("cashless");
+  expect(D.status(201)).toBe("ok");
+  expect(D.status(404)).toBe("missing");
+  expect(D.status(500)).toBe("error");
+  expect(D.narrow(D.cash)).toBe("cash");
+  expect(D.narrow(D.full)).toBe("transfer to DE00");
+  expect(D.narrow(D.Payment.Card({ last4: "9" }))).toBe("card 9");
+});
+
+test("struct with a nested enum, a date and constraints", async () => {
+  const order = D.make("o1");
+  expect(order).toBeInstanceOf(D.Order);
+  const back = await run(D.roundTrip(order));
+  expect(back).toBeInstanceOf(D.Order);
+  expect(back.createdAt).toBeInstanceOf(Date);
+  expect(back.payment).toEqual({ _tag: "Card", last4: "4242" });
+  expect(() => new D.Order({ ...order, total: -1 })).toThrow();
+});
+
+test("errors are schemas too", async () => {
+  const e = new D.Declined({ order: D.make("o2"), reason: "fraud" });
+  const back = await run(D.declinedRoundTrip(e));
+  expect(back).toBeInstanceOf(D.Declined);
+  expect(back.order).toBeInstanceOf(D.Order);
+});
+
+test("decode for enums, aliases and constrained structs", async () => {
+  expect(await run(D.decodePayment({ _tag: "Cash" }))).toEqual({ _tag: "Cash" });
+  expect(Exit.isFailure(await exit(D.decodePayment({ _tag: "Crypto" })))).toBe(true);
+  expect(await run(D.decodeReason("limit"))).toBe("limit");
+  expect(Exit.isFailure(await exit(D.decodeReason("other")))).toBe(true);
+  const contact = await run(D.decodeContact({ name: "Ann", email: "a@b.c", balance: "12345678901234567890", site: "https://x.dev/" }));
+  expect(contact.balance).toBe(12345678901234567890n);
+  expect(contact.site?.host).toBe("x.dev");
+  expect(Exit.isFailure(await exit(D.decodeContact({ name: "", email: "a@b.c", balance: "1" })))).toBe(true);
+  expect(Exit.isFailure(await exit(D.decodeContact({ name: "Ann", email: "nope", balance: "1" })))).toBe(true);
+});
+
+test("recursive declarations", async () => {
+  const cat = await run(D.decodeCategory({ name: "root", children: [{ name: "a", children: [], owner: { name: "Bob", posts: [] } }] }));
+  expect(cat.children[0]).toBeInstanceOf(D.Category);
+  expect(cat.children[0]?.owner).toBeInstanceOf(D.Author);
+  const author = await run(D.decodeAuthor({ name: "Ann", posts: [{ title: "Hi", author: { name: "Bob", posts: [] } }] }));
+  expect(author.posts[0]).toBeInstanceOf(D.Post);
+  const tree = await run(D.decodeTree({ _tag: "Branch", left: { _tag: "Leaf", value: 1 }, right: { _tag: "Leaf", value: 2 } }));
+  expect(D.sum(tree)).toBe(3);
+});

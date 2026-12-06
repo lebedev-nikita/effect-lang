@@ -1,0 +1,98 @@
+import { Effect } from "effect"
+
+// Plain functions return their last expression.
+export const double = (x: number) => { x * 2 }
+export function triple(x: number) { x * 3 }
+export const label = (n: number) => if (n == 1) { "item" } else { "items" }
+
+export const counter = {
+  value: 1,
+  next() { this.value + 1 },
+}
+
+export fn add(a: number, b: number) { a + b }
+
+export fn sumAll(xs: number[]) {
+  let total = 0
+  for (const x of xs) {
+    total += add(total, x)! - total
+  }
+  total
+}
+
+export fn firstEven(xs: number[]) {
+  for (const x of xs) {
+    if (x % 2 == 0) { return x }
+  }
+  -1
+}
+
+export fn countdown(from: number) {
+  const seen: number[] = []
+  let n = from
+  while (n > 0) {
+    seen.push(n)
+    n -= 1
+  }
+  do {
+    seen.push(n)
+  } while (n != 0)
+  for (let i = 0; i < 3; i++) {
+    if (i == 1) { continue }
+    seen.push(i * 10)
+  }
+  seen
+}
+
+export fn describe(n: number) {
+  const size = if (n > 100) {
+    const big = "big"
+    big
+  } else if (n > 10) { "medium" } else { "small" }
+  `${n} is ${size} and ${label(n)}`
+}
+
+export fn tail(n: number) {
+  if (n > 0) { "positive" } else { "not positive" }
+}
+
+export fn noValue(n: number) {
+  if (n > 0) { "ignored" }
+}
+
+export fn logged(log: string[]): void {
+  log.push("called")
+}
+
+export fn voided(log: string[]) {
+  void log.push("called")
+}
+
+export fn checked(n: number): string throws never uses never {
+  `${n}`
+}
+
+export fn typedResult(kind: boolean): { readonly kind: "a" | "b" } {
+  if (kind) { return { kind: "a" } }
+  ({ kind: "b" })
+}
+
+export fn template(name: string) {
+  `hello ${add(1, 2)!} ${name.toUpperCase()}`
+}
+
+export fn retried(attempts: { count: number }) {
+  attempts.count += 1
+  if (attempts.count < 3) { Effect.fail("again")! }
+  attempts.count
+}.pipe(Effect.retry({ times: 5 }))
+
+export const anonymous = fn (x: number) { x + 1 }
+
+export fn nullish(value: string | undefined) {
+  value ?? "fallback"
+}
+
+export fn logical(a: boolean, b: boolean) {
+  if (a && !b) { "a only" } else if (!a || b) { "other" } else { "never" }
+}

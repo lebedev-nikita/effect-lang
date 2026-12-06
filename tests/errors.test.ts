@@ -1,0 +1,56 @@
+import { Cause, Effect, Exit } from "effect";
+import { expect, test } from "vite-plus/test";
+
+import * as E from "./fixtures/errors.tse";
+
+const run = <A, Er>(e: Effect.Effect<A, Er>) => Effect.runPromise(e);
+const exit = <A, Er>(e: Effect.Effect<A, Er>) => Effect.runPromiseExit(e);
+
+test("tagged catch arms", async () => {
+  expect(await run(E.lookup("1"))).toBe("user 1");
+  expect(await run(E.lookup("missing"))).toBe("guest");
+  expect(await run(E.lookup("slow"))).toBe("timed out after 5");
+  const refused = await exit(E.lookup("banned"));
+  expect(Exit.isFailure(refused) && Cause.squash(refused.cause)).toBeInstanceOf(E.Refused);
+});
+
+test("catch-all and several tags in one arm", async () => {
+  expect(await run(E.lookupOrNull("missing"))).toBeNull();
+  expect(await run(E.lookupOrNull("1"))).toBe("user 1");
+  expect(await run(E.either("missing"))).toBe("soft failure");
+  expect(await run(E.either("slow"))).toBe("soft failure");
+});
+
+test("panic is a defect, not a typed error", async () => {
+  const result = await exit(E.lookupOrNull("boom"));
+  expect(Exit.isFailure(result) && Cause.hasDies(result.cause)).toBe(true);
+});
+
+test("return from inside catch leaves the function", async () => {
+  expect(await run(E.greeting("1"))).toBe("hello, user 1");
+  expect(await run(E.greeting("missing"))).toBe("hello, stranger");
+  expect(await run(E.greeting("banned"))).toBe("go away");
+});
+
+test("the try marker and catch-all catch exceptions", async () => {
+  expect(await run(E.parse('{"a":1}'))).toEqual({ a: 1 });
+  const bad = await exit(E.parse("{"));
+  expect(Exit.isFailure(bad)).toBe(true);
+  expect(await run(E.parseOrDefault('{"n":7}'))).toBe(7);
+  expect(await run(E.parseOrDefault("{"))).toBe("UnknownError");
+});
+
+test("break, continue and return inside try in a loop", async () => {
+  expect(await run(E.firstFound(["1", "missing", "2"]))).toBe("user 1,user 2");
+  expect(await run(E.firstFound(["1", "banned", "2"]))).toBe("user 1");
+  expect(await run(E.firstFound(["1", "slow", "2"]))).toBe("timeout");
+});
+
+test("await, await.signal and interruption", async () => {
+  expect(await run(E.fetchValue("a"))).toBe("A");
+  const failing = await exit(E.fetchFailing());
+  expect(Exit.isFailure(failing)).toBe(true);
+  const timedOut = await exit(E.withTimeout());
+  expect(Exit.isFailure(timedOut)).toBe(true);
+  expect(await run(E.deadline("1"))).toBe("user 1");
+});

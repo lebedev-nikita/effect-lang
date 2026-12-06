@@ -1,0 +1,80 @@
+import { Effect } from "effect"
+
+export interface Handle {
+  readonly path: string
+  readonly log: string[]
+}
+
+const openRaw = (path: string, log: string[]): Promise<Handle> => {
+  log.push(`open ${path}`)
+  Promise.resolve({ path, log })
+}
+
+export fn open(path: string, log: string[]) {
+  const handle = await openRaw(path, log) release {
+    handle.log.push(`close ${handle.path}`)
+  }
+  handle
+}
+
+export fn build(log: string[]) {
+  log.push("build start")
+  defer log.push("build cleanup")
+  log.push("build work")
+  "built"
+}
+
+export fn eachWithCleanup(items: string[], log: string[]) {
+  for (const item of items) {
+    defer log.push(`done ${item}`)
+    if (item == "skip") { continue }
+    if (item == "stop") { break }
+    log.push(`work ${item}`)
+  }
+  log.length
+}
+
+export fn readFile(path: string, log: string[]) {
+  const text = scope {
+    const file = open(path, log)!
+    log.push(`read ${file.path}`)
+    `contents of ${file.path}`
+  }
+  log.push("after scope")
+  text
+}
+
+export fn copyFiles(paths: string[], log: string[]) {
+  scope {
+    for (const p of paths) {
+      open(p, log)!
+    }
+    log.push("copying")
+  }
+  log.push("copied")
+}
+
+const delay = (ms: number, value: string) => Effect.sleep(`${ms} millis`).pipe(Effect.as(value))
+
+export fn collectSequential(ids: string[]) {
+  const items = for (const id of ids) { delay(1, id.toUpperCase())! }
+  items.join("")
+}
+
+export fn collectParallel(ids: string[]) {
+  const items = for (const id of ids) par 2 { delay(5, id)! }
+  items
+}
+
+export fn reserveAll(ids: string[], log: string[]) {
+  for (const id of ids) par Infinity {
+    if (id == "x") { continue }
+    log.push(delay(1, id)!)
+  }
+  log.length
+}
+
+export fn both() {
+  const [a, b] = par(delay(5, "a"), delay(1, "b"))!
+  `${a}${b}`
+}

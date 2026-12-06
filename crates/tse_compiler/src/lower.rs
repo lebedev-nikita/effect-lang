@@ -508,6 +508,11 @@ impl<'a> Lowerer<'a> {
         if has_defer && self.in_gen() && self.frame().kind != FrameKind::Layer {
             return self.deferred_list(stmts, from, to, target);
         }
+        self.plain_stmt_list(stmts, from, to, target)
+    }
+
+    /// Like `stmt_list`, without wrapping the statements for `defer`.
+    fn plain_stmt_list(&mut self, stmts: &[Stmt], from: u32, to: u32, target: Target) -> Code {
         let mut out = Code::new();
         let mut cur = from;
         let last = stmts.len().saturating_sub(1);
@@ -665,7 +670,13 @@ impl<'a> Lowerer<'a> {
         let word = if brk { "break" } else { "continue" };
         let f = self.frame();
         if f.loops > 0 {
-            return Code::src(span);
+            let mut c = Code::new();
+            if span == Span::default() {
+                c.push_text(word);
+            } else {
+                c.push_src(span);
+            }
+            return c;
         }
         match f.kind {
             FrameKind::BlockGen { wrap: true } => Code::text(if brk {
@@ -1420,7 +1431,7 @@ impl<'a> Lowerer<'a> {
             c.push(l.stmt_list(stmts, from, to, inner_target));
             c.push(suffix);
             if wrap && !value && !stmts.last().is_some_and(diverges) {
-                c.push_text(format!("{}  return {{}}", l.nl()));
+                c.push_text(format!("{}  return {{}}{}", l.nl(), l.nl()));
             }
             c
         });
@@ -1501,7 +1512,7 @@ impl<'a> Lowerer<'a> {
                 ..Frame::new(FrameKind::BlockGen { wrap })
             },
             |l| {
-                let mut c = l.stmt_list(stmts, from, to, inner_target);
+                let mut c = l.plain_stmt_list(stmts, from, to, inner_target);
                 if wrap && !value && !stmts.last().is_some_and(diverges) {
                     c.push_text(format!("{}return {{}}", l.nl()));
                 }
@@ -1751,7 +1762,7 @@ impl<'a> Lowerer<'a> {
                     if let Some(Pat::Variant { bind: Some(b), .. }) = pats.first() {
                         handler.push_text(format!("\n{inner}  const "));
                         handler.push(Code::src(b.span()));
-                        handler.push_text(" = $e");
+                        handler.push_text(" = $e;");
                     }
                 }
                 CatchKind::All(name) => {
@@ -1759,7 +1770,7 @@ impl<'a> Lowerer<'a> {
                     handler.push_text(format!("\n{inner}{}{{", if first { "" } else { "else " }));
                     handler.push_text(format!("\n{inner}  const "));
                     handler.push_src(*name);
-                    handler.push_text(" = $e");
+                    handler.push_text(" = $e;");
                 }
             }
             handler.push(arm);
