@@ -1,0 +1,64 @@
+{
+  "name": "tse",
+  "displayName": "TSE",
+  "description": "TSE language support: highlighting, and type checking through TypeScript 7.1 content mappers",
+  "version": "0.1.0",
+  "publisher": "lebedev-nikita",
+  "private": true,
+  "license": "MIT",
+  "repository": "https://github.com/lebedev-nikita/effect-lang",
+  "type": "module",
+  "engines": {
+    "vscode": "^1.105.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.cjs",
+  "activationEvents": [
+    "onLanguage:tse"
+  ],
+  "extensionDependencies": [
+    "TypeScriptTeam.native-preview"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "tse",
+        "aliases": [
+          "TSE"
+        ],
+        "extensions": [
+          ".effect"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tse",
+        "scopeName": "source.tse",
+        "path": "./syntaxes/tse.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.ts": "typescript"
+        }
+      },
+      {
+        "scopeName": "source.tse.keywords",
+        "path": "./syntaxes/tse-keywords.tmLanguage.json",
+        "injectTo": [
+          "source.tse"
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "build": "vp pack src/extension.ts --format cjs --platform node --out-dir dist --deps.never-bundle vscode",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.105.0",
+    "@vscode/vsce": "^3.9.2",
+    "typescript": "7.1.1-rc"
+  }
+}

@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "editors/vscode",
+    "editors/tree-sitter-tse"
   ],
   "scripts": {
     "prepare": "skills-npm --agents claude-code,fx,pi --yes"

@@ -20,3 +20,33 @@ emit file *args:
 # Type-check the test fixtures through the content mapper.
 typecheck: install wasm
     vp exec tsc -p tests --runExternalCode --pretty false
+
+# Run the Rust tests, type-check the fixtures through the content mapper, and run them.
+test: wasm install
+    cargo test --workspace
+    vp exec tsc -p tests --runExternalCode --pretty false
+    vp test
+
+# Regenerate the tree-sitter parser after changing editors/tree-sitter-tse/grammar.js.
+grammar: install
+    cd editors/tree-sitter-tse && ./node_modules/.bin/tree-sitter generate
+
+# Check that the grammar parses every fixture without errors.
+[script("bash", "-euo", "pipefail")]
+grammar-test: install
+    cd editors/tree-sitter-tse
+    status=0
+    for f in ../../tests/fixtures/*.effect ../../tests/type-errors/*.effect; do
+      if ./node_modules/.bin/tree-sitter parse "$f" | grep -qE "ERROR|MISSING"; then
+        echo "parse errors in $f"; status=1
+      fi
+    done
+    exit $status
+
+# Build the VS Code extension package.
+vscode: install
+    cd editors/vscode && vp run build && vp exec vsce package --no-dependencies
+
+# Build the Zed extension to check that it compiles.
+zed:
+    cargo build --manifest-path editors/zed/Cargo.toml --target wasm32-wasip2 --release

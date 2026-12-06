@@ -1,0 +1,9 @@
+(fn_declaration "fn" @context name: (identifier) @name) @item
+(struct_declaration "struct" @context name: (type_identifier) @name) @item
+(error_declaration "error" @context name: (type_identifier) @name) @item
+(enum_declaration "enum" @context name: (identifier) @name) @item
+(service_declaration "service" @context name: (type_identifier) @name) @item
+(layer_declaration "layer" @context name: (identifier) @name) @item
+(type_alias_declaration "type" @context name: (type_identifier) @name) @item
+(interface_declaration "interface" @context name: (type_identifier) @name) @item
+(function_declaration "function" @context name: (identifier) @name) @item

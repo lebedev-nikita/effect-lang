@@ -1,0 +1,20 @@
+id = "tse"
+name = "TSE"
+version = "0.1.0"
+schema_version = 1
+authors = ["Lebedev Nikita"]
+description = "TSE: highlighting, and type checking through the TypeScript 7.1 language server"
+repository = "https://github.com/lebedev-nikita/effect-lang"
+
+# For local development, point `repository` at this checkout: "file:///absolute/path/to/effect-lang".
+[grammars.tse]
+repository = "https://github.com/lebedev-nikita/effect-lang"
+rev = "GRAMMAR_REV"
+path = "editors/tree-sitter-tse"
+
+[language_servers.tse-typescript]
+name = "TypeScript 7 (TSE)"
+languages = ["TSE"]
+
+[language_servers.tse-typescript.language_ids]
+"TSE" = "tse"
