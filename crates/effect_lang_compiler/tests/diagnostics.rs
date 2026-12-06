@@ -48,6 +48,16 @@ fn removed_typescript_syntax() {
 }
 
 #[test]
+fn type_assertions() {
+    check("const a = b as string", REMOVED, "as");
+    check("const a = b as unknown as T", REMOVED, "as");
+    check("const a = <string>b", REMOVED, "<string>");
+    valid("const a = [1, 2] as const");
+    valid("const b = { x: 1 } satisfies { x: number }");
+    valid("const id = <T>(x: T) => x");
+}
+
+#[test]
 fn if_and_for_are_statements() {
     check("const a = if (b) { c } else { d }", REMOVED, "if");
     check("const a = for (const x of xs) { x }", REMOVED, "for");

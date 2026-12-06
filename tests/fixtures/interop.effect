@@ -15,7 +15,8 @@ export layer GreeterLive(greeting: string): Greeter {
 export const safeParse = (text: string) => {
   const log: string[] = []
   const value = try {
-    JSON.parse(text) as unknown
+    const parsed: unknown = JSON.parse(text)
+    parsed
   } catch e {
     log.push(String(e))
     null

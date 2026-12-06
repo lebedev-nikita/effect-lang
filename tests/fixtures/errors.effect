@@ -105,13 +105,13 @@ export fn greeting(id: string) {
 }
 
 export fn parse(text: string) {
-  const json = try JSON.parse(text)
-  return json as unknown
+  const json: unknown = try JSON.parse(text)
+  return json
 }
 
 export fn parseOrDefault(text: string) {
   return try {
-    const value = JSON.parse(text) as { n: number }
+    const value: { n: number } = JSON.parse(text)
     value.n
   } catch e {
     e._tag

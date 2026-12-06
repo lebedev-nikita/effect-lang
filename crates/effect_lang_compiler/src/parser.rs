@@ -13,6 +13,9 @@ pub const RESERVED_WORDS: &[&str] = &[
     "par", "is", "not", "throws", "uses", "panic", "each",
 ];
 
+const ASSERTION: &str = "Type assertions are not part of the language; annotate a declaration \
+     (const x: T = …), check with 'satisfies', or decode the value with a schema";
+
 const ASSIGN_OPS: &[&str] = &[
     "=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=",
     "??=",
@@ -897,6 +900,14 @@ impl<'a> Parser<'a> {
             }
             let op_span = Span::new(start, self.prev_end());
             left = match op.as_str() {
+                "as" if !self.is("const") => {
+                    return Err(Diagnostic::new(
+                        REMOVED,
+                        ASSERTION,
+                        op_span.start,
+                        op_span.end,
+                    ));
+                }
                 "as" | "satisfies" => {
                     let ty = if self.is("const") {
                         self.bump()
@@ -1215,6 +1226,14 @@ impl<'a> Parser<'a> {
                 "[" => self.array(),
                 "{" => self.object(),
                 "<" => {
+                    // `<T>(x) => …` is a generic arrow function; `<T>x` is a type assertion.
+                    let save = self.pos;
+                    let group = self.skip_group("<", ">")?;
+                    let arrow = self.is("(");
+                    self.pos = save;
+                    if !arrow {
+                        return Err(Diagnostic::new(REMOVED, ASSERTION, group.start, group.end));
+                    }
                     let f = self.arrow()?;
                     Ok(Expr {
                         span: f.span,

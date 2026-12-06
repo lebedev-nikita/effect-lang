@@ -65,6 +65,7 @@ TypeScript. `export` works on every Effect Lang declaration. The differences:
 | `var` | Removed. `const` and `let` are unchanged. |
 | `for (k in obj)` | Removed. Use `Object.keys(obj)`. |
 | `x!` (non-null assertion) | Removed. `!` runs an effect. Use `??` or `?.`. |
+| `x as T`, `<T>x` (type assertions) | Removed. Annotate a declaration (`const x: T = …`), check with `satisfies`, or decode the value with a schema. `as const` is kept. |
 | `async` functions, generators | Removed. `await` exists only in [effectful code](#effects). |
 | `class`, TS `enum`, `namespace`, decorators | Removed. Use `struct`, `enum`, `error`, `service`. |
 | Braceless `if` and loop bodies | Braces are required. |

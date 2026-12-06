@@ -11,6 +11,7 @@ test("plain functions", () => {
   expect(B.label(1)).toBe("item");
   expect(B.label(2)).toBe("items");
   expect(B.counter.next()).toBe(2);
+  expect(B.modes).toEqual(["read", "write"]);
 });
 
 test("fn runs effects and returns with return", async () => {
