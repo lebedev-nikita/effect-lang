@@ -2,15 +2,21 @@ import { Effect } from "effect"
 
 // Functions return with an explicit `return`, as in TypeScript.
 export const double = (x: number) => x * 2
-export function triple(x: number) { return x * 3 }
-export const label = (n: number) => n == 1 ? "item" : "items"
+export function triple(x: number) {
+  return x * 3
+}
+export const label = (n: number) => (n == 1 ? "item" : "items")
 
 export const counter = {
   value: 1,
-  next() { return this.value + 1 },
+  next() {
+    return this.value + 1
+  },
 }
 
-export fn add(a: number, b: number) { return a + b }
+export fn add(a: number, b: number) {
+  return a + b
+}
 
 export fn sumAll(xs: number[]) {
   let total = 0
@@ -22,7 +28,9 @@ export fn sumAll(xs: number[]) {
 
 export fn firstEven(xs: number[]) {
   for (const x of xs) {
-    if (x % 2 == 0) { return x }
+    if (x % 2 == 0) {
+      return x
+    }
   }
   return -1
 }
@@ -38,7 +46,9 @@ export fn countdown(from: number) {
     seen.push(n)
   } while (n != 0)
   for (let i = 0; i < 3; i++) {
-    if (i == 1) { continue }
+    if (i == 1) {
+      continue
+    }
     seen.push(i * 10)
   }
   return seen
@@ -50,7 +60,9 @@ export fn describe(n: number) {
 }
 
 export fn noValue(n: number) {
-  if (n > 0) { add(n, 1)! }
+  if (n > 0) {
+    add(n, 1)!
+  }
 }
 
 export fn logged(log: string[]): void {
@@ -62,7 +74,9 @@ export fn checked(n: number): string throws never uses never {
 }
 
 export fn typedResult(kind: boolean): { readonly kind: "a" | "b" } {
-  if (kind) { return { kind: "a" } }
+  if (kind) {
+    return { kind: "a" }
+  }
   return { kind: "b" }
 }
 
@@ -72,24 +86,25 @@ export fn template(name: string) {
 
 export fn retried(attempts: { count: number }) {
   attempts.count += 1
-  if (attempts.count < 3) { Effect.fail("again")! }
+  if (attempts.count < 3) {
+    Effect.fail("again")!
+  }
   return attempts.count
 }.pipe(Effect.retry({ times: 5 }))
 
-export const anonymous = fn (x: number) { return x + 1 }
+export const anonymous = fn (x: number) {
+  return x + 1
+}
 
 export fn nullish(value: string | undefined) {
   return value ?? "fallback"
 }
 
 export fn truthy(value: string | undefined) {
-  if (value) { return value.length }
+  if (value) {
+    return value.length
+  }
   return value == undefined ? -1 : 0
-}
-
-export fn semicolons(a: number) {
-  const b = a + 1; const c = b * 2;
-  return c;
 }
 
 export fn chained() {
@@ -101,26 +116,32 @@ export fn chained() {
 }
 
 export fn conditional(paid: boolean) {
-  const ready = paid
-    ? add(1, 1)!
-    : 0
+  const ready = paid ? add(1, 1)! : 0
   return ready
 }
 
 // `each` makes a list; `continue` skips an element and `break` stops.
 export const evens = (xs: number[]) => each (const x of xs) {
-  if (x % 2 != 0) { continue }
-  if (x > 10) { break }
+  if (x % 2 != 0) {
+    continue
+  }
+  if (x > 10) {
+    break
+  }
   x * 10
 }
 
 export fn doubled(xs: number[]) {
-  return each (const x of xs) { add(x, x)! }
+  return each (const x of xs) {
+    add(x, x)!
+  }
 }
 
 export fn doubledPar(xs: number[]) {
   const ys = each (const x of xs) par 2 {
-    if (x == 0) { continue }
+    if (x == 0) {
+      continue
+    }
     add(x, x)!
   }
   return ys

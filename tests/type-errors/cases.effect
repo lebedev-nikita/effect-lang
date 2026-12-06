@@ -5,7 +5,9 @@ enum Payment {
   Cash
 }
 
-error NotFound { id: string }
+error NotFound {
+  id: string
+}
 error Timeout {}
 
 service Users {
@@ -30,7 +32,9 @@ const missingArm = (p: Payment) => match (p) {
 }
 
 fn declaredErrors(id: string) throws NotFound {
-  if (id == "") { throw new Timeout({}) }
+  if (id == "") {
+    throw new Timeout({})
+  }
   return id
 }
 
@@ -39,11 +43,15 @@ fn wrongReturn(n: number): string {
 }
 
 fn missingReturn(n: number): string {
-  if (n > 0) { return "positive" }
+  if (n > 0) {
+    return "positive"
+  }
 }
 
 layer UsersWrong: Users {
-  fn find(id) { return id.length }
+  fn find(id) {
+    return id.length
+  }
 }
 
 fn unknownName() {

@@ -1,6 +1,8 @@
 import { Effect } from "effect"
 
-error NotFound { id: string }
+error NotFound {
+  id: string
+}
 
 struct User {
   id: string
@@ -17,13 +19,17 @@ export layer UsersMemory: Users {
 
   fn find(id) {
     const user = users.get(id)
-    if (!user) { throw new NotFound({ id }) }
+    if (!user) {
+      throw new NotFound({ id })
+    }
     return user
   }
 }
 
 export fn greeting(id: string) {
-  const user = try { Users.find(id)! } catch .NotFound {
+  const user = try {
+    Users.find(id)!
+  } catch .NotFound {
     return "hello, stranger"
   }
   return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`

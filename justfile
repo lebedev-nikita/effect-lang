@@ -57,11 +57,11 @@ example: install wasm
 
 # Format .effect files in place.
 fmt:
-    cargo run -q -p effect_lang_cli -- fmt tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
+    cargo run -q -p effect_lang_cli -- fmt tests examples
     cargo fmt --all
 
 # Check formatting, lints and types.
 check: install
-    cargo run -q -p effect_lang_cli -- fmt --check tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
+    cargo run -q -p effect_lang_cli -- fmt --check tests examples
     cargo fmt --all --check
     cargo clippy --workspace -- -D warnings

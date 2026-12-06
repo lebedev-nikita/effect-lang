@@ -229,6 +229,25 @@ impl<'a> Scanner<'a> {
 
 /// Splits `src[from..to]` into tokens. The result always ends with an `Eof` token.
 pub fn tokenize(src: &str, from: usize, to: usize) -> PResult<Vec<Token>> {
+    scan(src, from, to, None)
+}
+
+/// Comments as `(start, end)` offsets.
+pub type Comments = Vec<(u32, u32)>;
+
+/// Like [`tokenize`] for the whole source, and also returns the comments.
+pub fn tokenize_with_comments(src: &str) -> PResult<(Vec<Token>, Comments)> {
+    let mut comments = Vec::new();
+    let tokens = scan(src, 0, src.len(), Some(&mut comments))?;
+    Ok((tokens, comments))
+}
+
+fn scan(
+    src: &str,
+    from: usize,
+    to: usize,
+    mut comments: Option<&mut Vec<(u32, u32)>>,
+) -> PResult<Vec<Token>> {
     let s = Scanner {
         src: src.as_bytes(),
         pos: from,
@@ -258,6 +277,9 @@ pub fn tokenize(src: &str, from: usize, to: usize) -> PResult<Vec<Token>> {
         if let Some(end) = s.skip_comment(i)? {
             if src[i..end].contains('\n') {
                 nl = true;
+            }
+            if let Some(c) = comments.as_deref_mut() {
+                c.push((i as u32, end as u32));
             }
             i = end;
             continue;

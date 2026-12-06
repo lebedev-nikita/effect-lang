@@ -45,8 +45,8 @@ just install
 just test
 ```
 
-`just` lists the other recipes: `emit` prints the TypeScript generated for a file, `fmt` formats `.effect` files,
-`vscode` packages the VS Code extension, and `example` builds a library from `.effect` files.
+`just` lists the other recipes: `emit` prints the TypeScript generated for a file, `fmt` formats the repository's
+`.effect` files, `vscode` packages the VS Code extension, and `example` builds a library from `.effect` files.
 
 ## Use in a project
 
@@ -70,3 +70,11 @@ The packages are not published, so this works inside the repository's workspace,
 
 3. Edit: in VS Code, install the `.vsix` that `just vscode` builds, next to the TypeScript 7 extension. In Zed,
    install `editors/zed` as a dev extension. Both run the project's TypeScript 7 language server.
+
+4. Format: `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier. Build the binary
+   with `cargo install --path crates/effect_lang_cli`.
+
+   There is no configuration file of its own. `printWidth`, `tabWidth`, `useTabs`, `semi`, `singleQuote` and
+   `trailingComma` come from the nearest Oxfmt or Prettier configuration, including Vite+'s `fmt` block and `overrides`
+   for `*.effect`. An option the configuration does not set keeps its default: no semicolons, double quotes, trailing
+   commas everywhere, and a width of 80 with Prettier or 100 otherwise.

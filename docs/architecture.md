@@ -69,6 +69,25 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
    on the original text.
 4. **Rendering** (`code.rs`). Turns `Code` into text, the content mapper span map, and a version 3 source map.
 
+### Formatter
+
+`format/` prints a file in the style of Prettier. `print.rs` turns the syntax tree into a document of text, groups and
+possible line breaks (`doc.rs`), and the printer fits it into the line width with Prettier's algorithm, including
+conditional groups for a callback that stays on the line of its call. Types, interfaces and import lists, which the
+parser keeps as source text, are printed from their tokens grouped by brackets (`tokens.rs`).
+
+- **Line breaks follow the newline rules.** The printer breaks only after an operator or an opening bracket, or before
+  `?`, `:` or a `.` that is not followed by an uppercase letter. A member such as `.Inner` stays at the end of a line,
+  where a line start would make it a variant.
+- **Parentheses are kept as written.** The printer adds them only where Prettier does, around a broken `return` value
+  and around a conditional body of an arrow function.
+- **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement
+  with a comment anywhere else is printed as written, with its lines re-indented.
+- **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). The CLI looks for the files
+  in `CONFIG_FILES` from the file's directory upwards. JSON, JSONC and JSON5 files are read in full; JavaScript and
+  TypeScript configurations, including the `fmt` block of `vite.config.ts`, only where their values are literals; YAML
+  and TOML files only at the top level, without `overrides`.
+
 ### Rules the lowering follows
 
 - **Every check needs a place to report.** The exhaustiveness check of `match` is mapped onto `match`; the argument of
@@ -102,8 +121,9 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 `just test` runs all of them; CI runs the same recipes.
 
 - **Rust tests** cover the scanner, parser, span map, protocol, formatter, and the constructs the compiler rejects
-  (`crates/effect_lang_compiler/tests/diagnostics.rs`). One test checks that formatting changes only whitespace in the
-  generated code.
+  (`crates/effect_lang_compiler/tests/diagnostics.rs`). `tests/format.rs` formats the fixtures, the examples of the
+  language reference and two files of edge cases with several sets of options, and checks that the syntax tree and the
+  comments stay the same, that formatting twice changes nothing, and that the compiler reports nothing new.
 - **Type fixtures.** `tests/fixtures` must type-check through the content mapper with no errors.
   `tests/type-errors` holds deliberate mistakes; `tests/type-errors.test.ts` asserts the line and column of each.
 - **Runtime tests.** Vitest imports the fixtures through the Vite plugin and runs them against Effect 4.
@@ -119,5 +139,8 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
   answers diagnostics and hover for `.effect` files when external code is allowed.
 - **Zed needs the grammar repository.** `editors/zed/extension.toml` points at a commit of this repository. While the
   repository is private, use a `file://` URL for local development.
-- **The formatter only changes whitespace.** It does not break long lines or join short ones.
+- **The formatter is checked against Oxfmt only on samples.** On TypeScript-compatible code it matched Oxfmt at widths
+  from 30 to 100; other code may differ. It does not remove parentheses or quotes around property names, and the
+  editor extensions do not offer it yet; an editor can run `effect-lang fmt --stdin-filepath <file>` as an external
+  formatter.
 - **Generated code is readable but not pretty.** `effect-lang emit` shows it as is.

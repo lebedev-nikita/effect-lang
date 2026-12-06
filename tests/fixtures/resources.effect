@@ -27,8 +27,12 @@ export fn build(log: string[]) {
 export fn eachWithCleanup(items: string[], log: string[]) {
   for (const item of items) {
     defer log.push(`done ${item}`)
-    if (item == "skip") { continue }
-    if (item == "stop") { break }
+    if (item == "skip") {
+      continue
+    }
+    if (item == "stop") {
+      break
+    }
     log.push(`work ${item}`)
   }
   return log.length
@@ -57,26 +61,36 @@ export fn copyFiles(paths: string[], log: string[]) {
 const delay = (ms: number, value: string) => Effect.sleep(`${ms} millis`).pipe(Effect.as(value))
 
 export fn collectSequential(ids: string[]) {
-  const items = each (const id of ids) { delay(1, id.toUpperCase())! }
+  const items = each (const id of ids) {
+    delay(1, id.toUpperCase())!
+  }
   return items.join("")
 }
 
 export fn collectParallel(ids: string[]) {
-  return each (const id of ids) par 2 { delay(5, id)! }
+  return each (const id of ids) par 2 {
+    delay(5, id)!
+  }
 }
 
 // `each` as the value of a `scope`: the files stay open until the list is built.
 export fn readAll(paths: string[], log: string[]) {
   return scope {
-    const files = each (const p of paths) { open(p, log)! }
+    const files = each (const p of paths) {
+      open(p, log)!
+    }
     log.push("reading")
-    each (const file of files) { file.path.toUpperCase() }
+    each (const file of files) {
+      file.path.toUpperCase()
+    }
   }
 }
 
 export fn reserveAll(ids: string[], log: string[]) {
   for (const id of ids) par Infinity {
-    if (id == "x") { continue }
+    if (id == "x") {
+      continue
+    }
     log.push(delay(1, id)!)
   }
   return log.length

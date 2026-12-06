@@ -53,11 +53,10 @@ test("templates, pipe and anonymous fn", async () => {
   expect(await run(B.nullish(undefined))).toBe("fallback");
 });
 
-test("truthiness, semicolons and assignment as an expression", async () => {
+test("truthiness and assignment as an expression", async () => {
   expect(await run(B.truthy("abc"))).toBe(3);
   expect(await run(B.truthy(""))).toBe(0);
   expect(await run(B.truthy(undefined))).toBe(-1);
-  expect(await run(B.semicolons(1))).toBe(4);
   expect(await run(B.chained())).toEqual([2, 3, 2]);
 });
 

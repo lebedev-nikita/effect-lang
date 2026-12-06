@@ -1,0 +1,430 @@
+//! The formatter keeps the meaning of the code: the syntax tree after formatting is the one before
+//! it, up to whitespace, quotes, semicolons and trailing commas. Formatting twice changes nothing,
+//! and every comment survives.
+
+use std::path::Path;
+
+use effect_lang_compiler::format::{FormatOptions, TrailingComma, format};
+use effect_lang_compiler::parser::parse_module;
+use effect_lang_compiler::scanner::{TokenKind, tokenize, tokenize_with_comments};
+use effect_lang_compiler::{Options, compile};
+
+/// The token texts of `src[start..end]`, without separators, with strings compared by value and
+/// a single arrow parameter compared without its parentheses.
+fn tokens(src: &str, start: usize, end: usize) -> String {
+    let toks = tokenize(src, start, end).expect("tokens");
+    let texts: Vec<String> = toks
+        .iter()
+        .filter(|t| t.kind != TokenKind::Eof)
+        .map(|t| {
+            let text = &src[t.start as usize..t.end as usize];
+            if t.kind == TokenKind::String {
+                let inner = &text[1..text.len() - 1];
+                format!("<{}>", inner.replace("\\'", "'").replace("\\\"", "\""))
+            } else {
+                text.to_string()
+            }
+        })
+        .filter(|t| !matches!(t.as_str(), "," | ";" | "(" | ")"))
+        .collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < texts.len() {
+        let ident = |s: &str| {
+            s.chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+        };
+        if texts[i] == "("
+            && i + 3 < texts.len()
+            && ident(&texts[i + 1])
+            && texts[i + 2] == ")"
+            && texts[i + 3] == "=>"
+        {
+            out.push(&texts[i + 1]);
+            i += 3;
+            continue;
+        }
+        // A leading `|` of a union means nothing.
+        let leading = matches!(out.last(), None | Some(&("=" | "(" | "<" | ":" | "[")));
+        if texts[i] != "|" || !leading {
+            out.push(&texts[i]);
+        }
+        i += 1;
+    }
+    out.join(" ")
+}
+
+/// The syntax tree with every span replaced by the tokens it covers. Parentheses are left out:
+/// the formatter adds them around a `return` value that breaks, and the tree still shows the
+/// grouping.
+fn shape(src: &str) -> String {
+    let (module, diags) = parse_module(src);
+    assert!(
+        diags.iter().all(|d| d.code == 1003),
+        "parse errors: {diags:?}\n{src}"
+    );
+    let dbg = strip_parens(format!("{module:?}"));
+    let mut out = String::new();
+    let mut rest = dbg.as_str();
+    const OPEN: &str = "Span { start: ";
+    while let Some(i) = rest.find(OPEN) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + OPEN.len()..];
+        let comma = after.find(',').unwrap();
+        let start: usize = after[..comma].parse().unwrap();
+        let after = &after[comma + ", end: ".len()..];
+        let close = after.find(" }").unwrap();
+        let end: usize = after[..close].parse().unwrap();
+        out.push('[');
+        out.push_str(&tokens(src, start, end));
+        out.push(']');
+        rest = &after[close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Replaces `Expr { kind: Paren(inner), span: … }` with `inner`.
+fn strip_parens(mut dbg: String) -> String {
+    const OPEN: &str = "Expr { kind: Paren(";
+    while let Some(at) = dbg.find(OPEN) {
+        let body = at + OPEN.len();
+        let mut depth = 1;
+        let mut end = body;
+        for (i, c) in dbg[body..].char_indices() {
+            match c {
+                '(' | '{' | '[' => depth += 1,
+                ')' | '}' | ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = body + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let inner = dbg[body..end].to_string();
+        // Skip `, span: Span { start: …, end: … } }` after the closing parenthesis.
+        let rest = &dbg[end + 1..];
+        let close = rest.find(" } }").unwrap() + 4;
+        dbg = format!("{}{}{}", &dbg[..at], inner, &rest[close..]);
+    }
+    dbg
+}
+
+fn comments(src: &str) -> Vec<String> {
+    let (_, comments) = tokenize_with_comments(src).unwrap();
+    comments
+        .iter()
+        .flat_map(|&(s, e)| {
+            src[s as usize..e as usize]
+                .lines()
+                .map(|l| l.trim().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn check(name: &str, src: &str, options: &FormatOptions) -> String {
+    let out = format(src, options).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    let (a, b) = (shape(src), shape(&out));
+    if a != b {
+        let i = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+        let from = i.saturating_sub(300);
+        panic!(
+            "{name}: the syntax tree changed\n--- before\n{}\n--- after\n{}\n--- formatted\n{out}",
+            &a[from..(i + 200).min(a.len())],
+            &b[from..(i + 200).min(b.len())]
+        );
+    }
+    let again = format(&out, options).unwrap();
+    assert_eq!(out, again, "{name}: formatting is not idempotent");
+    assert_eq!(
+        comments(src),
+        comments(&out),
+        "{name}: comments changed\n{out}"
+    );
+    let before = compile(src, &Options::default()).diagnostics.len();
+    let after = compile(&out, &Options::default()).diagnostics.len();
+    assert_eq!(before, after, "{name}: diagnostics changed\n{out}");
+    out
+}
+
+fn sources() -> Vec<(String, String)> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut out = Vec::new();
+    for dir in [
+        "tests/fixtures",
+        "tests/type-errors",
+        "examples/library/src",
+    ] {
+        let mut entries: Vec<_> = std::fs::read_dir(root.join(dir))
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "effect"))
+            .collect();
+        entries.sort();
+        for p in entries {
+            out.push((
+                p.display().to_string(),
+                std::fs::read_to_string(&p).unwrap(),
+            ));
+        }
+    }
+    // The complete examples of the language reference.
+    let doc = std::fs::read_to_string(root.join("docs/language.md")).unwrap();
+    for (i, block) in doc.split("```ts\n").skip(1).enumerate() {
+        let code = &block[..block.find("```").unwrap()];
+        if !code.contains('…') && !code.contains("import * as $") && parse_module(code).1.is_empty()
+        {
+            out.push((format!("docs/language.md block {i}"), code.to_string()));
+        }
+    }
+    out.push(("stress".into(), STRESS.to_string()));
+    out.push(("edge cases".into(), EDGE.to_string()));
+    out
+}
+
+fn variants() -> Vec<FormatOptions> {
+    vec![
+        FormatOptions::default(),
+        FormatOptions {
+            print_width: 40,
+            semi: true,
+            single_quote: true,
+            trailing_comma: TrailingComma::None,
+            ..FormatOptions::default()
+        },
+        FormatOptions {
+            print_width: 20,
+            use_tabs: true,
+            tab_width: 4,
+            trailing_comma: TrailingComma::Es5,
+            ..FormatOptions::default()
+        },
+        FormatOptions {
+            print_width: 80,
+            ..FormatOptions::default()
+        },
+    ]
+}
+
+#[test]
+fn formatting_keeps_the_code() {
+    for (name, src) in sources() {
+        for options in variants() {
+            check(&name, &src, &options);
+        }
+    }
+}
+
+fn fmt_with(src: &str, options: FormatOptions) -> String {
+    format(src, &options).unwrap()
+}
+
+fn fmt(src: &str) -> String {
+    fmt_with(src, FormatOptions::default())
+}
+
+#[test]
+fn layout_follows_prettier() {
+    assert_eq!(
+        fmt("fn f(a: number) { if (a) { return a } else { return 0 } }"),
+        "fn f(a: number) {\n  if (a) {\n    return a\n  } else {\n    return 0\n  }\n}\n"
+    );
+    assert_eq!(
+        fmt("const a = f(1,2,)\nconst b = { x: 1, y: [1, 2,], }\n"),
+        "const a = f(1, 2)\nconst b = { x: 1, y: [1, 2] }\n"
+    );
+    let options = FormatOptions {
+        print_width: 40,
+        ..FormatOptions::default()
+    };
+    assert_eq!(
+        fmt_with("const total = first(argument) + second(argument)", options),
+        "const total =\n  first(argument) + second(argument)\n"
+    );
+}
+
+#[test]
+fn variants_and_newline_rules() {
+    // A variant after `?` keeps its space: `?.Cash()` would be optional chaining.
+    assert_eq!(
+        fmt("const p = paid ? .Card(c) : .Cash()"),
+        "const p = paid ? .Card(c) : .Cash()\n"
+    );
+    // A member that starts with an uppercase letter never starts a line, where it would be a
+    // variant.
+    let narrow = FormatOptions {
+        print_width: 30,
+        ..FormatOptions::default()
+    };
+    let out = fmt_with("x.aaaa(1).Bbbb.cccc(2).dddd(3).eeee(4)", narrow);
+    assert!(
+        !out.lines().any(|l| l.trim_start().starts_with(".B")),
+        "{out}"
+    );
+    // A statement that would continue the previous line keeps a leading semicolon.
+    assert_eq!(fmt("a(); -b()"), "a()\n;-b()\n");
+}
+
+#[test]
+fn options() {
+    let src = "import {a} from 'x'\nconst s = \"it's\"\nf(aaaaaaaaaa, bbbbbbbbbb)\n";
+    let out = fmt_with(
+        src,
+        FormatOptions {
+            semi: true,
+            single_quote: true,
+            print_width: 20,
+            trailing_comma: TrailingComma::None,
+            use_tabs: true,
+            ..FormatOptions::default()
+        },
+    );
+    assert_eq!(
+        out,
+        "import { a } from 'x';\nconst s = \"it's\";\nf(\n\taaaaaaaaaa,\n\tbbbbbbbbbb\n);\n"
+    );
+}
+
+#[test]
+fn comments_stay_with_their_items() {
+    let src = "const o = {\n  a: 1, // one\n  // before b\n  b: 2,\n}\n\n\n// end\n";
+    assert_eq!(
+        fmt(src),
+        "const o = {\n  a: 1, // one\n  // before b\n  b: 2,\n}\n\n// end\n"
+    );
+    // A comment the printer cannot place keeps the statement as written.
+    assert_eq!(
+        fmt("const x = a +  /* c */ b"),
+        "const x = a +  /* c */ b\n"
+    );
+}
+
+#[test]
+fn syntax_errors_are_returned() {
+    assert!(format("const = 1", &FormatOptions::default()).is_err());
+}
+
+const STRESS: &str = r#"// A file header.
+
+import { Effect, Schema } from "effect" // trailing
+import type { A, B } from './types'
+
+/** Docs for the type. */
+type Long = "aaaaaaaaaaaa" | "bbbbbbbbbbbbbbb" | "cccccccccccccccc" | "dddddddddddddddd" | "eeeeeeee"
+
+interface Handle {
+  // the path
+  readonly path: string
+  readonly log: string[]; readonly run?: (a: number, b?: string) => Promise<void>
+}
+
+export fn long(first: string, second: number, third: { a: string, b: number }): string throws E uses R {
+  const value = someFunction(first, second, third.a, third.b, "a fairly long string argument")
+  const chained = Users.find(first).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 seconds"))!
+  const obj = { a: 1, b: "two", // two
+    c: [1, 2, 3] }
+  const cond = first.length > 10 && second > 100 || third.a == "something long enough to wrap"
+  const t = first ? .Cash() : second > 1 ? .Card({ last4: "4242" }) : .Transfer({ iban: first })
+  /* before */ const x = 1 /* after */
+  setTimeout(() => {
+    run(x)
+  }, 500)
+  each (const item of [1, 2]) { item } // not used
+  return value
+}
+
+const handler = (event: string, options?: { verbose: boolean }) => console.log(event, options?.verbose ?? false)
+
+fn matched(p: Payment) {
+  return match (p) {
+    .Card({ last4 }) => `card ${last4}`, // destructure
+    .Transfer(t) => {
+      const bank = Banks.byIban(t.iban)
+      `transfer to ${bank.name}`
+    },
+
+    .Cash => "cash"
+  }
+}
+"#;
+
+const EDGE: &str = r#"export * from "./a"
+export { a as b, c } from './c'
+export type Pick2<T, K extends keyof T> = { [P in K]: T[P] }
+export type IsString<T> = T extends string ? "yes" : T extends number ? "number" : "no"
+const id = <T,>(x: T): T => x
+
+fn chains(service: Service) {
+  const s = service.method(argument).Inner.call(another).more(thirdArgument).final(fourthArgument, fifth)
+  const o = maybe?.(1)?.[0]?.value
+  const n = new Foo
+  const k = - -x + typeof y + (!(z))
+  const e = a ** b in c
+  const arr = [a, , b]
+  const holes = [a,,]
+  let one = 1, two = 2
+  const { first = 1, second: { third }, ...rest } = source
+  const [head, , ...tail] = list
+  const tagged = sql`select ${one} from t`
+  const lines = format(`
+first line
+  second line
+`)
+  const x = a + /* inside */ b
+  a()
+  ;-b()
+  const signal = await fetch(url, { signal: await.signal })
+  if (first.length > 10 && second.length > 20 && third.length > 30 && fourth.length > 40) {
+    run()
+  }
+  if (x) {
+    // nothing yet
+  } else {
+  }
+  for (;;) { break }
+  for (let i = 0, j = 10; i < j; i++) { log(i, j) }
+  const fnObj = { [key]: 1, "quoted-key": 2, 'single': 3, method<T>(x: T): T { return x }, get: () => ({ a: 1 }) }
+  return a && b && cccccccccccccccccccccccccccccccc && dddddddddddddddddddddddddddddddddd && eeeeeeeeeeeeeeeeeeee
+}
+
+/**
+ * A documented function.
+ * @param x the value
+ */
+fn documented(x: number) {
+  return x
+}
+
+struct Checked {
+  name: string where Schema.isMinLength(1), Schema.isMaxLength(20)
+  // a comment between fields
+  age?: number
+}
+
+enum Shape {
+  Circle { radius: number }
+  Rect { width: number, height: number, label: string, description: string, tags: string[] }
+  Empty
+}
+
+service Store {
+  /** Finds a value. */
+  fn get(key: string): string throws Missing
+  fn set(key: string, value: string) // sets
+}
+
+layer StoreMemory: Store {
+  const map = new Map<string, string>()
+  fn get(key) { return map.get(key) ?? panic("missing") }
+  fn set(key, value) { map.set(key, value) }
+}
+
+export default chains
+// The end.
+"#;

@@ -1,35 +1,62 @@
 import { Effect } from "effect"
 
-export error NotFound { id: string }
-export error Banned { reason: string }
-export error Timeout { after: number }
-export error Refused { reason: string }
+export error NotFound {
+  id: string
+}
+export error Banned {
+  reason: string
+}
+export error Timeout {
+  after: number
+}
+export error Refused {
+  reason: string
+}
 
 export fn find(id: string) {
-  if (id == "missing") { throw new NotFound({ id }) }
-  if (id == "banned") { throw new Banned({ reason: "spam" }) }
-  if (id == "slow") { throw new Timeout({ after: 5 }) }
-  if (id == "boom") { panic("boom") }
+  if (id == "missing") {
+    throw new NotFound({ id })
+  }
+  if (id == "banned") {
+    throw new Banned({ reason: "spam" })
+  }
+  if (id == "slow") {
+    throw new Timeout({ after: 5 })
+  }
+  if (id == "boom") {
+    panic("boom")
+  }
   return `user ${id}`
 }
 
 export fn lookup(id: string) {
-  return try { find(id)! }
-  catch .NotFound { "guest" }
-  catch .Banned(e) { throw new Refused({ reason: e.reason }) }
-  catch .Timeout({ after }) {
+  return try {
+    find(id)!
+  } catch .NotFound {
+    "guest"
+  } catch .Banned(e) {
+    throw new Refused({ reason: e.reason })
+  } catch .Timeout({ after }) {
     const note = `timed out after ${after}`
     note
   }
 }
 
 export fn lookupOrNull(id: string) {
-  const user = try { find(id)! } catch e { null }
+  const user = try {
+    find(id)!
+  } catch e {
+    null
+  }
   return user
 }
 
 export fn either(id: string) {
-  return try { find(id)! } catch .NotFound | .Timeout { "soft failure" }
+  return try {
+    find(id)!
+  } catch .NotFound | .Timeout {
+    "soft failure"
+  }
 }
 
 // A statement `try` has no value; its blocks assign a variable declared before it.
@@ -46,7 +73,9 @@ export fn assigned(id: string) {
 // Inside a block used as a value, statements are allowed before the last line.
 export fn early(id: string) {
   const user = try {
-    if (id == "root") { return "admin" }
+    if (id == "root") {
+      return "admin"
+    }
     const found = find(id)!
     found.length > 6 ? "long" : found
   } catch .NotFound {
@@ -65,7 +94,9 @@ export fn tailTry(id: string) {
 }
 
 export fn greeting(id: string) {
-  const user = try { find(id)! } catch .NotFound {
+  const user = try {
+    find(id)!
+  } catch .NotFound {
     return "hello, stranger"
   } catch .Banned | .Timeout {
     return "go away"
@@ -131,6 +162,8 @@ export fn withTimeout() {
 
 export fn deadline(id: string) {
   const user = find(id)!
-  if (user.length > 100) { return "long" }
+  if (user.length > 100) {
+    return "long"
+  }
   return user
 }

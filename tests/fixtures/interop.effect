@@ -6,7 +6,9 @@ export service Greeter {
 }
 
 export layer GreeterLive(greeting: string): Greeter {
-  fn greet(name) { return `${greeting}, ${name}!` }
+  fn greet(name) {
+    return `${greeting}, ${name}!`
+  }
 }
 
 // Plain functions keep JavaScript exceptions, with `finally`.
@@ -42,7 +44,9 @@ export fn onMessage(name: string, replies: string[]) {
 
 export const listen = (emitter: EventEmitter, replies: string[]) => {
   const runtime = ManagedRuntime.make(GreeterLive("Hello"))
-  emitter.on("message", (name: string) => { runtime.runFork(onMessage(name, replies)) })
+  emitter.on("message", (name: string) => {
+    runtime.runFork(onMessage(name, replies))
+  })
   return runtime
 }
 

@@ -1,6 +1,8 @@
 import { Effect, Layer, Ref } from "effect"
 
-export error NotFound { id: string }
+export error NotFound {
+  id: string
+}
 
 export struct User {
   id: string
@@ -21,8 +23,12 @@ export service Users {
 export layer LogMemory: Log {
   const buffer: string[] = []
 
-  fn info(message) { buffer.push(message) }
-  fn lines() { return [...buffer] }
+  fn info(message) {
+    buffer.push(message)
+  }
+  fn lines() {
+    return [...buffer]
+  }
 }
 
 export layer UsersSeeded(seed: User[]): Users {
@@ -33,7 +39,9 @@ export layer UsersSeeded(seed: User[]): Users {
   fn find(id) {
     const users = Ref.get(store)!
     const user = users.get(id)
-    if (!user) { throw new NotFound({ id }) }
+    if (!user) {
+      throw new NotFound({ id })
+    }
     return user
   }
 
@@ -44,7 +52,9 @@ export layer UsersSeeded(seed: User[]): Users {
     return renamed
   }
 
-  fn count() { return Ref.get(store)!.size }
+  fn count() {
+    return Ref.get(store)!.size
+  }
 }
 
 export fn renameAll(ids: string[], suffix: string) {

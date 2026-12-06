@@ -76,8 +76,12 @@ export const status = (code: number) => match (code) {
 }
 
 export const narrow = (p: Payment) => {
-  if (p is .Cash) { return "cash" }
-  if (p is not .Card) { return `transfer to ${p.iban}` }
+  if (p is .Cash) {
+    return "cash"
+  }
+  if (p is not .Card) {
+    return `transfer to ${p.iban}`
+  }
   return `card ${p.last4}`
 }
 
@@ -90,13 +94,14 @@ export const short = (p: Payment) => match (p) {
   _ => "other",
 }
 
-export const make = (id: string): Order => new Order({
-  id,
-  total: 10,
-  payment: .Card({ last4: "4242" }),
-  tags: [],
-  createdAt: new Date(0),
-})
+export const make = (id: string): Order =>
+  new Order({
+    id,
+    total: 10,
+    payment: .Card({ last4: "4242" }),
+    tags: [],
+    createdAt: new Date(0),
+  })
 
 export const cash: Payment = .Cash()
 export const full: Payment = Payment.Transfer({ iban: "DE00" })
@@ -112,9 +117,21 @@ export fn declinedRoundTrip(e: Declined) {
   return Declined.decode(Declined.encode(e)!)!
 }
 
-export fn decodePayment(input: unknown) { return Payment.decode(input)! }
-export fn decodeReason(input: unknown) { return Reason.decode(input)! }
-export fn decodeContact(input: unknown) { return Contact.decode(input)! }
-export fn decodeCategory(input: unknown) { return Category.decode(input)! }
-export fn decodeAuthor(input: unknown) { return Author.decode(input)! }
-export fn decodeTree(input: unknown) { return Tree.decode(input)! }
+export fn decodePayment(input: unknown) {
+  return Payment.decode(input)!
+}
+export fn decodeReason(input: unknown) {
+  return Reason.decode(input)!
+}
+export fn decodeContact(input: unknown) {
+  return Contact.decode(input)!
+}
+export fn decodeCategory(input: unknown) {
+  return Category.decode(input)!
+}
+export fn decodeAuthor(input: unknown) {
+  return Author.decode(input)!
+}
+export fn decodeTree(input: unknown) {
+  return Tree.decode(input)!
+}
