@@ -15,12 +15,12 @@ export fn find(id: string) {
 
 export fn lookup(id: string) {
   try { find(id)! }
-    catch .NotFound { "guest" }
-    catch .Banned(e) { throw new Refused({ reason: e.reason }) }
-    catch .Timeout({ after }) {
-      const note = `timed out after ${after}`
-      note
-    }
+  catch .NotFound { "guest" }
+  catch .Banned(e) { throw new Refused({ reason: e.reason }) }
+  catch .Timeout({ after }) {
+    const note = `timed out after ${after}`
+    note
+  }
 }
 
 export fn lookupOrNull(id: string) {

@@ -54,3 +54,14 @@ zed:
 # Build the example library from .effect files and import it as a consumer would.
 example: install wasm
     cd examples/library && vp run build && node +check.ts
+
+# Format .effect files in place.
+fmt:
+    cargo run -q -p tse_cli -- fmt tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
+    cargo fmt --all
+
+# Check formatting, lints and types.
+check: install
+    cargo run -q -p tse_cli -- fmt --check tests/fixtures/*.effect tests/type-errors/*.effect examples/library/src/*.effect
+    cargo fmt --all --check
+    cargo clippy --workspace -- -D warnings

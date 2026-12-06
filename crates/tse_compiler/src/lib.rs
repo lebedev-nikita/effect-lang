@@ -6,6 +6,7 @@
 pub mod ast;
 pub mod code;
 pub mod diagnostics;
+pub mod format;
 pub mod lower;
 pub mod parser;
 pub mod scanner;

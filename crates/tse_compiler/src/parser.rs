@@ -754,25 +754,26 @@ impl<'a> Parser<'a> {
 
     fn assign(&mut self) -> PResult<Expr> {
         let left = self.binary(0)?;
-        if self.continues() && self.tok().kind == TokenKind::Punct {
-            if let Some((op, n)) = self.assign_op() {
-                let start = self.tok().start;
-                for _ in 0..n {
-                    self.bump();
-                }
-                let op_span = Span::new(start, self.prev_end());
-                let _ = op;
-                let right = self.assign()?;
-                let span = left.span.to(right.span);
-                return Ok(Expr {
-                    kind: ExprKind::Assign {
-                        left: Box::new(left),
-                        op: op_span,
-                        right: Box::new(right),
-                    },
-                    span,
-                });
+        if self.continues()
+            && self.tok().kind == TokenKind::Punct
+            && let Some((op, n)) = self.assign_op()
+        {
+            let start = self.tok().start;
+            for _ in 0..n {
+                self.bump();
             }
+            let op_span = Span::new(start, self.prev_end());
+            let _ = op;
+            let right = self.assign()?;
+            let span = left.span.to(right.span);
+            return Ok(Expr {
+                kind: ExprKind::Assign {
+                    left: Box::new(left),
+                    op: op_span,
+                    right: Box::new(right),
+                },
+                span,
+            });
         }
         Ok(left)
     }
@@ -1860,13 +1861,13 @@ impl<'a> Parser<'a> {
         let mut end = body.span.end;
         while self.is("catch") {
             let ckw = self.bump();
-            if let Some(last) = catches.last() {
-                if matches!(last.kind, CatchKind::All(_)) {
-                    return Err(syntax(
-                        "'catch e' catches everything and must come last",
-                        last.span,
-                    ));
-                }
+            if let Some(last) = catches.last()
+                && matches!(last.kind, CatchKind::All(_))
+            {
+                return Err(syntax(
+                    "'catch e' catches everything and must come last",
+                    last.span,
+                ));
             }
             let kind = if self.is("(") {
                 return Err(Diagnostic::new(
@@ -2216,10 +2217,10 @@ impl<'a> Parser<'a> {
         let save = self.pos;
         if self.is("const") || self.is("let") {
             let decl_kw = self.bump();
-            if let Ok(pattern) = self.with_nl(false, |p| p.pattern()) {
-                if self.is("of") || self.is("in") {
-                    return Ok(StmtKind::ForOf(self.for_of_rest(kw, decl_kw, pattern)?));
-                }
+            if let Ok(pattern) = self.with_nl(false, |p| p.pattern())
+                && (self.is("of") || self.is("in"))
+            {
+                return Ok(StmtKind::ForOf(self.for_of_rest(kw, decl_kw, pattern)?));
             }
             self.pos = save;
         } else if self.tok().kind == TokenKind::Ident && self.peek_is(1, "in") {

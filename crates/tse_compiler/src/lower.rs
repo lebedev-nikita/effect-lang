@@ -97,16 +97,8 @@ impl Escapes {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum DataKind {
-    Class,
-    Enum,
-    Alias,
-}
-
 struct DataInfo {
     index: usize,
-    kind: DataKind,
     scc: usize,
     in_cycle: bool,
 }
@@ -329,7 +321,7 @@ impl<'a> Lowerer<'a> {
     // ---------------------------------------------------------------- analysis
 
     fn analyze(&mut self, module: &Module) {
-        let mut decls: Vec<(String, DataKind, Vec<String>, usize)> = Vec::new();
+        let mut decls: Vec<(String, Vec<String>, usize)> = Vec::new();
         let mut aliases: Vec<(String, Vec<String>)> = Vec::new();
         let mut plain: HashSet<String> = HashSet::new();
         for s in &module.stmts {
@@ -341,14 +333,14 @@ impl<'a> Lowerer<'a> {
                 }
                 StmtKind::Struct(d) | StmtKind::Error(d) => {
                     let names = field_names(self.src, &d.fields);
-                    decls.push((self.t(d.name).into(), DataKind::Class, names, decls.len()));
+                    decls.push((self.t(d.name).into(), names, decls.len()));
                 }
                 StmtKind::Enum(e) => {
                     let mut names = Vec::new();
                     for v in &e.variants {
                         names.extend(field_names(self.src, &v.fields));
                     }
-                    decls.push((self.t(e.name).into(), DataKind::Enum, names, decls.len()));
+                    decls.push((self.t(e.name).into(), names, decls.len()));
                 }
                 StmtKind::TypeAlias(a) => match &a.field {
                     Some(f) => {
@@ -396,7 +388,7 @@ impl<'a> Lowerer<'a> {
         for (name, names) in &aliases {
             if with_schema.contains(name) {
                 self.aliases_with_schema.insert(name.clone());
-                decls.push((name.clone(), DataKind::Alias, names.clone(), decls.len()));
+                decls.push((name.clone(), names.clone(), decls.len()));
             }
         }
         // Order of appearance in the file decides which references are forward.
@@ -423,21 +415,19 @@ impl<'a> Lowerer<'a> {
             .iter()
             .map(|n| {
                 let d = decls.iter().find(|d| &d.0 == n).unwrap();
-                d.2.iter()
+                d.1.iter()
                     .filter_map(|r| index_of.get(r).copied())
                     .collect()
             })
             .collect();
         let scc = tarjan(&edges);
         for (i, n) in order.iter().enumerate() {
-            let kind = decls.iter().find(|d| &d.0 == n).unwrap().1;
             let in_cycle = scc.iter().enumerate().any(|(j, c)| j != i && *c == scc[i])
                 || edges[i].contains(&i);
             self.data.insert(
                 n.clone(),
                 DataInfo {
                     index: i,
-                    kind,
                     scc: scc[i],
                     in_cycle,
                 },
@@ -536,14 +526,12 @@ impl<'a> Lowerer<'a> {
             self.indent = saved_indent;
             cur = s.span.end;
         }
-        if stmts.is_empty() {
-            if matches!(target, Target::Assign(_) | Target::Push(_)) {
-                self.err(
-                    MISPLACED,
-                    "A block used as a value must end with an expression",
-                    Span::new(from, to),
-                );
-            }
+        if stmts.is_empty() && matches!(target, Target::Assign(_) | Target::Push(_)) {
+            self.err(
+                MISPLACED,
+                "A block used as a value must end with an expression",
+                Span::new(from, to),
+            );
         }
         out.push_src(Span::new(cur, to));
         out
@@ -1276,7 +1264,7 @@ impl<'a> Lowerer<'a> {
                     .iter()
                     .map(|p| self.pat_test(p, &subject_text))
                     .collect();
-                c.push_text(if i == 0 { "if (" } else { "if (" });
+                c.push_text("if (");
                 for (j, t) in tests.into_iter().enumerate() {
                     if j > 0 {
                         c.push_text(" || ");
@@ -1413,16 +1401,16 @@ impl<'a> Lowerer<'a> {
         Code::text(t)
     }
 
+    /// The statements of `block` as a nested generator, between `prefix` and `suffix`.
     fn gen_body(
         &mut self,
-        stmts: &[Stmt],
-        from: u32,
-        to: u32,
+        block: &Block,
         wrap: bool,
         value: bool,
         prefix: Code,
         suffix: Code,
     ) -> Code {
+        let (stmts, from, to) = (&block.stmts, block.span.start + 1, block.span.end - 1);
         let inner_target = if value {
             Target::Return
         } else {
@@ -1450,15 +1438,7 @@ impl<'a> Lowerer<'a> {
         let esc = escapes_block(body);
         let wrap = self.needs_wrap(esc, target);
         let value = *target != Target::Discard;
-        let inner = self.gen_body(
-            &body.stmts,
-            body.span.start + 1,
-            body.span.end - 1,
-            wrap,
-            value,
-            Code::new(),
-            Code::new(),
-        );
+        let inner = self.gen_body(body, wrap, value, Code::new(), Code::new());
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
         gen_c.push_atom(format!("{scoped}("), kw);
@@ -1480,15 +1460,7 @@ impl<'a> Lowerer<'a> {
         }
         let esc = escapes_block(body);
         let wrap = esc.any();
-        let inner = self.gen_body(
-            &body.stmts,
-            body.span.start + 1,
-            body.span.end - 1,
-            wrap,
-            true,
-            Code::new(),
-            Code::new(),
-        );
+        let inner = self.gen_body(body, wrap, true, Code::new(), Code::new());
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
         gen_c.push_atom(format!("{scoped}("), kw);
@@ -1708,15 +1680,7 @@ impl<'a> Lowerer<'a> {
         } else {
             (Code::new(), Code::new())
         };
-        let body = self.gen_body(
-            &t.body.stmts,
-            t.body.span.start + 1,
-            t.body.span.end - 1,
-            wrap,
-            value,
-            prefix,
-            suffix,
-        );
+        let body = self.gen_body(&t.body, wrap, value, prefix, suffix);
         let catch_fn = self.effect("catch");
         let gen_fn = self.effect("gen");
         let mut handler = Code::new();
@@ -1901,10 +1865,11 @@ impl<'a> Lowerer<'a> {
 
     fn expr(&mut self, e: &Expr) -> Code {
         if self.is_plain(e) {
-            if let ExprKind::Ident = e.kind {
-                if self.in_await && self.t(e.span) == "$signal" {
-                    return Code::src(e.span);
-                }
+            if let ExprKind::Ident = e.kind
+                && self.in_await
+                && self.t(e.span) == "$signal"
+            {
+                return Code::src(e.span);
             }
             return Code::src(e.span);
         }
@@ -2577,7 +2542,7 @@ impl<'a> Lowerer<'a> {
         let name = self.t(s);
         let root = name.split('.').next().unwrap_or(name);
         if let Some(info) = self.data.get(name) {
-            let (index, scc, kind, in_cycle) = (info.index, info.scc, info.kind, info.in_cycle);
+            let (index, scc, in_cycle) = (info.index, info.scc, info.in_cycle);
             let cur = self.current_data;
             let same_cycle = cur.is_some_and(|c| {
                 self.data.values().any(|d| d.index == c && d.scc == scc) && in_cycle
@@ -2585,11 +2550,7 @@ impl<'a> Lowerer<'a> {
             if same_cycle {
                 let suspend = self.schema("suspend");
                 let codec = self.schema("Codec");
-                let ty = if kind == DataKind::Class {
-                    name.to_string()
-                } else {
-                    name.to_string()
-                };
+                let ty = name.to_string();
                 return Code::text(format!("{suspend}((): {codec}<{ty}, $Encoded_{name}> => "))
                     .with(Code::src(s))
                     .with_text(")");

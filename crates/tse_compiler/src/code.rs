@@ -169,16 +169,15 @@ impl Code {
                 Piece::Src { start, end } => {
                     text.push_str(&src[*start as usize..*end as usize]);
                     // Merge with the previous verbatim mapping when both texts continue it.
-                    if let Some(last) = maps.last_mut() {
-                        if last.kind == Kind::Verbatim
-                            && last.features.is_none()
-                            && last.virtual_start + last.virtual_len == v
-                            && last.original_start + last.original_len == *start
-                        {
-                            last.virtual_len += end - start;
-                            last.original_len += end - start;
-                            continue;
-                        }
+                    if let Some(last) = maps.last_mut()
+                        && last.kind == Kind::Verbatim
+                        && last.features.is_none()
+                        && last.virtual_start + last.virtual_len == v
+                        && last.original_start + last.original_len == *start
+                    {
+                        last.virtual_len += end - start;
+                        last.original_len += end - start;
+                        continue;
                     }
                     maps.push(Mapping {
                         virtual_start: v,

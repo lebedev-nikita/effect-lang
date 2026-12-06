@@ -1,29 +1,50 @@
-//! `tse emit <file>`: prints the TypeScript generated for a `.effect` file.
+//! Command-line tools for `.effect` files.
 
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: tse emit <file.effect> [--map]\n\nPrints the TypeScript generated for a TSE file.\n  --map  also print the span map, one mapping per line";
+const USAGE: &str = "Usage:
+  tse emit <file.effect> [--map]    Print the TypeScript generated for a file.
+                                    --map also prints the span map, one mapping per line.
+  tse fmt [--check] <files...>      Fix indentation and whitespace in place.
+                                    --check only reports files that would change.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (Some(cmd), Some(file)) = (args.first(), args.get(1)) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    if cmd != "emit" {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    match args.first().map(String::as_str) {
+        Some("emit") if args.len() >= 2 => emit(&args[1], args.iter().any(|a| a == "--map")),
+        Some("fmt") => {
+            let check = args.iter().any(|a| a == "--check");
+            let files: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with("--")).collect();
+            if files.is_empty() {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+            fmt(&files, check)
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
     }
-    let src = match std::fs::read_to_string(file) {
-        Ok(s) => s,
+}
+
+fn read(file: &str) -> Option<String> {
+    match std::fs::read_to_string(file) {
+        Ok(s) => Some(s),
         Err(e) => {
             eprintln!("tse: cannot read {file}: {e}");
-            return ExitCode::FAILURE;
+            None
         }
+    }
+}
+
+fn emit(file: &str, map: bool) -> ExitCode {
+    let Some(src) = read(file) else {
+        return ExitCode::FAILURE;
     };
     let out = tse_compiler::compile(&src, &tse_compiler::Options::default());
     print!("{}", out.code);
-    if args.iter().any(|a| a == "--map") {
+    if map {
         for m in &out.mappings {
             let orig =
                 &src[m.original_start as usize..(m.original_start + m.original_len) as usize];
@@ -44,6 +65,36 @@ fn main() -> ExitCode {
     } else {
         ExitCode::SUCCESS
     }
+}
+
+fn fmt(files: &[&String], check: bool) -> ExitCode {
+    let mut status = ExitCode::SUCCESS;
+    for file in files {
+        let Some(src) = read(file) else {
+            status = ExitCode::FAILURE;
+            continue;
+        };
+        match tse_compiler::format::format(&src) {
+            Ok(formatted) if formatted == src => {}
+            Ok(formatted) if check => {
+                println!("{file}");
+                status = ExitCode::FAILURE;
+                let _ = formatted;
+            }
+            Ok(formatted) => {
+                if let Err(e) = std::fs::write(file, formatted) {
+                    eprintln!("tse: cannot write {file}: {e}");
+                    status = ExitCode::FAILURE;
+                }
+            }
+            Err(d) => {
+                let (line, col) = line_col(&src, d.start as usize);
+                eprintln!("{file}:{line}:{col}: tse{}: {}", d.code, d.message);
+                status = ExitCode::FAILURE;
+            }
+        }
+    }
+    status
 }
 
 fn line_col(src: &str, offset: usize) -> (usize, usize) {
