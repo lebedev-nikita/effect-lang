@@ -1,0 +1,49 @@
+import { Effect, Layer, ManagedRuntime } from "effect"
+import { EventEmitter } from "node:events"
+
+export service Greeter {
+  fn greet(name: string): string
+}
+
+export layer GreeterLive(greeting: string): Greeter {
+  fn greet(name) { `${greeting}, ${name}!` }
+}
+
+// Plain functions keep JavaScript exceptions, with `finally`.
+export const safeParse = (text: string) => {
+  const log: string[] = []
+  const value = try {
+    JSON.parse(text) as unknown
+  } catch e {
+    log.push(String(e))
+    null
+  }
+  try {
+    log.push("work")
+  } finally {
+    log.push("cleanup")
+  }
+  ({ value, log })
+}
+
+export const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b)
+
+// A callback API wrapped with Effect.callback.
+export fn nextTick(value: string) {
+  Effect.callback<string>((resume) => {
+    void setTimeout(() => resume(Effect.succeed(value)), 1)
+  })!
+}
+
+// A library calls our code: an fn started through a runtime, one line per entry point.
+export fn onMessage(name: string, replies: string[]) {
+  replies.push(Greeter.greet(name)!)
+}
+
+export const listen = (emitter: EventEmitter, replies: string[]) => {
+  const runtime = ManagedRuntime.make(GreeterLive("Hello"))
+  emitter.on("message", (name: string) => { void runtime.runFork(onMessage(name, replies)) })
+  runtime
+}
+
+export const unwrap = (value: string | undefined) => value ?? panic("no value")
