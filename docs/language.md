@@ -25,8 +25,8 @@ layer UsersMemory: Users {
 
   fn find(id) {
     const user = users.get(id)
-    if (user == undefined) { throw new NotFound({ id }) }
-    user
+    if (!user) { throw new NotFound({ id }) }
+    return user
   }
 }
 
@@ -34,7 +34,7 @@ fn greeting(id: string) {
   const user = try { Users.find(id)! } catch .NotFound {
     return "hello, stranger"
   }
-  if (user.role == "admin") { `hello, admin ${user.name}` } else { `hello, ${user.name}` }
+  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 }
 ```
 
@@ -50,54 +50,57 @@ result. Consequences that shape the language:
 
 - Types of results, errors and dependencies are inferred by TypeScript, as in hand-written Effect code.
 - Running an effect is always marked in the source (`!`), because the compiler cannot tell an effect from a value.
-- A missing `match` arm or a non-boolean condition is reported by `tsc`, not by the Effect Lang compiler.
+- A missing `match` arm or a wrong result type is reported by `tsc`, not by the Effect Lang compiler.
 
 ## Relationship to TypeScript
 
-Expressions, types, imports and exports, destructuring, template literals, `interface`, `type`, arrow functions and
-`function` declarations use TypeScript syntax. `export` works on every Effect Lang declaration. The differences:
+Expressions, types, imports and exports, destructuring, template literals, `interface`, `type`, arrow functions,
+`function` declarations, `return`, `if`, loops, the conditional operator, truthiness and semicolons work as in
+TypeScript. `export` works on every Effect Lang declaration. The differences:
 
 | TypeScript | Effect Lang |
 |---|---|
 | `===`, `!==` | `==`, `!=` with the same strict meaning. `===` and `!==` are syntax errors. |
-| `cond ? a : b` | `if (cond) { a } else { b }` |
 | `switch` | `match` |
 | `var` | Removed. `const` and `let` are unchanged. |
 | `for (k in obj)` | Removed. Use `Object.keys(obj)`. |
 | `x!` (non-null assertion) | Removed. `!` runs an effect. Use `??` or `?.`. |
 | `async` functions, generators | Removed. `await` exists only in [effectful code](#effects). |
 | `class`, TS `enum`, `namespace`, decorators | Removed. Use `struct`, `enum`, `error`, `service`. |
-| Truthiness in conditions | Conditions must be `boolean`. |
 | Braceless `if` and loop bodies | Braces are required. |
-| `return` required | A function returns its last expression. |
-| Semicolons | A newline ends a statement. `;` is allowed only in the header of a counting `for`. |
+| A statement that has no effect, such as `x * 2` | A compile error, usually a missing `return`. |
 
 ## Lexical rules
 
-A newline ends a statement, except:
+Semicolons are optional. A newline ends a statement, except:
 
 - directly inside `(…)`, `[…]` or an object literal;
-- after a line that ends with a binary operator, `=`, `=>`, `,` or `.`;
-- before a line that starts with `catch`, `else`, `&&`, `||`, `??`, `?.`, or a `.` that is not followed by an uppercase
-  letter;
+- after a line that ends with a binary operator, `=`, `=>`, `,`, `.`, `?` or `:`;
+- before a line that starts with a binary or assignment operator, `?`, `:`, `?.`, `in`, `instanceof`, `catch`, `else`,
+  or a `.` that is not followed by an uppercase letter;
 - inside a type, before a line that starts with `|`, `&`, `?` or `:`;
 - between the `}` of a `do` block and its `while`.
 
 ```ts
 const user = Users.find(id)
   .pipe(Effect.retry({ times: 3 }))!     // continues the previous line
+const label = user.active
+  ? user.name
+  : "inactive"
 ```
 
-A line that starts with `.` followed by an uppercase letter is an [enum variant](#variants), not a continuation.
-Variant names must therefore start with an uppercase letter.
+A line that starts with `(`, `[`, `!`, `++`, `--` or `.` followed by an uppercase letter starts a new statement. Unlike
+TypeScript, such a line never continues the previous one, so it needs no leading `;`. A `.` followed by an uppercase
+letter is an [enum variant](#variants), so variant names must start with an uppercase letter.
 
 Postfix `!` must be on the same line as its operand. `!=` is always the inequality operator, so comparing the result of
-a run needs a space: `load()! == x`.
+a run needs a space: `load()! == x`. A variant after `?` needs a space too: `paid ? .Card(card) : .Cash()`, because
+`?.` is optional chaining.
 
 A `{` at the start of a statement, or after `=>`, opens a block. To write an object literal there, wrap it in
 parentheses.
 
-`fn`, `error`, `struct`, `enum`, `service`, `layer`, `match`, `scope`, `defer`, `release`, `par`, `is`, `not`,
+`fn`, `error`, `struct`, `enum`, `service`, `layer`, `match`, `each`, `scope`, `defer`, `release`, `par`, `is`, `not`,
 `throws`, `uses` and `panic` are reserved: they cannot name a variable, parameter, function or import. They remain
 valid as property names, so `text.match(re)` and `result.error` work. A library export with one of these names is
 renamed where it is imported or destructured:
@@ -116,95 +119,118 @@ Every identifier that starts with `$` is also reserved; the compiler uses that p
 `==` and `!=` compile to `===` and `!==`. They never compare by content: two objects are equal only if they are the same
 object. Compare data by content with `Equal.equals(a, b)` from Effect.
 
-### Conditions
+### `return`
 
-The condition of `if`, `while` and `for`, and the operands of `!`, `&&` and `||` inside a condition, must have type
-`boolean`.
-
-```ts
-if (count > 0) { … }               // not: if (count)
-if (name != undefined) { … }       // not: if (name)
-if (user?.active == true) { … }    // not: if (user?.active)
-```
-
-### Blocks have values
-
-The value of a block is its last expression. A function body is a block, so a function returns its last expression.
-`return` always leaves the enclosing function and is only needed for an early exit.
+Every function returns with `return`, as in TypeScript: `fn`, arrow functions with a block body, `function`
+declarations, methods and layer methods. An arrow function with an expression body returns that expression. A function
+that ends without `return` returns `undefined`.
 
 ```ts
 fn firstAvailable(ids: string[]) {
   for (const id of ids) {
     const item = Stock.check(id)!
-    if (item.available) { return item }     // early exit
+    if (item.available) { return item }
   }
   throw new OutOfStock({ ids })
 }
 
-const double = (x: number) => { x * 2 }     // 4 for double(2); the same rule applies to plain functions
+const double = (x: number) => x * 2
 ```
 
-`if … else`, `match`, `try … catch` and `scope` are expressions. Each branch is a block, and the value of the construct
-is the value of the branch that ran.
+An expression statement whose only effect is its value, such as `x * 2`, a name or a literal, is a compile error. It
+is usually a missing `return`.
 
-- **In a value position** (the right of `=`, an argument, after `return`), every branch must end with an expression, or
-  with `throw`, `return` or `panic(…)`. Otherwise it is a compile error.
-- **As the last statement of a block or function**, the construct gives its value if every branch ends that way.
-  Otherwise it is a plain statement and the block has no value.
-- **Anywhere else** its value is discarded.
+### Blocks used as values
 
-A function whose last statement has no value (`const`, a loop, `if` without `else`) returns nothing. There is no way to
-produce a block's value from the middle of the block; branch with `if … else` at the end.
-
-To return nothing from a function that ends with a call, write `: void` in the signature or `void` before the last
-expression. This matters for callbacks passed to libraries that inspect the returned value.
+`try`, `scope`, `each` and `match` give a value when it is used: on the right of `=`, after `return`, as an argument or
+operand, or on the last line of another block used as a value. The value is the last line of the block that ran.
 
 ```ts
-fn notify(to: string): void { Mail.send(to)! }
+const user = try {
+  if (id == "root") { return admin }       // leaves the function
+  const found = Users.find(id)!
+  found.active ? found : guest             // the value of the try
+} catch .NotFound {
+  guest
+}
+```
 
-fn notifyAgain(to: string) { void Mail.send(to)! }
+Any statement can appear in such a block. Its last line must be one of:
+
+- an expression, which is the value;
+- `return`, `throw`, `break`, `continue`, or an expression that ends in `panic(…)`;
+- a `try`, `scope`, `match` or `each`, whose value becomes the block's value.
+
+An `if`, a loop, a declaration or nothing at the end is a compile error. Branch on the value with `cond ? a : b` or
+`match`.
+
+The same constructs written as statements give no value, and their blocks are ordinary blocks:
+
+```ts
+try {
+  Mail.send(user)!
+} catch .Timeout {
+  Log.warn("mail timed out")!
+}
 ```
 
 ### `if`
 
-Parentheses and braces are required. `else if` chains are written as in TypeScript.
+`if` is a statement, as in TypeScript; for a value, write `cond ? a : b`. Parentheses and braces are required, and
+`else if` chains are written as in TypeScript. Conditions use JavaScript truthiness.
 
 ```ts
-const label = if (n == 1) { "item" } else { "items" }
+if (!user) { throw new NotFound({ id }) }
+const label = n == 1 ? "item" : "items"
 ```
 
 ### Loops
 
 `for … of`, the counting `for`, `while`, `do … while`, `break` and `continue` are written as in TypeScript, with braces
-required. Loops have no value, including as the last statement of a function.
+required. Loops are statements.
 
 ```ts
 for (const user of users) { … }
 for (let i = 0; i < items.length; i++) { … }
-while (queue.length > 0) { … }
+while (queue.length) { … }
 ```
 
-`for … of` has two extensions in [effectful code](#effects).
-
-`par N` between the header and the body runs iterations concurrently, at most `N` at a time. The limit is required;
-write `par Infinity` to run everything at once. `continue` ends the current iteration; `break` and `return` are not
-allowed in the body.
+In [effectful code](#effects), `par N` between the header and the body of `for … of` runs iterations concurrently, at
+most `N` at a time. The limit is required; write `par Infinity` to run everything at once. `continue` ends the current
+iteration; `break` and `return` are not allowed in the body.
 
 ```ts
 for (const id of ids) par 8 { Stock.reserve(id)! }
 ```
 
-A `for … of` on the right of `=`, as an argument or after `return` collects the value of each iteration, in input order.
-These three positions are the only ones. `break`, `continue` and `return` are not allowed in its body.
+### `each`
+
+`each` has the header of `for … of` and makes a list with one element per iteration: the value of the body's last line,
+as in [blocks used as values](#blocks-used-as-values). `continue` skips the element; `break` stops and keeps the
+elements collected so far.
 
 ```ts
-const items = for (const id of ids) par 8 { Stock.check(id)! }
+const names = each (const id of ids) {
+  const user = Users.find(id)!
+  if (user.hidden) { continue }
+  user.name
+}
+```
+
+The list must be used; to loop for the effects alone, write `for`. `each` works in plain functions as well.
+
+In effectful code, `par N` runs the iterations concurrently, at most `N` at a time, and the list keeps the input order.
+Only `continue` is allowed in its body.
+
+```ts
+const items = each (const id of ids) par 8 { Stock.check(id)! }
 ```
 
 ### `match`
 
-Arms are separated by commas. An arm body is an expression or a block. Patterns are literals, short-form
-[variants](#variants) and `_`.
+Arms are separated by commas. An arm body is an expression or a block; a block follows the rules of
+[blocks used as values](#blocks-used-as-values) when the value of the `match` is used. Patterns are literals,
+short-form [variants](#variants) and `_`.
 
 ```ts
 const text = match (status) {
@@ -215,7 +241,10 @@ const text = match (status) {
 
 const label = match (payment) {
   .Card({ last4 }) => `card ${last4}`,     // destructure the fields
-  .Transfer(t) => `transfer to ${t.iban}`, // bind the whole value
+  .Transfer(t) => {                        // bind the whole value
+    const bank = Banks.byIban(t.iban)
+    `transfer to ${bank.name}`
+  },
   .Cash => "cash",
 }
 ```
@@ -233,8 +262,8 @@ Without `_`, a missing case is a `tsc` error that names the unhandled value.
 
 ## Effects
 
-`fn` bodies and `layer` bodies are effectful code. `!`, `await`, the `try` marker, typed `throw`, `panic`, tagged
-`catch`, `defer`, `release`, `scope`, `par` and collecting `for` are available only there, and not inside a plain
+`fn` bodies and `layer` bodies are effectful code. `!`, `await`, the `try` marker, typed `throw`, tagged `catch`,
+`defer`, `release`, `scope`, `par`, `for … par` and `each … par` are available only there, and not inside a plain
 function nested in them.
 
 ### `fn` and `!`
@@ -246,10 +275,10 @@ the caller.
 fn loadProfile(id: string) {
   const user = Users.find(id)!
   const orders = Orders.byUser(id)!
-  new Profile({ user, orders })
+  return new Profile({ user, orders })
 }
 
-const double = fn (x: number) { x * 2 }     // anonymous form
+const double = fn (x: number) { return x * 2 }     // anonymous form
 ```
 
 Without `!`, a call to an `fn` is a value that can be passed around and run later. The position of `!` shows what runs:
@@ -261,7 +290,8 @@ const user = Users.find(id).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 s
 ### Signatures
 
 The result type, `throws` and `uses` are optional, in this order, and inferred when omitted. Each part that is written
-is checked against the body.
+is checked against the body. A result type is checked at every `return`, and a body that can end without `return` does
+not match it.
 
 ```ts
 fn charge(order: Order): Receipt throws Declined | Timeout uses Bank | Log { … }
@@ -285,7 +315,8 @@ const address = server.address() ?? panic("server is not listening")
 ### `try` and `catch`
 
 `catch` handles typed errors. A `try` block needs at least one `catch`. There is no `finally`; use
-[`defer`](#defer-release-and-scope).
+[`defer`](#defer-release-and-scope). Used as a value, `try` follows the rules of
+[blocks used as values](#blocks-used-as-values).
 
 ```ts
 const user = try { Users.find(id)! }
@@ -320,7 +351,7 @@ How a library function is called depends on what it returns.
 fn loadConfig(path: string) {
   const text = await readFile(path, "utf8")
   const json = try JSON.parse(text)
-  Config.decode(json)!
+  return Config.decode(json)!
 }
 ```
 
@@ -358,7 +389,7 @@ follows a `const` declaration on the same line and takes a statement or a block.
 ```ts
 fn openFile(path: string) {
   const handle = await fs.open(path, "w") release await handle.close()
-  handle
+  return handle
 }
 
 fn openPool(url: string) {
@@ -366,13 +397,14 @@ fn openPool(url: string) {
     Log.info("closing pool")!
     await pool.end()
   }
-  pool
+  return pool
 }
 ```
 
 A failure inside `defer` or `release` is a defect, and `return` is not allowed there.
 
-`scope` closes everything acquired inside it when the block exits.
+`scope` closes everything acquired inside it when the block exits. Used as a value, its block follows the rules of
+[blocks used as values](#blocks-used-as-values).
 
 ```ts
 const text = scope {
@@ -384,7 +416,8 @@ const text = scope {
 ### Concurrency
 
 `par(a, b, …)` is an effect that runs its arguments concurrently and yields a tuple. It takes no limit, because the
-number of effects is fixed by the code. For collections, use [`for … par`](#loops). Other combinators come from Effect.
+number of effects is fixed by the code. For collections, use [`for … par`](#loops) or [`each … par`](#each). Other
+combinators come from Effect.
 
 ```ts
 const [user, orders] = par(Users.find(id), Orders.byUser(id))!
@@ -399,7 +432,7 @@ function, with the parameters in scope.
 ```ts
 fn loadName(id: string) {
   const user = Users.find(id)!
-  user.name
+  return user.name
 }.pipe(
   Effect.retry({ times: 3 }),
   Effect.annotateLogs({ id }),
@@ -511,7 +544,7 @@ errors.
 ```ts
 if (p is .Cash) { return "cash" }
 if (p is not .Card) { return `transfer to ${p.iban}` }
-`card ${p.last4}`
+return `card ${p.last4}`
 ```
 
 Writing `==` or `!=` next to a short-form variant is a compile error. Comparing variants in any other way, such as
@@ -533,7 +566,7 @@ layer UsersPg: Users {
   fn find(id) {                           // parameter types come from the service
     const rows = sql`select * from users where id = ${id}`!
     if (rows.length == 0) { throw new NotFound({ id }) }
-    User.decode(rows[0])!
+    return User.decode(rows[0])!
   }
 
   fn create(input) { … }
@@ -561,8 +594,8 @@ layer UsersSeeded(seed: User[]): Users {
 
   fn find(id) {
     const user = users.get(id)
-    if (user == undefined) { throw new NotFound({ id }) }
-    user
+    if (!user) { throw new NotFound({ id }) }
+    return user
   }
 
   fn create(input) { … }
@@ -594,7 +627,7 @@ import { HttpClient } from "effect/http"
 fn status(url: string) {
   const client = HttpClient.HttpClient!
   const res = client.get(url).pipe(Effect.timeout("2 seconds"))!
-  res.status
+  return res.status
 }
 ```
 
@@ -603,7 +636,7 @@ started through a runtime, one line per entry point:
 
 ```ts
 const runtime = ManagedRuntime.make(AppLive)
-const server = createServer((req, res) => { void runtime.runFork(onRequest(req, res)) })
+const server = createServer((req, res) => { runtime.runFork(onRequest(req, res)) })
 ```
 
 In plain functions, `throw`, `try`, `catch e` and `finally` are JavaScript exceptions as in TypeScript, except that the
@@ -627,7 +660,9 @@ classes and schemas.
 | `defer s` | `Effect.scopedWith` around the enclosing block and `Scope.addFinalizer` |
 | `const x = a release r` | `yield* Effect.acquireRelease(a, (x) => Effect.orDie(r))` |
 | `scope { … }` | `yield* Effect.scoped(Effect.gen(…))` |
-| `for (const x of xs) par n { … }` | `yield* Effect.forEach(xs, …, { concurrency: n })` |
+| `for (const x of xs) par n { … }` | `yield* Effect.forEach(xs, …, { concurrency: n, discard: true })` |
+| `each (const x of xs) { … }` | A temporary array and a `for … of` that pushes each value |
+| `each (const x of xs) par n { … }` | `yield* Effect.forEach(xs, …, { concurrency: n })` |
 | `par(a, b)` | `Effect.all([a, b], { concurrency: "unbounded" })` |
 | `fn f() { … }.pipe(a, b)` | Extra arguments of `Effect.fn` |
 | `: A throws E uses R` | `Effect.fn.Return<A, E, R>`, or a `satisfies` check for a partial signature |
@@ -645,11 +680,11 @@ classes and schemas.
 | `.T({ a })`, `.T()` | `{ _tag: "T", a }`, `{ _tag: "T" }` |
 | `E.T()` | A constructor function generated for each variant of `E` |
 | `match` | An `if` chain that ends in an `absurd` check |
-| `if … else` or `match` as a value | Statements that assign a temporary |
-| A condition | The condition, plus never-executed `satisfies boolean` checks for it and for each operand of `!`, `&&`, `\|\|` |
+| `match` as a value, or `cond ? a : b` whose branch needs statements | Statements that assign a temporary |
 
 `try`, `catch`, `scope` and a block containing `defer` become a nested generator. A `return` inside them is passed out
-through a marker object that the enclosing function checks.
+through a marker object that the enclosing function checks, unless the construct is the function's result or its last
+statement.
 
 ## End-to-end example
 
@@ -683,7 +718,7 @@ const UsersMemory = $Layer.effect(Users, $Effect.gen(function*() {
 
   const find: Users["Service"]["find"] = $Effect.fn("Users.find")(function*(id) {
     const user = users.get(id)
-    if (user === undefined) { return yield* $Effect.fail(new NotFound({ id })) }
+    if (!user) { return yield* $Effect.fail(new NotFound({ id })) }
     return user
   })
 
@@ -700,6 +735,6 @@ const greeting = $Effect.fn("greeting")(function*(id: string) {
   })))
   if ("$r" in $1) return $1.$r
   const user = $1.$v
-  if (user.role === "admin") { return `hello, admin ${user.name}` } else { return `hello, ${user.name}` }
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 })
 ```

@@ -21,8 +21,8 @@ export service Users {
 export layer LogMemory: Log {
   const buffer: string[] = []
 
-  fn info(message) { void buffer.push(message) }
-  fn lines() { [...buffer] }
+  fn info(message) { buffer.push(message) }
+  fn lines() { return [...buffer] }
 }
 
 export layer UsersSeeded(seed: User[]): Users {
@@ -33,18 +33,18 @@ export layer UsersSeeded(seed: User[]): Users {
   fn find(id) {
     const users = Ref.get(store)!
     const user = users.get(id)
-    if (user == undefined) { throw new NotFound({ id }) }
-    user
+    if (!user) { throw new NotFound({ id }) }
+    return user
   }
 
   fn rename(id, name) {
     const user = find(id)!
     const renamed = new User({ ...user, name })
     Ref.update(store, (m) => new Map(m).set(id, renamed))!
-    renamed
+    return renamed
   }
 
-  fn count() { Ref.get(store)!.size }
+  fn count() { return Ref.get(store)!.size }
 }
 
 export fn renameAll(ids: string[], suffix: string) {
@@ -54,7 +54,7 @@ export fn renameAll(ids: string[], suffix: string) {
     names.push(Users.rename(id, `${user.name}${suffix}`)!.name)
   }
   Log.info(`renamed ${names.length}`)!
-  names
+  return names
 }
 
 const seed = [new User({ id: "1", name: "Ann" }), new User({ id: "2", name: "Bob" })]
@@ -64,9 +64,9 @@ export const app = UsersSeeded(seed).pipe(Layer.provideMerge(LogMemory))
 export fn program() {
   const names = renameAll(["1", "2"], "!")!
   const total = Users.count()!
-  ({ names, total })
+  return { names, total }
 }
 
 export fn logLines() {
-  Log.lines()!
+  return Log.lines()!
 }

@@ -11,6 +11,8 @@ test("variants and match", () => {
   expect(D.describe(D.full)).toBe("transfer to DE00");
   expect(D.describe(D.cash)).toBe("cash");
   expect(D.describe(D.fullCash)).toBe("cash");
+  expect(D.short(D.Payment.Card({ last4: "4242" }))).toBe("card …42");
+  expect(D.short(D.cash)).toBe("other");
   expect(D.kind(D.full)).toBe("cashless");
   expect(D.status(201)).toBe("ok");
   expect(D.status(404)).toBe("missing");

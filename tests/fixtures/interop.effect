@@ -6,7 +6,7 @@ export service Greeter {
 }
 
 export layer GreeterLive(greeting: string): Greeter {
-  fn greet(name) { `${greeting}, ${name}!` }
+  fn greet(name) { return `${greeting}, ${name}!` }
 }
 
 // Plain functions keep JavaScript exceptions, with `finally`.
@@ -23,14 +23,14 @@ export const safeParse = (text: string) => {
   } finally {
     log.push("cleanup")
   }
-  ({ value, log })
+  return { value, log }
 }
 
 export const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b)
 
 // A callback API wrapped with Effect.callback.
 export fn nextTick(value: string) {
-  Effect.callback<string>((resume) => {
+  return Effect.callback<string>((resume) => {
     void setTimeout(() => resume(Effect.succeed(value)), 1)
   })!
 }
@@ -42,8 +42,8 @@ export fn onMessage(name: string, replies: string[]) {
 
 export const listen = (emitter: EventEmitter, replies: string[]) => {
   const runtime = ManagedRuntime.make(GreeterLive("Hello"))
-  emitter.on("message", (name: string) => { void runtime.runFork(onMessage(name, replies)) })
-  runtime
+  emitter.on("message", (name: string) => { runtime.runFork(onMessage(name, replies)) })
+  return runtime
 }
 
 export const unwrap = (value: string | undefined) => value ?? panic("no value")

@@ -2338,10 +2338,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "if_expression"
-        },
-        {
-          "type": "SYMBOL",
           "name": "try_expression"
         },
         {
@@ -2350,7 +2346,7 @@
         },
         {
           "type": "SYMBOL",
-          "name": "for_expression"
+          "name": "each_expression"
         },
         {
           "type": "SYMBOL",
@@ -12028,56 +12024,6 @@
         ]
       }
     },
-    "if_expression": {
-      "type": "PREC_RIGHT",
-      "value": 0,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "if"
-          },
-          {
-            "type": "FIELD",
-            "name": "condition",
-            "content": {
-              "type": "SYMBOL",
-              "name": "parenthesized_expression"
-            }
-          },
-          {
-            "type": "FIELD",
-            "name": "consequence",
-            "content": {
-              "type": "SYMBOL",
-              "name": "statement_block"
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "else"
-          },
-          {
-            "type": "FIELD",
-            "name": "alternative",
-            "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "statement_block"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "if_expression"
-                }
-              ]
-            }
-          }
-        ]
-      }
-    },
     "try_expression": {
       "type": "PREC_RIGHT",
       "value": 0,
@@ -12148,12 +12094,12 @@
         }
       ]
     },
-    "for_expression": {
+    "each_expression": {
       "type": "SEQ",
       "members": [
         {
           "type": "STRING",
-          "value": "for"
+          "value": "each"
         },
         {
           "type": "SYMBOL",
@@ -12475,16 +12421,8 @@
       "type_parameter"
     ],
     [
-      "statement",
-      "if_expression"
-    ],
-    [
       "try_statement",
       "try_expression"
-    ],
-    [
-      "statement",
-      "for_expression"
     ],
     [
       "decorator",

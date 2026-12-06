@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::code::Code;
-use crate::diagnostics::{Diagnostic, MISPLACED, RESERVED, SCHEMA};
+use crate::diagnostics::{Diagnostic, MISPLACED, RESERVED, SCHEMA, UNUSED};
 
 pub struct Options {
     /// Prefix of service keys and schema identifiers, usually the module path without extension.
@@ -24,8 +24,9 @@ struct Used {
     cause: bool,
     function: bool,
     predicate: bool,
-    skip: bool,
     ret: bool,
+    read: bool,
+    none: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -52,8 +53,6 @@ struct Frame {
     loops: u32,
     /// The declared result type of an `fn`, checked at every return.
     result_ty: Option<String>,
-    /// The function's last expression is not its result.
-    tail_void: bool,
     /// The scope variable of the innermost block with `defer`.
     scope_var: Option<String>,
 }
@@ -64,15 +63,19 @@ impl Frame {
             kind,
             loops: 0,
             result_ty: None,
-            tail_void: false,
             scope_var: None,
         }
     }
 }
 
+/// What happens to the value of the statement being lowered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Target {
     Discard,
+    /// The statement ends the function: its value is discarded, and a nested generator in this
+    /// position can pass `return` through without wrapping it.
+    Tail,
+    /// The value leaves the current function or generator.
     Return,
     Assign(String),
     Push(String),
@@ -481,11 +484,16 @@ impl<'a> Lowerer<'a> {
                 c.push_text(format!("import * as ${m} from \"effect/{m}\"\n"));
             }
         }
-        if self.used.skip {
-            c.push_text("const $skip: boolean = true\nconst $chk = (_: unknown): void => {}\n");
-        }
         if self.used.ret {
             c.push_text("const $ret = <A,>(a: NoInfer<A>): A => a\n");
+        }
+        if self.used.read {
+            // Assignments inside a nested generator are invisible to definite assignment and
+            // narrowing; reading the variable through a closure tells TypeScript it may have changed.
+            c.push_text("const $read = <A,>(f: () => A): A => f()\n");
+        }
+        if self.used.none {
+            c.push_text("const $none: unique symbol = Symbol()\nconst $some = <A,>(xs: ReadonlyArray<A | typeof $none>): Array<A> => xs.filter((x): x is A => x !== $none)\n");
         }
         c
     }
@@ -529,7 +537,7 @@ impl<'a> Lowerer<'a> {
             self.indent = saved_indent;
             cur = s.span.end;
         }
-        if stmts.is_empty() && matches!(target, Target::Assign(_) | Target::Push(_)) {
+        if stmts.is_empty() && is_value(&target) {
             self.err(
                 MISPLACED,
                 "A block used as a value must end with an expression",
@@ -541,21 +549,21 @@ impl<'a> Lowerer<'a> {
     }
 
     fn stmt_with_target(&mut self, s: &Stmt, target: Target) -> Code {
-        if target == Target::Discard {
-            return self.stmt(s);
+        match target {
+            Target::Discard => return self.stmt(s),
+            Target::Tail => {
+                return match &s.kind {
+                    StmtKind::If(n) => self.if_stmt(n, &target),
+                    StmtKind::Match(m) => self.match_stmt(m, &target),
+                    StmtKind::Try(t) => self.try_stmt(t, &target),
+                    StmtKind::Scope { kw, body } => self.scope_stmt(*kw, body, &target),
+                    StmtKind::Block(b) => self.block(b, target),
+                    _ => self.stmt(s),
+                };
+            }
+            _ => {}
         }
         if diverges(s) {
-            return self.stmt(s);
-        }
-        let value = gives_value(s);
-        if !value {
-            if matches!(target, Target::Assign(_) | Target::Push(_)) {
-                self.err(
-                    MISPLACED,
-                    "A block used as a value must end with an expression",
-                    s.span,
-                );
-            }
             return self.stmt(s);
         }
         match &s.kind {
@@ -563,17 +571,31 @@ impl<'a> Lowerer<'a> {
                 let c = self.top_expr(e);
                 self.apply_target(c, &target)
             }
-            StmtKind::If(n) => self.if_stmt(n, &target),
             StmtKind::Match(m) => self.match_stmt(m, &target),
             StmtKind::Try(t) => self.try_stmt(t, &target),
             StmtKind::Scope { kw, body } => self.scope_stmt(*kw, body, &target),
-            _ => self.stmt(s),
+            _ => {
+                let message = match &s.kind {
+                    StmtKind::If(_) => {
+                        "'if' cannot end a block used as a value; write 'cond ? a : b' or use match"
+                    }
+                    StmtKind::ForOf(_) => "A 'for' has no value; to collect values write 'each'",
+                    StmtKind::ForC { .. } | StmtKind::While { .. } | StmtKind::DoWhile { .. } => {
+                        "A loop cannot end a block used as a value"
+                    }
+                    _ => {
+                        "A block used as a value must end with an expression, 'return', 'throw', 'break' or 'continue'"
+                    }
+                };
+                self.err(MISPLACED, message, s.span);
+                self.stmt(s)
+            }
         }
     }
 
     fn apply_target(&mut self, value: Code, target: &Target) -> Code {
         match target {
-            Target::Discard => value,
+            Target::Discard | Target::Tail => value,
             Target::Return => self.value_return(value),
             Target::Assign(t) => Code::text(format!("{t} = ")).with(value),
             Target::Push(t) => Code::text(format!("{t}.push(")).with(value).with_text(")"),
@@ -585,9 +607,6 @@ impl<'a> Lowerer<'a> {
         let f = self.frame();
         match f.kind {
             FrameKind::Fn | FrameKind::Plain => {
-                if f.tail_void {
-                    return value;
-                }
                 let wrapped = self.with_result_type(value);
                 Code::text("return ").with(wrapped)
             }
@@ -626,8 +645,13 @@ impl<'a> Lowerer<'a> {
             FrameKind::BlockGen { wrap: true } => Code::text("return { $r: ")
                 .with(value.unwrap_or_else(|| Code::text("undefined")))
                 .with_text(" }"),
+            // A generator in tail position passes `return` through; its frame then carries the
+            // function's result type.
             FrameKind::BlockGen { wrap: false } => match value {
-                Some(v) => Code::text("return ").with(v),
+                Some(v) => {
+                    let v = self.with_result_type(v);
+                    Code::text("return ").with(v)
+                }
                 None => Code::text("return"),
             },
             FrameKind::ParBody { .. } => {
@@ -676,10 +700,15 @@ impl<'a> Lowerer<'a> {
                 "return { $c: true }"
             }),
             FrameKind::ParBody { collecting: false } if !brk => Code::text("return"),
-            FrameKind::ParBody { .. } => {
+            FrameKind::ParBody { collecting: true } if !brk => {
+                self.used.none = true;
+                Code::text("return $none")
+            }
+            FrameKind::ParBody { collecting } => {
+                let what = if collecting { "each" } else { "for" };
                 self.err(
                     MISPLACED,
-                    format!("'{word}' is not allowed in the body of 'for … par'"),
+                    format!("'{word}' is not allowed in the body of '{what} … par'"),
                     span,
                 );
                 Code::text("return")
@@ -698,14 +727,22 @@ impl<'a> Lowerer<'a> {
     fn stmt(&mut self, s: &Stmt) -> Code {
         match &s.kind {
             StmtKind::Expr(e) => {
-                let c = self.top_expr(e);
-                // A statement that starts with `{` or `function` would not be an expression.
-                let text = c.render_text(self.src);
-                if text.starts_with('{') || text.starts_with("function") {
-                    Code::text("(").with(c).with_text(")")
-                } else {
-                    c
+                if matches!(e.kind, ExprKind::Each(_)) {
+                    self.err(
+                        UNUSED,
+                        "The list made by 'each' is not used; to loop, write 'for'",
+                        Span::new(e.span.start, e.span.start + 4),
+                    );
+                } else if self.is_pure(e) {
+                    let message = if matches!(self.frame().kind, FrameKind::Fn | FrameKind::Plain) {
+                        "This expression has no effect; to return its value, write 'return'"
+                    } else {
+                        "This expression has no effect"
+                    };
+                    self.err(UNUSED, message, e.span);
                 }
+                let c = self.top_expr(e);
+                guard_start(c, self.src)
             }
             StmtKind::Var {
                 kw, decls, release, ..
@@ -737,7 +774,7 @@ impl<'a> Lowerer<'a> {
                 cond,
             } => {
                 let before = self.pre_len();
-                let c = self.cond(cond, *while_kw);
+                let c = self.expr(cond);
                 if self.pre_len() > before {
                     self.err(
                         MISPLACED,
@@ -751,13 +788,29 @@ impl<'a> Lowerer<'a> {
                 Code::src(*kw)
                     .with_text(" ")
                     .with(b)
-                    .with_text(" while (")
+                    .with_text(" ")
+                    .with(Code::src(*while_kw))
+                    .with_text(" (")
                     .with(c)
                     .with_text(")")
             }
             StmtKind::Break(span) => self.jump(true, *span),
             StmtKind::Continue(span) => self.jump(false, *span),
             StmtKind::Return { kw, arg } => {
+                // `return try { … }` and the like: the construct's value is the function's result,
+                // so a `return` inside it needs no wrapping.
+                if matches!(self.frame().kind, FrameKind::Fn | FrameKind::Plain)
+                    && let Some(e) = arg
+                {
+                    match &e.kind {
+                        ExprKind::Try(t) => return self.try_stmt(t, &Target::Return),
+                        ExprKind::Scope { kw, body } if self.in_gen() => {
+                            return self.scope_stmt(*kw, body, &Target::Return);
+                        }
+                        ExprKind::Match(m) => return self.match_stmt(m, &Target::Return),
+                        _ => {}
+                    }
+                }
                 let v = arg.as_ref().map(|e| self.top_expr(e));
                 self.explicit_return(v, *kw)
             }
@@ -898,72 +951,14 @@ impl<'a> Lowerer<'a> {
             .join(", ")
     }
 
-    // ---------------------------------------------------------------- conditions
-
-    fn cond(&mut self, e: &Expr, anchor: Span) -> Code {
-        self.cond_part(e, anchor)
-    }
-
-    fn cond_part(&mut self, e: &Expr, anchor: Span) -> Code {
-        match &e.kind {
-            ExprKind::Paren(inner) => Code::text("(")
-                .with(self.cond_part(inner, anchor))
-                .with_text(")"),
-            ExprKind::Unary { op, arg } if self.t(*op) == "!" => {
-                Code::text("!").with(self.cond_part(arg, *op))
-            }
-            ExprKind::Binary { left, op, right } if matches!(self.t(*op), "&&" | "||") => {
-                let first = Span::new(op.start, op.start + 1);
-                let second = Span::new(op.start + 1, op.end);
-                let l = self.cond_part(left, first);
-                let r = self.cond_part(right, second);
-                l.with(Code::src(Span::new(left.span.end, op.start)).unmapped(self.src))
-                    .with_text(self.t(*op))
-                    .with(Code::src(Span::new(op.end, right.span.start)).unmapped(self.src))
-                    .with(r)
-            }
-            _ if self.is_boolean_shaped(e) => self.expr(e),
-            _ => {
-                let c = self.expr(e);
-                self.used.skip = true;
-                // TypeScript reports the error on `satisfies boolean`, so that text is part of the
-                // check that maps onto `anchor`.
-                let check = c
-                    .clone()
-                    .with_text(" satisfies boolean")
-                    .as_check_on(self.src, anchor);
-                Code::text("($skip || $chk(")
-                    .with(check)
-                    .with_text("), ")
-                    .with(c)
-                    .with_text(")")
-            }
-        }
-    }
-
-    fn is_boolean_shaped(&self, e: &Expr) -> bool {
-        match &e.kind {
-            ExprKind::Binary { op, .. } => {
-                matches!(
-                    self.t(*op),
-                    "==" | "!=" | "<" | ">" | "<=" | ">=" | "instanceof" | "in"
-                )
-            }
-            ExprKind::Is { .. } => true,
-            ExprKind::Ident => matches!(self.t(e.span), "true" | "false"),
-            ExprKind::Unary { op, .. } => self.t(*op) == "!",
-            _ => false,
-        }
-    }
-
     // ---------------------------------------------------------------- control flow
 
     fn if_stmt(&mut self, n: &IfNode, target: &Target) -> Code {
         let mut c = Code::text("if (");
-        c.push(self.cond(&n.cond, n.kw));
+        c.push(self.expr(&n.cond));
         c.push_text(") ");
-        let branch_target = if gives_value_if(n) {
-            target.clone()
+        let branch_target = if *target == Target::Tail {
+            Target::Tail
         } else {
             Target::Discard
         };
@@ -999,75 +994,49 @@ impl<'a> Lowerer<'a> {
         c
     }
 
-    fn if_expr(&mut self, n: &IfNode) -> Code {
-        if n.els.is_none() {
-            self.err(MISPLACED, "An 'if' used as a value needs an 'else'", n.kw);
-        }
-        // Single-expression branches become a conditional expression.
-        if let Some(c) = self.if_as_conditional(n) {
-            return c;
-        }
-        let t = self.temp();
-        self.push_pre(Code::text(format!("let {t}")));
-        let code = self.if_stmt(n, &Target::Assign(t.clone()));
-        self.push_pre(code);
-        Code::text(t)
-    }
-
-    fn if_as_conditional(&mut self, n: &IfNode) -> Option<Code> {
-        let single = |b: &Block| match b.stmts.as_slice() {
-            [
-                Stmt {
-                    kind: StmtKind::Expr(e),
-                    ..
-                },
-            ] => Some(e.clone()),
-            _ => None,
-        };
-        let then = single(&n.then)?;
-        let els = match &n.els {
-            Some((_, Else::Block(b))) => Else::Block(b.clone()),
-            Some((_, Else::If(i))) => Else::If(i.clone()),
-            None => return None,
-        };
-        let els_expr = match &els {
-            Else::Block(b) => Some(single(b)?),
-            Else::If(_) => None,
-        };
-        let saved = self.temps;
+    /// `test ? then : els`. A branch that needs statements turns the whole operator into an `if`.
+    fn cond_expr(&mut self, e: &Expr, test: &Expr, then: &Expr, els: &Expr) -> Code {
+        let t = self.expr(test);
         self.pre.push(Vec::new());
-        let cond = self.cond(&n.cond, n.kw);
-        let a = self.expr(&then);
-        let b = match (&els, els_expr) {
-            (_, Some(e)) => Some(self.expr(&e)),
-            (Else::If(i), None) => self.if_as_conditional(i),
-            _ => None,
-        };
-        let pre = self.pre.pop().unwrap_or_default();
-        let Some(b) = b.filter(|_| pre.is_empty()) else {
-            self.temps = saved;
-            return None;
-        };
-        Some(
-            Code::text("(")
-                .with(cond)
-                .with_text(" ? ")
-                .with(a)
-                .with_text(" : ")
-                .with(b)
-                .with_text(")"),
-        )
+        let a = self.expr(then);
+        let a_pre = self.pre.pop().unwrap_or_default();
+        self.pre.push(Vec::new());
+        let b = self.expr(els);
+        let b_pre = self.pre.pop().unwrap_or_default();
+        if a_pre.is_empty() && b_pre.is_empty() {
+            return self.splice(e.span, vec![(test.span, t), (then.span, a), (els.span, b)]);
+        }
+        let v = self.temp();
+        self.push_pre(Code::text(format!("let {v}")));
+        let inner = self.deeper();
+        let mut c = Code::text("if (").with(t).with_text(") {");
+        for (pre, value, close) in [(a_pre, a, "} else {"), (b_pre, b, "}")] {
+            for p in pre {
+                c.push_text(format!("\n{inner}"));
+                c.push(p);
+            }
+            c.push_text(format!("\n{inner}{v} = "));
+            c.push(value);
+            c.push_text(self.nl());
+            c.push_text(close);
+        }
+        self.push_pre(c);
+        Code::text(v)
     }
 
     fn while_stmt(&mut self, kw: Span, cond: &Expr, body: &Block) -> Code {
         self.pre.push(Vec::new());
-        let c = self.cond(cond, kw);
+        let c = self.expr(cond);
         let pre = self.pre.pop().unwrap_or_default();
         self.frame_mut().loops += 1;
         let b = self.block(body, Target::Discard);
         self.frame_mut().loops -= 1;
         if pre.is_empty() {
-            return Code::text("while (").with(c).with_text(") ").with(b);
+            return Code::src(kw)
+                .with_text(" (")
+                .with(c)
+                .with_text(") ")
+                .with(b);
         }
         // The condition needs statements: evaluate them at the top of every iteration.
         let inner = self.deeper();
@@ -1096,7 +1065,7 @@ impl<'a> Lowerer<'a> {
     ) -> Code {
         let init_code = init.map(|s| self.stmt(s));
         let before = self.pre_len();
-        let test_code = test.map(|e| self.cond(e, kw));
+        let test_code = test.map(|e| self.expr(e));
         let update_code = update.map(|e| self.expr(e));
         if self.pre_len() > before {
             self.err(
@@ -1108,7 +1077,7 @@ impl<'a> Lowerer<'a> {
         self.frame_mut().loops += 1;
         let b = self.block(body, Target::Discard);
         self.frame_mut().loops -= 1;
-        let mut c = Code::text("for (");
+        let mut c = Code::src(kw).with_text(" (");
         if let Some(i) = init_code {
             c.push(i);
         }
@@ -1160,34 +1129,22 @@ impl<'a> Lowerer<'a> {
         head.with_text(" ").with(b)
     }
 
-    fn for_expr(&mut self, f: &ForOf) -> Code {
-        if !self.require_gen("A 'for' that collects values", f.kw) {
-            return Code::text("[]");
-        }
-        let esc = escapes_stmts(&f.body.stmts, 0, true);
-        if esc.any() {
-            self.err(
-                MISPLACED,
-                "'break', 'continue' and 'return' are not allowed in a 'for' that collects values",
-                f.body.span,
-            );
-        }
-        if !block_gives_value(&f.body) {
-            self.err(
-                MISPLACED,
-                "A 'for' that collects values must end its body with an expression",
-                f.body.span,
-            );
-        }
+    /// `each`: a list with one element per iteration that reaches the end of the body.
+    fn each_expr(&mut self, f: &ForOf) -> Code {
         let iter = self.expr(&f.iter);
-        if let Some((_, limit)) = &f.par {
+        if let Some((pkw, limit)) = &f.par {
+            if !self.require_gen("'each … par'", *pkw) {
+                return Code::text("[]");
+            }
             let lim = self.expr(limit);
+            // `continue` returns a marker that is filtered out afterwards, keeping input order.
+            let skips = escapes_stmts(&f.body.stmts, 0, false).cont;
             let body = self.with_frame(Frame::new(FrameKind::ParBody { collecting: true }), |l| {
                 l.block(&f.body, Target::Return)
             });
             let for_each = self.effect("forEach");
             let gen_c = self.effect("gen");
-            let mut c = Code::text("(");
+            let mut c = Code::text(if skips { "$some(" } else { "(" });
             c.push_atom(format!("yield* {for_each}("), f.kw);
             c.push(iter);
             c.push_text(", (");
@@ -1197,20 +1154,25 @@ impl<'a> Lowerer<'a> {
             c.push_text("), { concurrency: ");
             c.push(lim);
             c.push_text(" }))");
+            if skips {
+                self.used.none = true;
+            }
             return c;
         }
         let t = self.temp();
         self.push_pre(Code::text(format!("const {t} = []")));
+        let mut parts = vec![(f.iter.span, iter)];
+        parts.extend(self.pattern_defaults(&f.pattern));
+        parts.sort_by_key(|p| p.0.start);
+        let head = self.splice(Span::new(f.decl_kw.start, f.head.end), parts);
         self.frame_mut().loops += 1;
         let body = self.block(&f.body, Target::Push(t.clone()));
         self.frame_mut().loops -= 1;
         let mut c = Code::new();
-        c.push_src(f.kw);
-        c.push_text(format!(" ({} ", self.t(f.decl_kw)));
-        c.push(Code::src(f.pattern.span()));
-        c.push_text(" of ");
-        c.push(iter);
-        c.push_text(") ");
+        c.push_atom("for", f.kw);
+        c.push_text(" (");
+        c.push(head);
+        c.push_text(" ");
         c.push(body);
         self.push_pre(c);
         Code::text(t)
@@ -1226,14 +1188,7 @@ impl<'a> Lowerer<'a> {
             Code::text(t)
         };
         let subject_text = subject.render_text(self.src);
-        let arm_target = if m.arms.iter().all(|a| match &a.body {
-            ArmBody::Expr(_) => true,
-            ArmBody::Block(b) => block_gives_value(b),
-        }) {
-            target.clone()
-        } else {
-            Target::Discard
-        };
+        let arm_target = target.clone();
         let mut c = Code::new();
         let mut has_wild = false;
         for (i, arm) in m.arms.iter().enumerate() {
@@ -1286,9 +1241,16 @@ impl<'a> Lowerer<'a> {
             c.push_text(format!("\n{inner}"));
             self.pre.push(Vec::new());
             let body = match &arm.body {
-                ArmBody::Expr(e) => {
+                ArmBody::Expr(e) if is_value(&arm_target) => {
                     let v = self.top_expr(e);
                     self.apply_target(v, &arm_target)
+                }
+                ArmBody::Expr(e) => {
+                    if self.is_pure(e) {
+                        self.err(UNUSED, "This arm has no effect", e.span);
+                    }
+                    let v = self.top_expr(e);
+                    guard_start(v, self.src)
                 }
                 ArmBody::Block(b) => self.stmt_list(
                     &b.stmts,
@@ -1357,17 +1319,20 @@ impl<'a> Lowerer<'a> {
             self.frame().kind,
             FrameKind::Fn | FrameKind::BlockGen { wrap: false }
         );
-        !(transparent && *target == Target::Return && !self.frame().tail_void)
+        !(transparent && matches!(target, Target::Return | Target::Tail))
     }
 
     /// Runs a nested generator and turns its completion into the effect of `target`.
     fn finish_gen(&mut self, gen_c: Code, wrap: bool, esc: Escapes, target: &Target) -> Code {
         if !wrap {
             let run = Code::text("yield* ").with(gen_c);
-            return self.apply_target(run, target);
+            return match target {
+                Target::Tail if esc.ret => Code::text("return ").with(run),
+                _ => self.apply_target(run, target),
+            };
         }
         let (mut c, k) = self.run_wrapped(gen_c, esc);
-        if *target != Target::Discard {
+        if is_value(target) {
             let v = self.apply_target(Code::text(format!("{k}.$v")), target);
             c.push_text(self.nl());
             c.push(v);
@@ -1399,14 +1364,91 @@ impl<'a> Lowerer<'a> {
         (c, k)
     }
 
-    /// The expression form of a nested generator's result.
-    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes) -> Code {
+    /// The expression form of a nested generator's result. `reads` are the outer variables the
+    /// generator assigns.
+    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes, reads: &[String]) -> Code {
         if !wrap {
-            return Code::text("(yield* ").with(gen_c).with_text(")");
+            if reads.is_empty() {
+                return Code::text("(yield* ").with(gen_c).with_text(")");
+            }
+            let k = self.temp();
+            self.push_pre(Code::text(format!("const {k} = yield* ")).with(gen_c));
+            let r = self.reads(reads);
+            self.push_pre(r);
+            return Code::text(k);
         }
         let (c, k) = self.run_wrapped(gen_c, esc);
         self.push_pre(c);
+        if !reads.is_empty() {
+            let r = self.reads(reads);
+            self.push_pre(r);
+        }
         Code::text(format!("{k}.$v"))
+    }
+
+    /// Statements that tell TypeScript the variables in `names` may have been assigned.
+    fn reads(&mut self, names: &[String]) -> Code {
+        self.used.read = true;
+        let nl = self.nl();
+        let mut c = Code::new();
+        for (i, n) in names.iter().enumerate() {
+            if i > 0 {
+                c.push_text(nl.clone());
+            }
+            c.push_text(format!("{n} = $read(() => {n})"));
+        }
+        c
+    }
+
+    /// Adds the reads of variables assigned in `blocks` after a statement, unless nothing runs after it.
+    fn with_reads(&mut self, mut c: Code, blocks: &[&[Stmt]], target: &Target) -> Code {
+        if matches!(target, Target::Tail | Target::Return) {
+            return c;
+        }
+        let names = assigned_outer(self.src, blocks);
+        if !names.is_empty() {
+            c.push_text(self.nl());
+            let r = self.reads(&names);
+            c.push(r);
+        }
+        c
+    }
+
+    /// A `return` at the end of a generator in tail position, mapped onto the closing brace `close`.
+    /// Without it, a body that returns a value on some paths and runs off its end on others is
+    /// reported by `noImplicitReturns` on the whole generated function, which has no place in the
+    /// source.
+    fn closing_return(&self, stmts: &[Stmt], close: Span) -> Option<Code> {
+        if !escapes_stmts(stmts, 0, false).ret || !tail_completes(stmts) {
+            return None;
+        }
+        let before = &self.src[..close.start as usize];
+        let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let lead = &before[line_start..];
+        let mut c = Code::new();
+        if lead.trim().is_empty() {
+            c.push_text("  ");
+            c.push_atom("return", close);
+            c.push_text(format!("\n{lead}"));
+        } else {
+            c.push_text("; ");
+            c.push_atom("return", close);
+            c.push_text(" ");
+        }
+        Some(c)
+    }
+
+    /// The frame of a nested generator that lowers its statements for `inner`.
+    fn gen_frame(&self, wrap: bool, inner: &Target) -> Frame {
+        Frame {
+            // A generator in tail position returns for the function, so its returns are checked.
+            result_ty: if *inner == Target::Tail {
+                self.frame().result_ty.clone()
+            } else {
+                None
+            },
+            ..Frame::new(FrameKind::BlockGen { wrap })
+        }
     }
 
     /// The statements of `block` as a nested generator, between `prefix` and `suffix`.
@@ -1414,22 +1456,24 @@ impl<'a> Lowerer<'a> {
         &mut self,
         block: &Block,
         wrap: bool,
-        value: bool,
+        inner: Target,
         prefix: Code,
         suffix: Code,
     ) -> Code {
         let (stmts, from, to) = (&block.stmts, block.span.start + 1, block.span.end - 1);
-        let inner_target = if value {
-            Target::Return
-        } else {
-            Target::Discard
-        };
-        let body = self.with_frame(Frame::new(FrameKind::BlockGen { wrap }), |l| {
+        let frame = self.gen_frame(wrap, &inner);
+        let close = Span::new(to, to + 1);
+        let body = self.with_frame(frame, |l| {
             let mut c = prefix;
-            c.push(l.stmt_list(stmts, from, to, inner_target));
+            let finish = wrap && inner == Target::Discard && !stmts.last().is_some_and(diverges);
+            let tail = inner == Target::Tail && !has_defer(stmts);
+            c.push(l.stmt_list(stmts, from, to, inner));
             c.push(suffix);
-            if wrap && !value && !stmts.last().is_some_and(diverges) {
+            if finish {
                 c.push_text(format!("{}  return {{}}{}", l.nl(), l.nl()));
+            }
+            if tail && let Some(r) = l.closing_return(stmts, close) {
+                c.push(r);
             }
             c
         });
@@ -1445,62 +1489,67 @@ impl<'a> Lowerer<'a> {
         }
         let esc = escapes_block(body);
         let wrap = self.needs_wrap(esc, target);
-        let value = *target != Target::Discard;
-        let inner = self.gen_body(body, wrap, value, Code::new(), Code::new());
+        let inner = self.gen_body(
+            body,
+            wrap,
+            inner_target(target, wrap),
+            Code::new(),
+            Code::new(),
+        );
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
         gen_c.push_atom(format!("{scoped}("), kw);
         gen_c.push(inner);
         gen_c.push_text(")");
-        self.finish_gen(gen_c, wrap, esc, target)
+        let c = self.finish_gen(gen_c, wrap, esc, target);
+        self.with_reads(c, &[&body.stmts], target)
     }
 
     fn scope_expr(&mut self, kw: Span, body: &Block) -> Code {
         if !self.require_gen("'scope'", kw) {
             return Code::text("undefined");
         }
-        if !block_gives_value(body) {
-            self.err(
-                MISPLACED,
-                "A 'scope' used as a value must end with an expression",
-                body.span,
-            );
-        }
         let esc = escapes_block(body);
         let wrap = esc.any();
-        let inner = self.gen_body(body, wrap, true, Code::new(), Code::new());
+        let inner = self.gen_body(body, wrap, Target::Return, Code::new(), Code::new());
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
         gen_c.push_atom(format!("{scoped}("), kw);
         gen_c.push(inner);
         gen_c.push_text(")");
-        self.gen_value(gen_c, wrap, esc)
+        let reads = assigned_outer(self.src, &[&body.stmts]);
+        self.gen_value(gen_c, wrap, esc, &reads)
     }
 
     fn deferred_list(&mut self, stmts: &[Stmt], from: u32, to: u32, target: Target) -> Code {
         let esc = escapes_stmts(stmts, 0, false);
         let wrap = self.needs_wrap(esc, &target);
-        let value = target != Target::Discard;
+        let inner = inner_target(&target, wrap);
         self.temps += 1;
         let scope_var = format!("$s{}", self.temps);
-        let inner_target = if value {
-            Target::Return
-        } else {
-            Target::Discard
+        let frame = Frame {
+            scope_var: Some(scope_var.clone()),
+            ..self.gen_frame(wrap, &inner)
         };
-        let body = self.with_frame(
-            Frame {
-                scope_var: Some(scope_var.clone()),
-                ..Frame::new(FrameKind::BlockGen { wrap })
-            },
-            |l| {
-                let mut c = l.plain_stmt_list(stmts, from, to, inner_target);
-                if wrap && !value && !stmts.last().is_some_and(diverges) {
-                    c.push_text(format!("{}return {{}}", l.nl()));
-                }
-                c
-            },
-        );
+        let body = self.with_frame(frame, |l| {
+            let finish = wrap && inner == Target::Discard && !stmts.last().is_some_and(diverges);
+            let tail = inner == Target::Tail;
+            let mut c = l.plain_stmt_list(stmts, from, to, inner);
+            if finish {
+                c.push_text(format!("{}return {{}}", l.nl()));
+            }
+            if tail && let Some(r) = l.closing_return(stmts, Span::new(to, to + 1)) {
+                c.push(r);
+            }
+            c
+        });
+        // The wrapper takes the indentation of the statements it replaces.
+        let outer_nl = self.nl();
+        let ind = stmts
+            .first()
+            .map(|s| self.indent_at(s.span.start))
+            .unwrap_or_else(|| self.indent.clone());
+        let saved = std::mem::replace(&mut self.indent, ind);
         let scoped_with = self.effect("scopedWith");
         let gen_fn = self.effect("gen");
         let gen_c = Code::text(format!(
@@ -1510,7 +1559,9 @@ impl<'a> Lowerer<'a> {
         .with_text(format!("{}}}))", self.nl()));
         let nl = self.nl();
         let done = self.finish_gen(gen_c, wrap, esc, &target);
-        Code::text(nl).with(done).with_text(self.nl())
+        let done = self.with_reads(done, &[stmts], &target);
+        self.indent = saved;
+        Code::text(nl).with(done).with_text(outer_nl)
     }
 
     fn defer_stmt(&mut self, kw: Span, body: &Stmt) -> Code {
@@ -1631,19 +1682,11 @@ impl<'a> Lowerer<'a> {
         if t.catches.is_empty() {
             self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
-        let mut esc = escapes_block(&t.body);
-        for c in &t.catches {
-            esc.merge(escapes_block(&c.body));
-        }
+        let esc = try_escapes(t);
         let wrap = self.needs_wrap(esc, target);
-        let value = *target != Target::Discard && gives_value_try(t);
-        let gen_c = self.try_gen(t, wrap, value);
-        self.finish_gen(
-            gen_c,
-            wrap,
-            esc,
-            if value { target } else { &Target::Discard },
-        )
+        let gen_c = self.try_gen(t, wrap, inner_target(target, wrap));
+        let c = self.finish_gen(gen_c, wrap, esc, target);
+        self.with_reads(c, &try_blocks(t), target)
     }
 
     fn try_expr(&mut self, t: &TryNode) -> Code {
@@ -1654,23 +1697,17 @@ impl<'a> Lowerer<'a> {
             self.push_pre(code);
             return Code::text(v);
         }
-        if !gives_value_try(t) {
-            self.err(
-                MISPLACED,
-                "A 'try' used as a value must end every block with an expression",
-                t.span,
-            );
+        if t.catches.is_empty() {
+            self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
-        let mut esc = escapes_block(&t.body);
-        for c in &t.catches {
-            esc.merge(escapes_block(&c.body));
-        }
+        let esc = try_escapes(t);
         let wrap = esc.any();
-        let gen_c = self.try_gen(t, wrap, true);
-        self.gen_value(gen_c, wrap, esc)
+        let gen_c = self.try_gen(t, wrap, Target::Return);
+        let reads = assigned_outer(self.src, &try_blocks(t));
+        self.gen_value(gen_c, wrap, esc, &reads)
     }
 
-    fn try_gen(&mut self, t: &TryNode, wrap: bool, value: bool) -> Code {
+    fn try_gen(&mut self, t: &TryNode, wrap: bool, inner_t: Target) -> Code {
         let catch_all = t
             .catches
             .iter()
@@ -1688,7 +1725,7 @@ impl<'a> Lowerer<'a> {
         } else {
             (Code::new(), Code::new())
         };
-        let body = self.gen_body(&t.body, wrap, value, prefix, suffix);
+        let body = self.gen_body(&t.body, wrap, inner_t.clone(), prefix, suffix);
         let catch_fn = self.effect("catch");
         let gen_fn = self.effect("gen");
         let mut handler = Code::new();
@@ -1701,20 +1738,24 @@ impl<'a> Lowerer<'a> {
         let mut first = true;
         let mut has_all = false;
         for c in &t.catches {
-            let arm = self.with_frame(Frame::new(FrameKind::BlockGen { wrap }), |l| {
-                let target = if value {
-                    Target::Return
-                } else {
-                    Target::Discard
-                };
+            let frame = self.gen_frame(wrap, &inner_t);
+            let arm = self.with_frame(frame, |l| {
+                let finish = wrap
+                    && inner_t == Target::Discard
+                    && !c.body.stmts.last().is_some_and(diverges);
+                let tail = inner_t == Target::Tail && !has_defer(&c.body.stmts);
                 let mut a = l.stmt_list(
                     &c.body.stmts,
                     c.body.span.start + 1,
                     c.body.span.end - 1,
-                    target,
+                    inner_t.clone(),
                 );
-                if wrap && !value && !c.body.stmts.last().is_some_and(diverges) {
+                if finish {
                     a.push_text(format!("{}return {{}}", l.nl()));
+                }
+                let close = Span::new(c.body.span.end - 1, c.body.span.end);
+                if tail && let Some(r) = l.closing_return(&c.body.stmts, close) {
+                    a.push(r);
                 }
                 a
             });
@@ -1777,12 +1818,7 @@ impl<'a> Lowerer<'a> {
 
     /// `try` in a plain function: a JavaScript exception handler.
     fn js_try(&mut self, t: &TryNode, target: &Target) -> Code {
-        let value = *target != Target::Discard && gives_value_try(t);
-        let bt = if value {
-            target.clone()
-        } else {
-            Target::Discard
-        };
+        let bt = target.clone();
         let mut c = Code::src(t.kw).with_text(" ");
         c.push(self.block(&t.body, bt.clone()));
         for ct in &t.catches {
@@ -1872,6 +1908,47 @@ impl<'a> Lowerer<'a> {
                 !matches!(self.t(*op), "==" | "!=") && self.is_plain(left) && self.is_plain(right)
             }
             ExprKind::Assign { left, right, .. } => self.is_plain(left) && self.is_plain(right),
+            ExprKind::Cond {
+                test, then, els, ..
+            } => self.is_plain(test) && self.is_plain(then) && self.is_plain(els),
+            _ => false,
+        }
+    }
+
+    /// An expression whose only effect is its value, so that discarding it is a mistake.
+    fn is_pure(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Ident | ExprKind::Lit | ExprKind::AwaitSignal => true,
+            ExprKind::Template(t) => t.exprs.iter().all(|(_, x, _)| self.is_pure(x)),
+            ExprKind::Array(elems) => elems.iter().all(|el| match el {
+                Elem::Expr(x) | Elem::Spread(_, x) => self.is_pure(x),
+                Elem::Hole(_) => true,
+            }),
+            ExprKind::Object(props) => props.iter().all(|p| match p {
+                Prop::KeyValue { key, value } => {
+                    let key_pure = match key {
+                        PropKey::Computed(_, k) => self.is_pure(k),
+                        _ => true,
+                    };
+                    key_pure && self.is_pure(value)
+                }
+                Prop::Spread(_, x) => self.is_pure(x),
+                Prop::Shorthand(_) | Prop::Method { .. } => true,
+            }),
+            ExprKind::Paren(x)
+            | ExprKind::TypeOp { expr: x, .. }
+            | ExprKind::Is { expr: x, .. } => self.is_pure(x),
+            ExprKind::Unary { op, arg } => {
+                !matches!(self.t(*op), "delete" | "void" | "++" | "--") && self.is_pure(arg)
+            }
+            ExprKind::Member { obj, .. } => self.is_pure(obj),
+            ExprKind::Index { obj, index, .. } => self.is_pure(obj) && self.is_pure(index),
+            ExprKind::Binary { left, right, .. } => self.is_pure(left) && self.is_pure(right),
+            ExprKind::Cond {
+                test, then, els, ..
+            } => self.is_pure(test) && self.is_pure(then) && self.is_pure(els),
+            ExprKind::Arrow(_) | ExprKind::Function(_) | ExprKind::Fn(_) => true,
+            ExprKind::Variant { arg, .. } => arg.as_deref().is_none_or(|a| self.is_pure(a)),
             _ => false,
         }
     }
@@ -2049,11 +2126,13 @@ impl<'a> Lowerer<'a> {
                 c
             }
             ExprKind::Variant { name, arg, .. } => self.variant(*name, arg.as_deref()),
-            ExprKind::If(n) => self.if_expr(n),
+            ExprKind::Cond {
+                test, then, els, ..
+            } => self.cond_expr(e, test, then, els),
             ExprKind::Match(m) => self.match_expr(m),
             ExprKind::Try(t) => self.try_expr(t),
             ExprKind::Scope { kw, body } => self.scope_expr(*kw, body),
-            ExprKind::For(f) => self.for_expr(f),
+            ExprKind::Each(f) => self.each_expr(f),
             ExprKind::Par { kw, args, parens } => {
                 if !self.require_gen("'par'", *kw) {
                     return Code::src(e.span);
@@ -2196,7 +2275,7 @@ impl<'a> Lowerer<'a> {
                 }
                 Prop::Method { func, .. } => {
                     if let Body::Block(b) = &func.body {
-                        let body = self.function_body(func, b);
+                        let body = self.function_body(b);
                         let mut ps = Vec::new();
                         for param in &func.params.list {
                             if let Some(d) = &param.default {
@@ -2286,7 +2365,7 @@ impl<'a> Lowerer<'a> {
             vec![(f.params.span, params)],
         );
         match &f.body {
-            Body::Block(b) => c.push(self.function_body(f, b)),
+            Body::Block(b) => c.push(self.function_body(b)),
             Body::Expr(b) => {
                 let (body, pre) = self.with_frame(Frame::new(FrameKind::Plain), |l| {
                     l.pre.push(Vec::new());
@@ -2315,18 +2394,13 @@ impl<'a> Lowerer<'a> {
         let Body::Block(b) = &f.body else {
             return Code::src(span);
         };
-        let body = self.function_body(f, b);
+        let body = self.function_body(b);
         self.splice(span, vec![(f.params.span, params), (b.span, body)])
     }
 
-    fn function_body(&mut self, f: &Func, b: &Block) -> Code {
-        let tail_void = f.ret.is_some_and(|r| self.t(r).trim() == "void");
-        let frame = Frame {
-            tail_void,
-            ..Frame::new(FrameKind::Plain)
-        };
+    fn function_body(&mut self, b: &Block) -> Code {
         let saved_await = std::mem::replace(&mut self.in_await, false);
-        let c = self.with_frame(frame, |l| l.block(b, Target::Return));
+        let c = self.with_frame(Frame::new(FrameKind::Plain), |l| l.block(b, Target::Tail));
         self.in_await = saved_await;
         c
     }
@@ -2348,19 +2422,25 @@ impl<'a> Lowerer<'a> {
         let sig = &f.sig;
         let full = sig.result.is_some() && sig.throws.is_some() && sig.uses.is_some();
         let result_ty = sig.result.map(|r| self.t(r).trim().to_string());
-        let tail_void = result_ty.as_deref() == Some("void");
         let frame = Frame {
-            result_ty: if full || tail_void {
-                None
-            } else {
-                result_ty.clone()
-            },
-            tail_void,
+            result_ty: if full { None } else { result_ty.clone() },
             ..Frame::new(FrameKind::Fn)
         };
         let params = self.with_frame(Frame::new(FrameKind::Plain), |l| l.params(&f.params));
         let saved_await = std::mem::replace(&mut self.in_await, false);
-        let body = self.with_frame(frame, |l| l.block(&f.body, Target::Return));
+        let body = self.with_frame(frame, |l| {
+            let b = &f.body;
+            let close = Span::new(b.span.end - 1, b.span.end);
+            let mut c = Code::src(Span::new(b.span.start, b.span.start + 1));
+            c.push(l.stmt_list(&b.stmts, b.span.start + 1, close.start, Target::Tail));
+            if !has_defer(&b.stmts)
+                && let Some(r) = l.closing_return(&b.stmts, close)
+            {
+                c.push(r);
+            }
+            c.push(Code::src(close));
+            c
+        });
         self.in_await = saved_await;
 
         let mut c = Code::new();
@@ -2404,8 +2484,18 @@ impl<'a> Lowerer<'a> {
             c.push_text(")");
         }
         c.push_text(")");
+        // Each written part of the signature is checked against the body. The result type is also
+        // checked at every `return`; this check catches a body that can end without one.
+        if !full && let (Some(r), Some(a)) = (sig.result, &result_ty) {
+            self.used.effect = true;
+            let mut check = Code::new();
+            check.push_atom(
+                format!(" satisfies (...args: never) => $Effect.Effect<{a}, unknown, unknown>"),
+                r,
+            );
+            c.push(check);
+        }
         if !full && (sig.throws.is_some() || sig.uses.is_some()) {
-            let a = result_ty.unwrap_or_else(|| "unknown".into());
             let e = sig
                 .throws
                 .map(|s| self.t(s).to_string())
@@ -2418,7 +2508,7 @@ impl<'a> Lowerer<'a> {
             let mut check = Code::new();
             let anchor = sig.throws.or(sig.uses).unwrap();
             check.push_atom(
-                format!(" satisfies (...args: never) => $Effect.Effect<{a}, {e}, {r}>"),
+                format!(" satisfies (...args: never) => $Effect.Effect<unknown, {e}, {r}>"),
                 anchor,
             );
             c.push(check);
@@ -2976,36 +3066,283 @@ fn diverges(s: &Stmt) -> bool {
     }
 }
 
-fn block_gives_value(b: &Block) -> bool {
-    match b.stmts.last() {
-        Some(s) => diverges(s) || gives_value(s),
-        None => false,
+fn has_defer(stmts: &[Stmt]) -> bool {
+    stmts
+        .iter()
+        .any(|s| matches!(s.kind, StmtKind::Defer { .. }))
+}
+
+/// Whether control can run off the end of `stmts` lowered for `Target::Tail`. A `try`, `scope` or
+/// block with `defer` that returns passes its returns through, so it ends with `return yield*`.
+fn tail_completes(stmts: &[Stmt]) -> bool {
+    if has_defer(stmts) && passes_returns(escapes_stmts(stmts, 0, false)) {
+        return false;
     }
-}
-
-fn gives_value_if(n: &IfNode) -> bool {
-    match &n.els {
-        None => false,
-        Some((_, Else::Block(b))) => block_gives_value(&n.then) && block_gives_value(b),
-        Some((_, Else::If(i))) => block_gives_value(&n.then) && gives_value_if(i),
+    let Some(last) = stmts.last() else {
+        return true;
+    };
+    if diverges(last) {
+        return false;
     }
-}
-
-fn gives_value_try(t: &TryNode) -> bool {
-    block_gives_value(&t.body) && t.catches.iter().all(|c| block_gives_value(&c.body))
-}
-
-fn gives_value(s: &Stmt) -> bool {
-    match &s.kind {
-        StmtKind::Expr(_) => true,
-        StmtKind::If(n) => gives_value_if(n),
-        StmtKind::Match(m) => m.arms.iter().all(|a| match &a.body {
-            ArmBody::Expr(_) => true,
-            ArmBody::Block(b) => block_gives_value(b),
+    match &last.kind {
+        StmtKind::If(n) => if_tail_completes(n),
+        StmtKind::Block(b) => tail_completes(&b.stmts),
+        StmtKind::Try(t) => !passes_returns(try_escapes(t)),
+        StmtKind::Scope { body, .. } => !passes_returns(escapes_block(body)),
+        StmtKind::Match(m) => m.arms.iter().any(|a| match &a.body {
+            ArmBody::Expr(e) => !matches!(e.kind, ExprKind::Panic { .. }),
+            ArmBody::Block(b) => tail_completes(&b.stmts),
         }),
-        StmtKind::Try(t) => gives_value_try(t),
-        StmtKind::Scope { body, .. } => block_gives_value(body),
-        _ => false,
+        _ => true,
+    }
+}
+
+fn if_tail_completes(n: &IfNode) -> bool {
+    tail_completes(&n.then.stmts)
+        || match &n.els {
+            None => true,
+            Some((_, Else::Block(b))) => tail_completes(&b.stmts),
+            Some((_, Else::If(i))) => if_tail_completes(i),
+        }
+}
+
+/// A nested generator in tail position with these escapes ends with `return yield*`.
+fn passes_returns(esc: Escapes) -> bool {
+    esc.ret && !esc.brk && !esc.cont
+}
+
+fn is_value(t: &Target) -> bool {
+    matches!(t, Target::Return | Target::Assign(_) | Target::Push(_))
+}
+
+/// The target of the statements inside a nested generator that runs for `target`.
+fn inner_target(target: &Target, wrap: bool) -> Target {
+    if is_value(target) {
+        Target::Return
+    } else if *target == Target::Tail && !wrap {
+        Target::Tail
+    } else {
+        Target::Discard
+    }
+}
+
+/// Keeps a statement from continuing the previous line, or from being read as a declaration.
+fn guard_start(c: Code, src: &str) -> Code {
+    let text = c.render_text(src);
+    if text.starts_with('{') || text.starts_with("function") {
+        return Code::text(";(").with(c).with_text(")");
+    }
+    if text.starts_with(['(', '[', '`', '+', '-', '/']) {
+        return Code::text(";").with(c);
+    }
+    c
+}
+
+fn try_escapes(t: &TryNode) -> Escapes {
+    let mut esc = escapes_block(&t.body);
+    for c in &t.catches {
+        esc.merge(escapes_block(&c.body));
+    }
+    esc
+}
+
+fn try_blocks(t: &TryNode) -> Vec<&[Stmt]> {
+    let mut v: Vec<&[Stmt]> = vec![&t.body.stmts];
+    v.extend(t.catches.iter().map(|c| c.body.stmts.as_slice()));
+    v
+}
+
+/// Variables declared outside `blocks` and assigned inside them, in order of first assignment.
+fn assigned_outer(src: &str, blocks: &[&[Stmt]]) -> Vec<String> {
+    let mut a = Assigned {
+        src,
+        names: vec![],
+        declared: HashSet::new(),
+    };
+    for b in blocks {
+        a.stmts(b);
+    }
+    let Assigned {
+        names, declared, ..
+    } = a;
+    names
+        .into_iter()
+        .filter(|n| !declared.contains(n) && !n.starts_with('$'))
+        .collect()
+}
+
+struct Assigned<'s> {
+    src: &'s str,
+    names: Vec<String>,
+    declared: HashSet<String>,
+}
+
+impl Assigned<'_> {
+    fn declare(&mut self, p: &Pattern) {
+        let mut spans = Vec::new();
+        p.bindings(&mut spans);
+        for s in spans {
+            self.declared.insert(s.text(self.src).to_string());
+        }
+    }
+
+    fn declare_span(&mut self, s: Span) {
+        self.declared.insert(s.text(self.src).to_string());
+    }
+
+    fn stmts(&mut self, stmts: &[Stmt]) {
+        for s in stmts {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::Expr(e) | StmtKind::Throw { arg: e, .. } => self.expr(e),
+            StmtKind::Return { arg: Some(e), .. } => self.expr(e),
+            StmtKind::Var { decls, release, .. } => {
+                for d in decls {
+                    self.declare(&d.pattern);
+                    if let Some(i) = &d.init {
+                        self.expr(i);
+                    }
+                }
+                if let Some(r) = release {
+                    self.stmt(&r.body);
+                }
+            }
+            StmtKind::Fn(f) => {
+                if let Some(n) = f.name {
+                    self.declare_span(n);
+                }
+            }
+            StmtKind::Function(f) => {
+                if let Some(n) = f.name {
+                    self.declare_span(n);
+                }
+            }
+            StmtKind::If(n) => self.if_node(n),
+            StmtKind::ForOf(f) => self.for_of(f),
+            StmtKind::ForC {
+                init,
+                test,
+                update,
+                body,
+                ..
+            } => {
+                if let Some(i) = init {
+                    self.stmt(i);
+                }
+                for e in [test, update].into_iter().flatten() {
+                    self.expr(e);
+                }
+                self.stmts(&body.stmts);
+            }
+            StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
+                self.expr(cond);
+                self.stmts(&body.stmts);
+            }
+            StmtKind::Try(t) => self.try_node(t),
+            StmtKind::Match(m) => self.match_node(m),
+            StmtKind::Scope { body, .. } | StmtKind::Block(body) => self.stmts(&body.stmts),
+            StmtKind::Defer { body, .. } => self.stmt(body),
+            _ => {}
+        }
+    }
+
+    fn if_node(&mut self, n: &IfNode) {
+        self.expr(&n.cond);
+        self.stmts(&n.then.stmts);
+        match &n.els {
+            Some((_, Else::Block(b))) => self.stmts(&b.stmts),
+            Some((_, Else::If(i))) => self.if_node(i),
+            None => {}
+        }
+    }
+
+    fn for_of(&mut self, f: &ForOf) {
+        self.declare(&f.pattern);
+        self.expr(&f.iter);
+        self.stmts(&f.body.stmts);
+    }
+
+    fn try_node(&mut self, t: &TryNode) {
+        self.stmts(&t.body.stmts);
+        for c in &t.catches {
+            match &c.kind {
+                CatchKind::All(name) => self.declare_span(*name),
+                CatchKind::Tags(pats) => self.pats(pats),
+            }
+            self.stmts(&c.body.stmts);
+        }
+        if let Some((_, b)) = &t.finally {
+            self.stmts(&b.stmts);
+        }
+    }
+
+    fn pats(&mut self, pats: &[Pat]) {
+        for p in pats {
+            if let Pat::Variant { bind: Some(b), .. } = p {
+                self.declare(b);
+            }
+        }
+    }
+
+    fn match_node(&mut self, m: &MatchNode) {
+        self.expr(&m.scrutinee);
+        for a in &m.arms {
+            self.pats(&a.pats);
+            match &a.body {
+                ArmBody::Expr(e) => self.expr(e),
+                ArmBody::Block(b) => self.stmts(&b.stmts),
+            }
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        let src = self.src;
+        let mut targets = Vec::new();
+        let mut nested = Vec::new();
+        walk_expr(e, &mut |x| match &x.kind {
+            ExprKind::Assign { left, .. } if matches!(left.kind, ExprKind::Ident) => {
+                targets.push(left.span)
+            }
+            ExprKind::Unary { op, arg } | ExprKind::Postfix { arg, op }
+                if matches!(arg.kind, ExprKind::Ident) && matches!(op.text(src), "++" | "--") =>
+            {
+                targets.push(arg.span)
+            }
+            ExprKind::Match(_) | ExprKind::Try(_) | ExprKind::Scope { .. } | ExprKind::Each(_) => {
+                nested.push(x)
+            }
+            _ => {}
+        });
+        for t in targets {
+            let n = t.text(src).to_string();
+            if !self.names.contains(&n) {
+                self.names.push(n);
+            }
+        }
+        for x in nested {
+            match &x.kind {
+                ExprKind::Match(m) => {
+                    for a in &m.arms {
+                        self.pats(&a.pats);
+                        match &a.body {
+                            ArmBody::Expr(e) => self.expr(e),
+                            ArmBody::Block(b) => self.stmts(&b.stmts),
+                        }
+                    }
+                }
+                ExprKind::Try(t) => self.try_node(t),
+                ExprKind::Scope { body, .. } => self.stmts(&body.stmts),
+                ExprKind::Each(f) => {
+                    self.declare(&f.pattern);
+                    self.stmts(&f.body.stmts);
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -3088,11 +3425,10 @@ fn escapes_if(n: &IfNode, loops: u32, any_jump: bool) -> Escapes {
     e
 }
 
-/// Jumps inside blocks that are part of an expression, such as an `if` used as a value.
+/// Jumps inside blocks that are part of an expression, such as a `try` used as a value.
 fn escapes_expr(x: &Expr, loops: u32, any_jump: bool) -> Escapes {
     let mut e = Escapes::default();
     walk_expr(x, &mut |node| match &node.kind {
-        ExprKind::If(n) => e.merge(escapes_if(n, loops, any_jump)),
         ExprKind::Match(m) => {
             for a in &m.arms {
                 if let ArmBody::Block(b) = &a.body {
@@ -3107,7 +3443,7 @@ fn escapes_expr(x: &Expr, loops: u32, any_jump: bool) -> Escapes {
             }
         }
         ExprKind::Scope { body, .. } => e.merge(escapes_stmts(&body.stmts, loops, any_jump)),
-        ExprKind::For(f) if f.par.is_none() => {
+        ExprKind::Each(f) if f.par.is_none() => {
             e.merge(escapes_stmts(&f.body.stmts, loops + 1, any_jump))
         }
         _ => {}
@@ -3116,9 +3452,9 @@ fn escapes_expr(x: &Expr, loops: u32, any_jump: bool) -> Escapes {
 }
 
 /// Visits `x` and its sub-expressions, without entering functions or statement blocks.
-fn walk_expr(x: &Expr, f: &mut dyn FnMut(&Expr)) {
+fn walk_expr<'e>(x: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
     f(x);
-    let mut go = |e: &Expr| walk_expr(e, f);
+    let mut go = |e: &'e Expr| walk_expr(e, f);
     match &x.kind {
         ExprKind::Template(t) => t.exprs.iter().for_each(|(_, e, _)| go(e)),
         ExprKind::TaggedTemplate(tag, t) => {
@@ -3166,9 +3502,15 @@ fn walk_expr(x: &Expr, f: &mut dyn FnMut(&Expr)) {
         ExprKind::Par { args, .. } | ExprKind::Panic { args, .. } => {
             args.iter().for_each(|a| go(&a.expr))
         }
-        ExprKind::If(n) => go(&n.cond),
+        ExprKind::Cond {
+            test, then, els, ..
+        } => {
+            go(test);
+            go(then);
+            go(els);
+        }
         ExprKind::Match(m) => go(&m.scrutinee),
-        ExprKind::For(fo) => go(&fo.iter),
+        ExprKind::Each(fo) => go(&fo.iter),
         _ => {}
     }
 }

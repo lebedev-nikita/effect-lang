@@ -10,7 +10,7 @@ use crate::scanner::{Token, TokenKind, template_parts, tokenize};
 /// Names that cannot be bound by user code.
 pub const RESERVED_WORDS: &[&str] = &[
     "fn", "error", "struct", "enum", "service", "layer", "match", "scope", "defer", "release",
-    "par", "is", "not", "throws", "uses", "panic",
+    "par", "is", "not", "throws", "uses", "panic", "each",
 ];
 
 const ASSIGN_OPS: &[&str] = &[
@@ -66,7 +66,13 @@ pub fn parse_module(src: &str) -> (Module, Vec<Diagnostic>) {
         diags: vec![],
     };
     let mut stmts = Vec::new();
-    while !p.at_eof() {
+    loop {
+        while p.is(";") {
+            p.bump();
+        }
+        if p.at_eof() {
+            break;
+        }
         let start = p.pos;
         match p.stmt().and_then(|s| p.end_stmt().map(|_| s)) {
             Ok(s) => stmts.push(s),
@@ -215,10 +221,19 @@ impl<'a> Parser<'a> {
         if !t.nl || !self.nl_significant() {
             return true;
         }
+        if t.kind == TokenKind::Ident {
+            return matches!(self.text_of(t), "in" | "instanceof");
+        }
+        if t.kind != TokenKind::Punct {
+            return false;
+        }
         match self.text_of(t) {
-            "&&" | "||" | "??" | "?." => true,
+            // A variant on a new line starts a statement; any other `.` continues the chain.
             "." => !self.next_is_upper(),
-            _ => false,
+            // These start a statement of their own: prefix operators and brackets.
+            "!" | "~" | "++" | "--" | "(" | "[" | "{" | "}" | ")" | "]" | ";" | "," | "@" | "#"
+            | "..." => false,
+            _ => true,
         }
     }
 
@@ -234,20 +249,18 @@ impl<'a> Parser<'a> {
 
     /// Requires the current statement to end here.
     fn end_stmt(&mut self) -> PResult<()> {
+        if self.is(";") {
+            while self.is(";") {
+                self.bump();
+            }
+            return Ok(());
+        }
         let t = self.tok();
         if t.kind == TokenKind::Eof || t.nl || self.is("}") {
             return Ok(());
         }
-        if self.is(";") {
-            return Err(Diagnostic::new(
-                REMOVED,
-                "Semicolons are only used in the header of a counting 'for'; end the statement with a new line",
-                t.start,
-                t.end,
-            ));
-        }
         Err(syntax(
-            format!("Expected a new line before '{}'", self.text_of(t)),
+            format!("Expected ';' or a new line before '{}'", self.text_of(t)),
             span_of(&t),
         ))
     }
@@ -754,6 +767,23 @@ impl<'a> Parser<'a> {
 
     fn assign(&mut self) -> PResult<Expr> {
         let left = self.binary(0)?;
+        if self.is("?") && self.continues() {
+            let question = self.bump();
+            let then = self.with_nl(false, |p| p.assign())?;
+            let colon = self.expect(":")?;
+            let els = self.assign()?;
+            let span = left.span.to(els.span);
+            return Ok(Expr {
+                kind: ExprKind::Cond {
+                    test: Box::new(left),
+                    question,
+                    then: Box::new(then),
+                    colon,
+                    els: Box::new(els),
+                },
+                span,
+            });
+        }
         if self.continues()
             && self.tok().kind == TokenKind::Punct
             && let Some((op, n)) = self.assign_op()
@@ -853,12 +883,7 @@ impl<'a> Parser<'a> {
                 break;
             }
             if self.is("?") {
-                return Err(Diagnostic::new(
-                    REMOVED,
-                    "There is no conditional operator; write 'if (cond) { a } else { b }'",
-                    self.tok().start,
-                    self.tok().end,
-                ));
+                break;
             }
             let Some((op, prec, n)) = self.binary_op() else {
                 break;
@@ -1240,13 +1265,7 @@ impl<'a> Parser<'a> {
                     kind: ExprKind::Match(Box::new(m)),
                 })
             }
-            "if" => {
-                let n = self.if_node()?;
-                Ok(Expr {
-                    span: n.span,
-                    kind: ExprKind::If(Box::new(n)),
-                })
-            }
+            "if" => removed("'if' is a statement; for a value write 'cond ? a : b'"),
             "try" if self.peek_is(1, "{") => {
                 let n = self.try_node()?;
                 Ok(Expr {
@@ -1262,11 +1281,14 @@ impl<'a> Parser<'a> {
                     kind: ExprKind::Scope { kw, body },
                 })
             }
-            "for" => {
-                let f = self.for_of_after_kw()?;
+            "for" => removed(
+                "'for' is a statement; to collect values write 'each (const x of xs) { … }'",
+            ),
+            "each" => {
+                let f = self.each_after_kw()?;
                 Ok(Expr {
                     span: f.span,
-                    kind: ExprKind::For(Box::new(f)),
+                    kind: ExprKind::Each(Box::new(f)),
                 })
             }
             "par" if self.peek_is(1, "(") => {
@@ -1436,12 +1458,27 @@ impl<'a> Parser<'a> {
         }
         let after = self.toks[(i + 1).min(self.toks.len() - 1)];
         let after_text = self.text_of(after);
-        if after.kind == TokenKind::Punct && (after_text == "=>" || after_text == ":") {
+        if after.kind == TokenKind::Punct && after_text == "=>" {
             let f = self.arrow()?;
             return Ok(Expr {
                 span: f.span,
                 kind: ExprKind::Arrow(Box::new(f)),
             });
+        }
+        if after.kind == TokenKind::Punct && after_text == ":" {
+            let (save, diags) = (self.pos, self.diags.len());
+            match self.arrow() {
+                Ok(f) => {
+                    return Ok(Expr {
+                        span: f.span,
+                        kind: ExprKind::Arrow(Box::new(f)),
+                    });
+                }
+                Err(_) => {
+                    self.pos = save;
+                    self.diags.truncate(diags);
+                }
+            }
         }
         let open = self.bump();
         let inner = self.with_nl(false, |p| p.expr())?;
@@ -1692,7 +1729,13 @@ impl<'a> Parser<'a> {
         let open = self.expect("{")?;
         let mut stmts = Vec::new();
         self.with_nl(true, |p| {
-            while !p.is("}") {
+            loop {
+                while p.is(";") {
+                    p.bump();
+                }
+                if p.is("}") {
+                    break;
+                }
                 if p.at_eof() {
                     return Err(syntax("'{' is not closed", open));
                 }
@@ -1923,9 +1966,9 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `for (const x of xs) [par N] { … }`, with the current token at `for`.
-    fn for_of_after_kw(&mut self) -> PResult<ForOf> {
-        let kw = self.expect("for")?;
+    /// `each (const x of xs) [par N] { … }`, with the current token at `each`.
+    fn each_after_kw(&mut self) -> PResult<ForOf> {
+        let kw = self.expect("each")?;
         self.expect("(")?;
         let decl_kw = if self.is("const") || self.is("let") {
             self.bump()
@@ -1964,7 +2007,8 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = self.body_block("for")?;
+        let src = self.src;
+        let body = self.body_block(&src[kw.start as usize..kw.end as usize])?;
         Ok(ForOf {
             span: kw.to(body.span),
             kw,
@@ -1986,11 +2030,6 @@ impl<'a> Parser<'a> {
         let removed = |msg: &str| Err(Diagnostic::new(REMOVED, msg, t.start, t.end));
         let kind = match (t.kind, text) {
             (TokenKind::Punct, "{") => StmtKind::Block(self.block()?),
-            (TokenKind::Punct, ";") => {
-                return removed(
-                    "Semicolons are only used in the header of a counting 'for'; end the statement with a new line",
-                );
-            }
             (TokenKind::Ident, "const" | "let") => self.var_stmt()?,
             (TokenKind::Ident, "var") => {
                 return removed("'var' is not part of the language; use const or let");
@@ -2623,8 +2662,53 @@ mod tests {
     }
 
     #[test]
-    fn ternary_is_rejected() {
-        let (_, d) = parse_module("const a = b ? c : d");
+    fn conditional_operator() {
+        let m = parse("const a = b ? c : d\nconst e = f\n  ? .Cash()\n  : (x): number => x");
+        assert_eq!(m.stmts.len(), 2);
+        let StmtKind::Var { decls, .. } = &m.stmts[1].kind else {
+            panic!()
+        };
+        let Some(Expr {
+            kind: ExprKind::Cond { els, .. },
+            ..
+        }) = &decls[0].init
+        else {
+            panic!()
+        };
+        assert!(matches!(els.kind, ExprKind::Arrow(_)));
+    }
+
+    #[test]
+    fn semicolons_end_statements() {
+        let m = parse("a(); b();;\nc()\n;\nfn f() { ; d(); }");
+        assert_eq!(m.stmts.len(), 4);
+    }
+
+    #[test]
+    fn operator_at_line_start_continues() {
+        let m = parse("const a = b\n  + c\n  ?? d\nconst e = f\n  && g");
+        assert_eq!(m.stmts.len(), 2);
+    }
+
+    #[test]
+    fn if_is_a_statement() {
+        let (_, d) = parse_module("const a = if (b) { c } else { d }");
         assert_eq!(d[0].code, REMOVED);
+    }
+
+    #[test]
+    fn each_collects_and_for_does_not() {
+        let m = parse("const a = each (const x of xs) { x }");
+        let StmtKind::Var { decls, .. } = &m.stmts[0].kind else {
+            panic!()
+        };
+        assert!(matches!(
+            decls[0].init.as_ref().unwrap().kind,
+            ExprKind::Each(_)
+        ));
+        let (_, d) = parse_module("const a = for (const x of xs) { x }");
+        assert_eq!(d[0].code, REMOVED);
+        let (_, d) = parse_module("const each = 1");
+        assert_eq!(d[0].code, RESERVED);
     }
 }

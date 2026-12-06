@@ -14,15 +14,15 @@ service Users {
 
 fn wrongType(): number {
   const n: number = "one"
-  n
+  return n
 }
 
 fn runsAPromise() {
-  Promise.resolve(1)!
+  return Promise.resolve(1)!
 }
 
 fn awaitsAnEffect() {
-  await Effect.succeed(1)
+  return await Effect.succeed(1)
 }
 
 const missingArm = (p: Payment) => match (p) {
@@ -31,15 +31,19 @@ const missingArm = (p: Payment) => match (p) {
 
 fn declaredErrors(id: string) throws NotFound {
   if (id == "") { throw new Timeout({}) }
-  id
+  return id
 }
 
-fn notBoolean(count: number) {
-  if (count) { 1 } else { 2 }
+fn wrongReturn(n: number): string {
+  return n
+}
+
+fn missingReturn(n: number): string {
+  if (n > 0) { return "positive" }
 }
 
 layer UsersWrong: Users {
-  fn find(id) { id.length }
+  fn find(id) { return id.length }
 }
 
 fn unknownName() {

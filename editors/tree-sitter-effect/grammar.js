@@ -20,9 +20,7 @@ module.exports = grammar(TypeScript, {
   name: 'effect',
 
   conflicts: ($, previous) => previous.concat([
-    [$.statement, $.if_expression],
     [$.try_statement, $.try_expression],
-    [$.statement, $.for_expression],
     [$.decorator, $.decorator_member_expression],
     [$.primary_expression, $.internal_module],
     [$.primary_expression, $.function_expression, $.generator_function],
@@ -52,10 +50,9 @@ module.exports = grammar(TypeScript, {
       $.fn_expression,
       $.match_expression,
       $.variant_expression,
-      $.if_expression,
       $.try_expression,
       $.scope_expression,
-      $.for_expression,
+      $.each_expression,
       $.await_signal,
     ),
 
@@ -195,14 +192,6 @@ module.exports = grammar(TypeScript, {
       field('variant', alias($.identifier, $.variant_name)),
     )),
 
-    if_expression: $ => prec.right(seq(
-      'if',
-      field('condition', $.parenthesized_expression),
-      field('consequence', $.statement_block),
-      'else',
-      field('alternative', choice($.statement_block, $.if_expression)),
-    )),
-
     try_expression: $ => prec.right(seq(
       'try',
       field('body', $.statement_block),
@@ -214,8 +203,9 @@ module.exports = grammar(TypeScript, {
 
     scope_expression: $ => seq('scope', field('body', $.statement_block)),
 
-    for_expression: $ => seq(
-      'for',
+    // `each (const x of xs) [par N] { … }`: a list with one element per iteration.
+    each_expression: $ => seq(
+      'each',
       $._for_header,
       optional($.par_clause),
       field('body', $.statement_block),

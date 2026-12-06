@@ -7,21 +7,21 @@ export interface Handle {
 
 const openRaw = (path: string, log: string[]): Promise<Handle> => {
   log.push(`open ${path}`)
-  Promise.resolve({ path, log })
+  return Promise.resolve({ path, log })
 }
 
 export fn open(path: string, log: string[]) {
   const handle = await openRaw(path, log) release {
     handle.log.push(`close ${handle.path}`)
   }
-  handle
+  return handle
 }
 
 export fn build(log: string[]) {
   log.push("build start")
   defer log.push("build cleanup")
   log.push("build work")
-  "built"
+  return "built"
 }
 
 export fn eachWithCleanup(items: string[], log: string[]) {
@@ -31,7 +31,7 @@ export fn eachWithCleanup(items: string[], log: string[]) {
     if (item == "stop") { break }
     log.push(`work ${item}`)
   }
-  log.length
+  return log.length
 }
 
 export fn readFile(path: string, log: string[]) {
@@ -41,7 +41,7 @@ export fn readFile(path: string, log: string[]) {
     `contents of ${file.path}`
   }
   log.push("after scope")
-  text
+  return text
 }
 
 export fn copyFiles(paths: string[], log: string[]) {
@@ -57,13 +57,21 @@ export fn copyFiles(paths: string[], log: string[]) {
 const delay = (ms: number, value: string) => Effect.sleep(`${ms} millis`).pipe(Effect.as(value))
 
 export fn collectSequential(ids: string[]) {
-  const items = for (const id of ids) { delay(1, id.toUpperCase())! }
-  items.join("")
+  const items = each (const id of ids) { delay(1, id.toUpperCase())! }
+  return items.join("")
 }
 
 export fn collectParallel(ids: string[]) {
-  const items = for (const id of ids) par 2 { delay(5, id)! }
-  items
+  return each (const id of ids) par 2 { delay(5, id)! }
+}
+
+// `each` as the value of a `scope`: the files stay open until the list is built.
+export fn readAll(paths: string[], log: string[]) {
+  return scope {
+    const files = each (const p of paths) { open(p, log)! }
+    log.push("reading")
+    each (const file of files) { file.path.toUpperCase() }
+  }
 }
 
 export fn reserveAll(ids: string[], log: string[]) {
@@ -71,10 +79,10 @@ export fn reserveAll(ids: string[], log: string[]) {
     if (id == "x") { continue }
     log.push(delay(1, id)!)
   }
-  log.length
+  return log.length
 }
 
 export fn both() {
   const [a, b] = par(delay(5, "a"), delay(1, "b"))!
-  `${a}${b}`
+  return `${a}${b}`
 }

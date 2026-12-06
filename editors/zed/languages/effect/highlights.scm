@@ -10,6 +10,7 @@
 
 [
   "match"
+  "each"
   "scope"
   "defer"
   "release"

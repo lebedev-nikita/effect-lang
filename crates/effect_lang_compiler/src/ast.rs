@@ -114,14 +114,22 @@ pub enum ExprKind {
         arg: Option<Box<Expr>>,
         parens: Span,
     },
-    If(Box<IfNode>),
+    /// `test ? then : els`.
+    Cond {
+        test: Box<Expr>,
+        question: Span,
+        then: Box<Expr>,
+        colon: Span,
+        els: Box<Expr>,
+    },
     Match(Box<MatchNode>),
     Try(Box<TryNode>),
     Scope {
         kw: Span,
         body: Block,
     },
-    For(Box<ForOf>),
+    /// `each (const x of xs) [par N] { … }`: a list with one element per iteration.
+    Each(Box<ForOf>),
     Par {
         kw: Span,
         args: Vec<Arg>,
@@ -416,7 +424,7 @@ pub struct ForOf {
     pub decl_kw: Span,
     pub pattern: Pattern,
     pub iter: Expr,
-    /// From `for` to the closing parenthesis of the header.
+    /// From `for` or `each` to the closing parenthesis of the header.
     pub head: Span,
     pub par: Option<(Span, Expr)>,
     pub body: Block,

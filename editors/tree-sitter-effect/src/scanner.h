@@ -245,7 +245,8 @@ static bool scan_ternary_qmark(TSLexer *lexer) {
 
         if (lexer->lookahead == '.') {
             advance(lexer);
-            if (iswdigit(lexer->lookahead)) {
+            // Effect Lang: `cond ? .Cash() : x` starts an enum variant after the question mark.
+            if (iswdigit(lexer->lookahead) || iswupper(lexer->lookahead)) {
                 return true;
             }
             return false;

@@ -140,19 +140,30 @@ pub fn format(src: &str) -> Result<String, Diagnostic> {
                             | ">"
                             | "|"
                             | "&"
+                            | "?"
+                            | ":"
+                            | "**"
+                            | "<="
                     )
             });
+        // The line starts with an operator, as the parser's newline rules allow.
         let continues = after_operator
             || first_tok[l].is_some_and(|i| {
                 let t = tokens[i];
                 let text = &src[t.start as usize..t.end as usize];
-                t.kind == TokenKind::Punct
-                    && (matches!(text, "&&" | "||" | "??" | "?." | "|" | "&")
-                        || (text == "."
-                            && !tokens.get(i + 1).is_some_and(|n| {
-                                n.kind == TokenKind::Ident
-                                    && src.as_bytes()[n.start as usize].is_ascii_uppercase()
-                            })))
+                match t.kind {
+                    TokenKind::Ident => matches!(text, "in" | "instanceof"),
+                    TokenKind::Punct => match text {
+                        "." => !tokens.get(i + 1).is_some_and(|n| {
+                            n.kind == TokenKind::Ident
+                                && src.as_bytes()[n.start as usize].is_ascii_uppercase()
+                        }),
+                        "!" | "~" | "++" | "--" | "(" | "[" | "{" | "}" | ")" | "]" | ";" | ","
+                        | "@" | "#" | "..." => false,
+                        _ => true,
+                    },
+                    _ => false,
+                }
             });
         let indent = match popped {
             Some(opener) if lead_close[l] > 0 => opener,

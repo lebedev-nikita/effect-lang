@@ -26,7 +26,13 @@ test("release closes with the caller's scope", async () => {
   expect(log2).toEqual(["open x", "open y", "copying", "close y", "close x", "copied"]);
 });
 
-test("collecting for, for … par and par()", async () => {
+test("each as the value of a scope", async () => {
+  const log: string[] = [];
+  expect(await run(R.readAll(["a", "b"], log))).toEqual(["A", "B"]);
+  expect(log).toEqual(["open a", "open b", "reading", "close b", "close a"]);
+});
+
+test("each, each … par, for … par and par()", async () => {
   expect(await run(R.collectSequential(["a", "b"]))).toBe("AB");
   expect(await run(R.collectParallel(["a", "b", "c"]))).toEqual(["a", "b", "c"]);
   const log: string[] = [];

@@ -1,6 +1,6 @@
 //! Constructs the compiler rejects, with the code and the source text the error points at.
 
-use effect_lang_compiler::diagnostics::{MISPLACED, REMOVED, RESERVED, SCHEMA};
+use effect_lang_compiler::diagnostics::{MISPLACED, REMOVED, RESERVED, SCHEMA, UNUSED};
 use effect_lang_compiler::{Options, compile};
 
 fn check(src: &str, code: u32, at: &str) {
@@ -16,31 +16,41 @@ fn check(src: &str, code: u32, at: &str) {
     );
 }
 
+fn valid(src: &str) {
+    let out = compile(src, &Options::default());
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+}
+
 #[test]
 fn reserved_names() {
     check("const match = 1", RESERVED, "match");
+    check("const each = 1", RESERVED, "each");
     check("import { error } from \"x\"", RESERVED, "error");
     check("const $x = 1", RESERVED, "$x");
-    check("fn f(scope: number) { scope }", RESERVED, "scope");
+    check("fn f(scope: number) { return scope }", RESERVED, "scope");
     check("service S {\n  fn use(): void\n}", RESERVED, "use");
 }
 
 #[test]
 fn removed_typescript_syntax() {
     check("const a = b === c", REMOVED, "===");
-    check("const a = b ? c : d", REMOVED, "?");
     check("var x = 1", REMOVED, "var");
     check("switch (x) {}", REMOVED, "switch");
     check("class X {}", REMOVED, "class");
     check("if (x) y()", REMOVED, "y");
-    check("a()\n; b()", REMOVED, ";");
     check("for (k in o) {}", REMOVED, "in");
     check(
-        "fn f() {\n  try { g()! } catch (e) { 1 }\n}",
+        "fn f() {\n  try { g()! } catch (e) { return 1 }\n}",
         REMOVED,
         "catch",
     );
     check("const f = async () => 1", REMOVED, "async");
+}
+
+#[test]
+fn if_and_for_are_statements() {
+    check("const a = if (b) { c } else { d }", REMOVED, "if");
+    check("const a = for (const x of xs) { x }", REMOVED, "for");
 }
 
 #[test]
@@ -51,11 +61,16 @@ fn effects_outside_effectful_code() {
     check("fn f() {\n  await g()!\n}", MISPLACED, "g()!");
     check("fn f() {\n  await.signal\n}", MISPLACED, "await.signal");
     check("const f = () => { defer g() }", MISPLACED, "defer");
+    check(
+        "const f = (xs: number[]) => each (const x of xs) par 2 { x }",
+        MISPLACED,
+        "par",
+    );
 }
 
 #[test]
 fn variants() {
-    check("fn f(p: P) {\n  p == .Cash()\n}", MISPLACED, "==");
+    check("fn f(p: P) {\n  return p == .Cash()\n}", MISPLACED, "==");
     check("const c = .Cash", MISPLACED, ".Cash");
     check(
         "const d = (p: P) => match (p) {\n  .Cash() => 1,\n}",
@@ -65,9 +80,55 @@ fn variants() {
 }
 
 #[test]
-fn loops_and_blocks() {
+fn unused_values() {
+    check("fn f(x: number) {\n  x * 2\n}", UNUSED, "x * 2");
+    check("const f = (x: number) => { x }", UNUSED, "x }");
     check(
-        "fn f(xs: string[]) {\n  for (const x of xs) par { x }\n}",
+        "fn f(xs: number[]) {\n  each (const x of xs) { log(x) }\n}",
+        UNUSED,
+        "each",
+    );
+    check("fn f() {\n  try { g()! } catch .E { 0 }\n}", UNUSED, "0 }");
+    check(
+        "fn f(p: P) {\n  match (p) {\n    .A => 1,\n    _ => {},\n  }\n}",
+        UNUSED,
+        "1,",
+    );
+}
+
+#[test]
+fn blocks_used_as_values() {
+    check(
+        "fn f(a: boolean) {\n  const x = try { if (a) { 1 } else { 2 } } catch e { 3 }\n  return x\n}",
+        MISPLACED,
+        "if (a)",
+    );
+    check(
+        "fn f(ys: number[]) {\n  const x = scope { for (const y of ys) { log(y) } }\n  return x\n}",
+        MISPLACED,
+        "for (const y",
+    );
+    check(
+        "fn f() {\n  const x = scope { const y = g()! }\n  return x\n}",
+        MISPLACED,
+        "const y",
+    );
+    check(
+        "fn f() {\n  const x = try { g()! } catch .E { }\n  return x\n}",
+        MISPLACED,
+        " }",
+    );
+    check(
+        "fn f(p: P) {\n  return match (p) {\n    .A => { const a = 1 },\n    _ => 2,\n  }\n}",
+        MISPLACED,
+        "const a",
+    );
+}
+
+#[test]
+fn loops() {
+    check(
+        "fn f(xs: string[]) {\n  for (const x of xs) par { g(x)! }\n}",
         MISPLACED,
         "par",
     );
@@ -76,17 +137,17 @@ fn loops_and_blocks() {
         MISPLACED,
         "break",
     );
+    check(
+        "fn f(xs: string[]) {\n  return each (const x of xs) par 2 {\n    if (x) { break }\n    x\n  }\n}",
+        MISPLACED,
+        "break",
+    );
+    check(
+        "fn f(xs: string[]) {\n  return each (const x of xs) par 2 {\n    if (x) { return 1 }\n    x\n  }\n}",
+        MISPLACED,
+        "return",
+    );
     check("fn f() {\n  defer { return }\n}", MISPLACED, "return");
-    check(
-        "fn f(a: boolean) {\n  const x = if (a) { 1 }\n  x\n}",
-        MISPLACED,
-        "if",
-    );
-    check(
-        "fn f() {\n  const x = scope { const y = 1 }\n  x\n}",
-        MISPLACED,
-        "{",
-    );
     check(
         "fn f() {\n  try { g()! } finally { h() }\n}",
         MISPLACED,
@@ -110,7 +171,22 @@ fn schemas() {
 
 #[test]
 fn valid_code_has_no_diagnostics() {
-    let src = "import { Effect } from \"effect\"\nfn f(xs: number[]) {\n  const ys = for (const x of xs) par 4 { Effect.succeed(x)! }\n  ys\n}\n";
-    let out = compile(src, &Options::default());
-    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    valid(
+        "import { Effect } from \"effect\"\nfn f(xs: number[]) {\n  const ys = each (const x of xs) par 4 { Effect.succeed(x)! }\n  return ys\n}\n",
+    );
+    valid("const a = b ? c : d; const e = f\n  ? .Cash()\n  : .Card({ last4: \"1234\" });\n");
+    valid("if (name) { log(name) }\nwhile (queue.length) { queue.pop() }\n");
+    valid("let a = 0\nlet b = 0\na = b = 1\nconst n = a++\n");
+    valid(
+        "fn f(id: string) {\n  const user = try {\n    if (id == \"root\") { return admin }\n    const found = find(id)!\n    found.active ? found : guest\n  } catch .NotFound {\n    return null\n  }\n  return user\n}\n",
+    );
+    valid(
+        "fn f(ids: string[]) {\n  return each (const id of ids) par 4 {\n    const user = find(id)!\n    if (user.hidden) { continue }\n    user.name\n  }\n}\n",
+    );
+    valid(
+        "const names = (ids: string[]) => each (const id of ids) {\n  if (!id) { continue }\n  if (id == \"stop\") { break }\n  id.toUpperCase()\n}\n",
+    );
+    valid(
+        "fn f(path: string) {\n  return scope {\n    const file = open(path)!\n    each (const line of file.lines) { line.trim() }\n  }\n}\n",
+    );
 }

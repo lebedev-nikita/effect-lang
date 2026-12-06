@@ -15,7 +15,7 @@ fn greeting(id: string) {
   const user = try { Users.find(id)! } catch .NotFound {
     return "hello, stranger"
   }
-  `hello, ${user.name}`
+  return `hello, ${user.name}`
 }
 ```
 

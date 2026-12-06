@@ -1,36 +1,36 @@
 import { Effect } from "effect"
 
-// Plain functions return their last expression.
-export const double = (x: number) => { x * 2 }
-export function triple(x: number) { x * 3 }
-export const label = (n: number) => if (n == 1) { "item" } else { "items" }
+// Functions return with an explicit `return`, as in TypeScript.
+export const double = (x: number) => x * 2
+export function triple(x: number) { return x * 3 }
+export const label = (n: number) => n == 1 ? "item" : "items"
 
 export const counter = {
   value: 1,
-  next() { this.value + 1 },
+  next() { return this.value + 1 },
 }
 
-export fn add(a: number, b: number) { a + b }
+export fn add(a: number, b: number) { return a + b }
 
 export fn sumAll(xs: number[]) {
   let total = 0
   for (const x of xs) {
     total += add(total, x)! - total
   }
-  total
+  return total
 }
 
 export fn firstEven(xs: number[]) {
   for (const x of xs) {
     if (x % 2 == 0) { return x }
   }
-  -1
+  return -1
 }
 
 export fn countdown(from: number) {
   const seen: number[] = []
   let n = from
-  while (n > 0) {
+  while (n) {
     seen.push(n)
     n -= 1
   }
@@ -41,58 +41,87 @@ export fn countdown(from: number) {
     if (i == 1) { continue }
     seen.push(i * 10)
   }
-  seen
+  return seen
 }
 
 export fn describe(n: number) {
-  const size = if (n > 100) {
-    const big = "big"
-    big
-  } else if (n > 10) { "medium" } else { "small" }
-  `${n} is ${size} and ${label(n)}`
-}
-
-export fn tail(n: number) {
-  if (n > 0) { "positive" } else { "not positive" }
+  const size = n > 100 ? "big" : n > 10 ? "medium" : "small"
+  return `${n} is ${size} and ${label(n)}`
 }
 
 export fn noValue(n: number) {
-  if (n > 0) { "ignored" }
+  if (n > 0) { add(n, 1)! }
 }
 
 export fn logged(log: string[]): void {
   log.push("called")
 }
 
-export fn voided(log: string[]) {
-  void log.push("called")
-}
-
 export fn checked(n: number): string throws never uses never {
-  `${n}`
+  return `${n}`
 }
 
 export fn typedResult(kind: boolean): { readonly kind: "a" | "b" } {
   if (kind) { return { kind: "a" } }
-  ({ kind: "b" })
+  return { kind: "b" }
 }
 
 export fn template(name: string) {
-  `hello ${add(1, 2)!} ${name.toUpperCase()}`
+  return `hello ${add(1, 2)!} ${name.toUpperCase()}`
 }
 
 export fn retried(attempts: { count: number }) {
   attempts.count += 1
   if (attempts.count < 3) { Effect.fail("again")! }
-  attempts.count
+  return attempts.count
 }.pipe(Effect.retry({ times: 5 }))
 
-export const anonymous = fn (x: number) { x + 1 }
+export const anonymous = fn (x: number) { return x + 1 }
 
 export fn nullish(value: string | undefined) {
-  value ?? "fallback"
+  return value ?? "fallback"
 }
 
-export fn logical(a: boolean, b: boolean) {
-  if (a && !b) { "a only" } else if (!a || b) { "other" } else { "never" }
+export fn truthy(value: string | undefined) {
+  if (value) { return value.length }
+  return value == undefined ? -1 : 0
+}
+
+export fn semicolons(a: number) {
+  const b = a + 1; const c = b * 2;
+  return c;
+}
+
+export fn chained() {
+  let a = 0
+  let b = 0
+  a = b = add(1, 1)!
+  const before = a++
+  return [before, a, b]
+}
+
+export fn conditional(paid: boolean) {
+  const ready = paid
+    ? add(1, 1)!
+    : 0
+  return ready
+}
+
+// `each` makes a list; `continue` skips an element and `break` stops.
+export const evens = (xs: number[]) => each (const x of xs) {
+  if (x % 2 != 0) { continue }
+  if (x > 10) { break }
+  x * 10
+}
+
+export fn doubled(xs: number[]) {
+  return each (const x of xs) { add(x, x)! }
+}
+
+export fn doubledPar(xs: number[]) {
+  const ys = each (const x of xs) par 2 {
+    if (x == 0) { continue }
+    add(x, x)!
+  }
+  return ys
 }

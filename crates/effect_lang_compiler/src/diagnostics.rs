@@ -19,6 +19,8 @@ pub const RESERVED: u32 = 1003;
 pub const REMOVED: u32 = 1004;
 /// A declaration cannot be compiled to a schema.
 pub const SCHEMA: u32 = 1005;
+/// A value is computed and thrown away.
+pub const UNUSED: u32 = 1006;
 
 impl Diagnostic {
     pub fn new(code: u32, message: impl Into<String>, start: u32, end: u32) -> Self {

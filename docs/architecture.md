@@ -71,10 +71,11 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 
 ### Rules the lowering follows
 
-- **Every check needs a place to report.** The boolean check of a condition is inlined as
-  `($skip || $chk(x satisfies boolean), x)`, which keeps narrowing, and is mapped as one atom onto `if`, `while`, `!`,
-  or a byte of `&&` and `||`. The exhaustiveness check of `match` is mapped onto `match`; the argument of `await` and
-  the `try` marker onto the keyword.
+- **Every check needs a place to report.** The exhaustiveness check of `match` is mapped onto `match`; the argument of
+  `await` and the `try` marker onto the keyword; the `satisfies` checks of a partial `fn` signature onto the result
+  type and onto `throws` or `uses`. A `fn` that returns a value on some paths and can run off its end gets a final
+  `return` mapped onto its closing brace, so that `noImplicitReturns` has nothing to report on the generated function,
+  which has no place in the source.
 - **Nothing is mapped twice.** A copy of source text that already has a mapping is either unmapped or mapped onto a
   different span, because TypeScript ignores overlapping originals. The real keyword is emitted unmapped when a check
   uses it as an anchor.
@@ -83,7 +84,13 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
   operator would evaluate it.
 - **Nested generators report how they ended.** `try`, `catch`, `scope` and blocks with `defer` become nested
   generators. When a `return`, `break` or `continue` leaves one, its completions become `{ $v }`, `{ $r }`, `{ $b }`
-  or `{ $c }`, and the enclosing code checks them. A generator in tail position of a function needs none of this.
+  or `{ $c }`, and the enclosing code checks them. A generator that is the function's result (`return try { … }`) or
+  its last statement passes `return` through and needs none of this.
+- **Assignments inside a nested generator are made visible.** TypeScript does not see that a closure assigned a
+  variable, so it would report a `let` assigned in every `catch` as unassigned. After a nested generator, each outer
+  variable it assigns is reassigned as `x = $read(() => x)`.
+- **A statement never continues the previous line.** Generated code that starts a statement with `(`, `[`, a template
+  or an operator gets a leading `;`, because TypeScript would read it as part of the line before.
 - **Data declarations stay where they are.** A reference to a declaration further down the file becomes
   `Schema.suspend(() => X)`. A reference inside a cycle also gets an explicit `Codec` type, for which the compiler
   writes `$Encoded_X` types. A cycle across files is not supported: `tsc` rejects it with `TS2506`.

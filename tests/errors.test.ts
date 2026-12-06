@@ -26,6 +26,17 @@ test("panic is a defect, not a typed error", async () => {
   expect(Exit.isFailure(result) && Cause.hasDies(result.cause)).toBe(true);
 });
 
+test("statement try, early return in a value try, and try at the end", async () => {
+  expect(await run(E.assigned("1"))).toBe("USER 1");
+  expect(await run(E.assigned("missing"))).toBe("GUEST");
+  expect(await run(E.early("root"))).toBe("admin");
+  expect(await run(E.early("1"))).toBe("hello, user 1");
+  expect(await run(E.early("12345"))).toBe("hello, long");
+  expect(await run(E.early("missing"))).toBe("hello, guest");
+  expect(await run(E.tailTry("1"))).toBe("user 1");
+  expect(await run(E.tailTry("missing"))).toBeNull();
+});
+
 test("return from inside catch leaves the function", async () => {
   expect(await run(E.greeting("1"))).toBe("hello, user 1");
   expect(await run(E.greeting("missing"))).toBe("hello, stranger");

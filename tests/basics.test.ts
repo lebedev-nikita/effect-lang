@@ -5,7 +5,7 @@ import * as B from "./fixtures/basics.effect";
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e);
 
-test("plain functions return their last expression", () => {
+test("plain functions", () => {
   expect(B.double(2)).toBe(4);
   expect(B.triple(2)).toBe(6);
   expect(B.label(1)).toBe("item");
@@ -13,7 +13,7 @@ test("plain functions return their last expression", () => {
   expect(B.counter.next()).toBe(2);
 });
 
-test("fn runs effects and returns its last expression", async () => {
+test("fn runs effects and returns with return", async () => {
   expect(await run(B.add(1, 2))).toBe(3);
   expect(await run(B.sumAll([1, 2, 3]))).toBe(6);
   expect(await run(B.firstEven([1, 3, 4, 5]))).toBe(4);
@@ -24,19 +24,19 @@ test("loops", async () => {
   expect(await run(B.countdown(2))).toEqual([2, 1, 0, 0, 20]);
 });
 
-test("if as a value", async () => {
+test("conditional operator", async () => {
   expect(await run(B.describe(500))).toBe("500 is big and items");
   expect(await run(B.describe(50))).toBe("50 is medium and items");
   expect(await run(B.describe(1))).toBe("1 is small and item");
-  expect(await run(B.tail(1))).toBe("positive");
-  expect(await run(B.noValue(1))).toBeUndefined();
+  expect(await run(B.conditional(true))).toBe(2);
+  expect(await run(B.conditional(false))).toBe(0);
 });
 
-test("void results", async () => {
+test("a function without return gives undefined", async () => {
+  expect(await run(B.noValue(1))).toBeUndefined();
   const log: string[] = [];
   expect(await run(B.logged(log))).toBeUndefined();
-  expect(await run(B.voided(log))).toBeUndefined();
-  expect(log).toEqual(["called", "called"]);
+  expect(log).toEqual(["called"]);
 });
 
 test("signatures", async () => {
@@ -51,6 +51,18 @@ test("templates, pipe and anonymous fn", async () => {
   expect(await run(B.retried(attempts))).toBe(3);
   expect(await run(B.anonymous(1))).toBe(2);
   expect(await run(B.nullish(undefined))).toBe("fallback");
-  expect(await run(B.logical(true, false))).toBe("a only");
-  expect(await run(B.logical(false, false))).toBe("other");
+});
+
+test("truthiness, semicolons and assignment as an expression", async () => {
+  expect(await run(B.truthy("abc"))).toBe(3);
+  expect(await run(B.truthy(""))).toBe(0);
+  expect(await run(B.truthy(undefined))).toBe(-1);
+  expect(await run(B.semicolons(1))).toBe(4);
+  expect(await run(B.chained())).toEqual([2, 3, 2]);
+});
+
+test("each", async () => {
+  expect(B.evens([1, 2, 3, 4, 12, 6])).toEqual([20, 40]);
+  expect(await run(B.doubled([1, 2]))).toEqual([2, 4]);
+  expect(await run(B.doubledPar([0, 1, 2]))).toEqual([2, 4]);
 });

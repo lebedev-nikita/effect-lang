@@ -21,7 +21,7 @@
     },
     {
       "comment": "Keywords",
-      "match": "\\b(match|scope|defer|release|par|panic|throws|uses|where|is|not)\\b",
+      "match": "(?<![.$])\\b(match|each|scope|defer|release|par|panic|throws|uses|where|is|not)\\b",
       "name": "keyword.control.effect"
     },
     {
