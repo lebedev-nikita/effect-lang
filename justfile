@@ -50,3 +50,7 @@ vscode: install
 # Build the Zed extension to check that it compiles.
 zed:
     cargo build --manifest-path editors/zed/Cargo.toml --target wasm32-wasip2 --release
+
+# Build the example library from .effect files and import it as a consumer would.
+example: install wasm
+    cd examples/library && vp run build && node +check.ts

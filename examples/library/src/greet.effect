@@ -1,0 +1,6 @@
+export error Empty {}
+
+export fn greet(name: string) throws Empty {
+  if (name == "") { throw new Empty({}) }
+  `hello, ${name}`
+}

@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use tse_compiler::{Options, compile};
 
+/// `SpanMapFeature.All` and `SpanMapFeature.Formatting` in TypeScript's content mapper schema.
+const ALL_FEATURES: u32 = 1_048_575;
+const FORMATTING: u32 = 2048;
+
 #[derive(Default)]
 pub struct Server {
     utf16: bool,
@@ -107,16 +111,17 @@ impl Server {
                 let ve = conv(&out.code, m.virtual_start + m.virtual_len);
                 let os = conv(content, m.original_start);
                 let oe = conv(content, m.original_start + m.original_len);
-                let mut entry = vec![
+                // TypeScript would format generated code and write it back through the verbatim
+                // spans, so no span takes part in formatting; the other editor features stay on.
+                let features = m.features.unwrap_or(ALL_FEATURES) & !FORMATTING;
+                let entry = vec![
                     json!(vs),
                     json!(ve - vs),
                     json!(os),
                     json!(oe - os),
                     json!(m.kind as u8),
+                    json!(features),
                 ];
-                if let Some(f) = m.features {
-                    entry.push(json!(f));
-                }
                 Value::Array(entry)
             })
             .collect();

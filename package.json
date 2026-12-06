@@ -6,7 +6,8 @@
   "workspaces": [
     "packages/*",
     "editors/vscode",
-    "editors/tree-sitter-tse"
+    "editors/tree-sitter-tse",
+    "examples/*"
   ],
   "scripts": {
     "prepare": "skills-npm --agents claude-code,fx,pi --yes"
