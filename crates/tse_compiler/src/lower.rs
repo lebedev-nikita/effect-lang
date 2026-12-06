@@ -1,0 +1,3206 @@
+//! Turns the syntax tree into TypeScript that uses Effect 4.
+//!
+//! Expressions, identifiers and types are copied from the source wherever possible, so that the
+//! span map lets the editor work on the original text. Only keywords and structure are rewritten.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::*;
+use crate::code::Code;
+use crate::diagnostics::{Diagnostic, MISPLACED, RESERVED, SCHEMA};
+
+pub struct Options {
+    /// Prefix of service keys and schema identifiers, usually the module path without extension.
+    pub key_base: String,
+}
+
+#[derive(Default)]
+struct Used {
+    effect: bool,
+    schema: bool,
+    context: bool,
+    layer: bool,
+    scope: bool,
+    cause: bool,
+    function: bool,
+    predicate: bool,
+    skip: bool,
+    ret: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrameKind {
+    Module,
+    Plain,
+    Fn,
+    Layer,
+    /// A nested generator for `try`, `catch`, `scope` or a block with `defer`. With `wrap`, its
+    /// completions are objects that tell the enclosing code how the block ended.
+    BlockGen {
+        wrap: bool,
+    },
+    /// The body of `for … par`.
+    ParBody {
+        collecting: bool,
+    },
+    /// The body of `defer` or `release`.
+    Finalizer,
+}
+
+struct Frame {
+    kind: FrameKind,
+    loops: u32,
+    /// The declared result type of an `fn`, checked at every return.
+    result_ty: Option<String>,
+    /// The function's last expression is not its result.
+    tail_void: bool,
+    /// The scope variable of the innermost block with `defer`.
+    scope_var: Option<String>,
+}
+
+impl Frame {
+    fn new(kind: FrameKind) -> Self {
+        Frame {
+            kind,
+            loops: 0,
+            result_ty: None,
+            tail_void: false,
+            scope_var: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Discard,
+    Return,
+    Assign(String),
+    Push(String),
+}
+
+#[derive(Default, Clone, Copy)]
+struct Escapes {
+    ret: bool,
+    brk: bool,
+    cont: bool,
+}
+
+impl Escapes {
+    fn any(self) -> bool {
+        self.ret || self.brk || self.cont
+    }
+
+    fn merge(&mut self, o: Escapes) {
+        self.ret |= o.ret;
+        self.brk |= o.brk;
+        self.cont |= o.cont;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DataKind {
+    Class,
+    Enum,
+    Alias,
+}
+
+struct DataInfo {
+    index: usize,
+    kind: DataKind,
+    scc: usize,
+    in_cycle: bool,
+}
+
+pub struct Lowerer<'a> {
+    src: &'a str,
+    pub diags: Vec<Diagnostic>,
+    used: Used,
+    temps: u32,
+    frames: Vec<Frame>,
+    pre: Vec<Vec<Code>>,
+    indent: String,
+    data: HashMap<String, DataInfo>,
+    /// Data declarations that are recursive, with the fields needed to write their types.
+    cyclic: HashMap<String, CyclicDecl>,
+    imports: HashMap<String, bool>,
+    aliases_with_schema: HashSet<String>,
+    current_data: Option<usize>,
+    in_await: bool,
+    key_base: String,
+}
+
+#[derive(Clone)]
+enum CyclicDecl {
+    Fields(Vec<Field>, Option<String>),
+    Enum(Vec<VariantDecl>),
+}
+
+const SERVICE_MEMBERS: &[&str] = &[
+    "use",
+    "useSync",
+    "of",
+    "context",
+    "key",
+    "make",
+    "name",
+    "length",
+    "prototype",
+    "caller",
+    "arguments",
+    "apply",
+    "call",
+    "bind",
+    "toString",
+    "pipe",
+    "Service",
+    "Identifier",
+];
+
+pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Diagnostic>) {
+    let mut l = Lowerer {
+        src,
+        diags: vec![],
+        used: Used::default(),
+        temps: 0,
+        frames: vec![Frame::new(FrameKind::Module)],
+        pre: vec![],
+        indent: String::new(),
+        data: HashMap::new(),
+        cyclic: HashMap::new(),
+        imports: HashMap::new(),
+        aliases_with_schema: HashSet::new(),
+        current_data: None,
+        in_await: false,
+        key_base: opts.key_base.clone(),
+    };
+    l.analyze(module);
+    let body = l.stmt_list(&module.stmts, 0, src.len() as u32, Target::Discard);
+    let mut out = l.prelude();
+    out.push(body);
+    out.push_text("\nexport {}\n");
+    (out, l.diags)
+}
+
+fn top_decl(s: &Stmt) -> &Stmt {
+    match &s.kind {
+        StmtKind::Export { decl, .. } => decl,
+        _ => s,
+    }
+}
+
+impl<'a> Lowerer<'a> {
+    // ---------------------------------------------------------------- helpers
+
+    fn t(&self, s: Span) -> &'a str {
+        s.text(self.src)
+    }
+
+    fn err(&mut self, code: u32, message: impl Into<String>, span: Span) {
+        self.diags
+            .push(Diagnostic::new(code, message, span.start, span.end));
+    }
+
+    fn temp(&mut self) -> String {
+        self.temps += 1;
+        format!("${}", self.temps)
+    }
+
+    fn frame(&self) -> &Frame {
+        self.frames.last().unwrap()
+    }
+
+    fn frame_mut(&mut self) -> &mut Frame {
+        self.frames.last_mut().unwrap()
+    }
+
+    fn in_gen(&self) -> bool {
+        matches!(
+            self.frame().kind,
+            FrameKind::Fn
+                | FrameKind::Layer
+                | FrameKind::BlockGen { .. }
+                | FrameKind::ParBody { .. }
+                | FrameKind::Finalizer
+        )
+    }
+
+    fn with_frame<T>(&mut self, f: Frame, body: impl FnOnce(&mut Self) -> T) -> T {
+        self.frames.push(f);
+        let r = body(self);
+        self.frames.pop();
+        r
+    }
+
+    fn effect(&mut self, member: &str) -> String {
+        self.used.effect = true;
+        format!("$Effect.{member}")
+    }
+
+    fn schema(&mut self, member: &str) -> String {
+        self.used.schema = true;
+        format!("$Schema.{member}")
+    }
+
+    fn require_gen(&mut self, what: &str, span: Span) -> bool {
+        if self.in_gen() {
+            return true;
+        }
+        self.err(
+            MISPLACED,
+            format!("{what} is only allowed in fn and layer bodies"),
+            span,
+        );
+        false
+    }
+
+    fn nl(&self) -> String {
+        format!("\n{}", self.indent)
+    }
+
+    fn deeper(&self) -> String {
+        format!("{}  ", self.indent)
+    }
+
+    fn splice(&self, span: Span, parts: Vec<(Span, Code)>) -> Code {
+        let mut c = Code::new();
+        let mut cur = span.start;
+        for (s, code) in parts {
+            if s.start >= cur {
+                c.push_src(Span::new(cur, s.start));
+            }
+            c.push(code);
+            cur = cur.max(s.end);
+        }
+        if cur < span.end {
+            c.push_src(Span::new(cur, span.end));
+        }
+        c
+    }
+
+    fn indent_at(&self, pos: u32) -> String {
+        let before = &self.src[..pos as usize];
+        let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let lead = &before[line_start..];
+        lead.chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect()
+    }
+
+    fn push_pre(&mut self, c: Code) {
+        if let Some(p) = self.pre.last_mut() {
+            p.push(c);
+        } else {
+            // Outside of a statement there is nowhere to put the code; this is a compiler bug.
+            self.pre.push(vec![c]);
+        }
+    }
+
+    fn pre_len(&self) -> usize {
+        self.pre.last().map(|p| p.len()).unwrap_or(0)
+    }
+
+    /// Lowers `exprs` in order. When a later one needs statements before it, the earlier ones
+    /// are moved into temporaries first so that evaluation order is kept.
+    fn exprs_in_order(&mut self, exprs: &[&Expr]) -> Vec<Code> {
+        let mut out: Vec<Code> = Vec::with_capacity(exprs.len());
+        for e in exprs {
+            let before = self.pre_len();
+            let c = self.expr(e);
+            if self.pre_len() > before && !out.is_empty() {
+                let mut hoisted = Vec::new();
+                for prev in out.iter_mut() {
+                    if !prev.is_simple(self.src) {
+                        let t = self.temp();
+                        hoisted.push(Code::text(format!("const {t} = ")).with(prev.clone()));
+                        *prev = Code::text(t);
+                    }
+                }
+                if let Some(p) = self.pre.last_mut() {
+                    for (i, h) in hoisted.into_iter().enumerate() {
+                        p.insert(before + i, h);
+                    }
+                }
+            }
+            out.push(c);
+        }
+        out
+    }
+
+    // ---------------------------------------------------------------- analysis
+
+    fn analyze(&mut self, module: &Module) {
+        let mut decls: Vec<(String, DataKind, Vec<String>, usize)> = Vec::new();
+        let mut aliases: Vec<(String, Vec<String>)> = Vec::new();
+        let mut plain: HashSet<String> = HashSet::new();
+        for s in &module.stmts {
+            match &top_decl(s).kind {
+                StmtKind::Import(i) => {
+                    for (b, ty) in &i.bindings {
+                        self.imports.insert(self.t(*b).to_string(), *ty);
+                    }
+                }
+                StmtKind::Struct(d) | StmtKind::Error(d) => {
+                    let names = field_names(self.src, &d.fields);
+                    decls.push((self.t(d.name).into(), DataKind::Class, names, decls.len()));
+                }
+                StmtKind::Enum(e) => {
+                    let mut names = Vec::new();
+                    for v in &e.variants {
+                        names.extend(field_names(self.src, &v.fields));
+                    }
+                    decls.push((self.t(e.name).into(), DataKind::Enum, names, decls.len()));
+                }
+                StmtKind::TypeAlias(a) => match &a.field {
+                    Some(f) => {
+                        let mut spans = Vec::new();
+                        f.names(&mut spans);
+                        aliases.push((
+                            self.t(a.name).into(),
+                            spans.iter().map(|s| self.t(*s).to_string()).collect(),
+                        ));
+                    }
+                    None => {
+                        plain.insert(self.t(a.name).into());
+                    }
+                },
+                StmtKind::Interface { name } => {
+                    plain.insert(self.t(*name).into());
+                }
+                _ => {}
+            }
+        }
+        // A type alias has a schema when every name in it has one.
+        let mut with_schema: HashSet<String> = decls.iter().map(|d| d.0.clone()).collect();
+        let value_import =
+            |imports: &HashMap<String, bool>, n: &str| imports.get(n) == Some(&false);
+        loop {
+            let mut changed = false;
+            for (name, names) in &aliases {
+                if with_schema.contains(name) {
+                    continue;
+                }
+                let ok = names.iter().all(|n| {
+                    let root = n.split('.').next().unwrap_or(n);
+                    with_schema.contains(n.as_str())
+                        || (!plain.contains(n.as_str()) && value_import(&self.imports, root))
+                });
+                if ok {
+                    with_schema.insert(name.clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (name, names) in &aliases {
+            if with_schema.contains(name) {
+                self.aliases_with_schema.insert(name.clone());
+                decls.push((name.clone(), DataKind::Alias, names.clone(), decls.len()));
+            }
+        }
+        // Order of appearance in the file decides which references are forward.
+        let mut order: Vec<String> = Vec::new();
+        for s in &module.stmts {
+            let name = match &top_decl(s).kind {
+                StmtKind::Struct(d) | StmtKind::Error(d) => Some(d.name),
+                StmtKind::Enum(e) => Some(e.name),
+                StmtKind::TypeAlias(a) if self.aliases_with_schema.contains(self.t(a.name)) => {
+                    Some(a.name)
+                }
+                _ => None,
+            };
+            if let Some(n) = name {
+                order.push(self.t(n).to_string());
+            }
+        }
+        let index_of: HashMap<String, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.clone(), i))
+            .collect();
+        let edges: Vec<Vec<usize>> = order
+            .iter()
+            .map(|n| {
+                let d = decls.iter().find(|d| &d.0 == n).unwrap();
+                d.2.iter()
+                    .filter_map(|r| index_of.get(r).copied())
+                    .collect()
+            })
+            .collect();
+        let scc = tarjan(&edges);
+        for (i, n) in order.iter().enumerate() {
+            let kind = decls.iter().find(|d| &d.0 == n).unwrap().1;
+            let in_cycle = scc.iter().enumerate().any(|(j, c)| j != i && *c == scc[i])
+                || edges[i].contains(&i);
+            self.data.insert(
+                n.clone(),
+                DataInfo {
+                    index: i,
+                    kind,
+                    scc: scc[i],
+                    in_cycle,
+                },
+            );
+        }
+        for s in &module.stmts {
+            match &top_decl(s).kind {
+                StmtKind::Struct(d) | StmtKind::Error(d) if self.data[self.t(d.name)].in_cycle => {
+                    let tag = matches!(top_decl(s).kind, StmtKind::Error(_))
+                        .then(|| self.t(d.name).to_string());
+                    self.cyclic.insert(
+                        self.t(d.name).into(),
+                        CyclicDecl::Fields(d.fields.clone(), tag),
+                    );
+                }
+                StmtKind::Enum(e) if self.data[self.t(e.name)].in_cycle => {
+                    self.cyclic
+                        .insert(self.t(e.name).into(), CyclicDecl::Enum(e.variants.clone()));
+                }
+                StmtKind::TypeAlias(a)
+                    if self.data.get(self.t(a.name)).is_some_and(|d| d.in_cycle) =>
+                {
+                    self.err(
+                        SCHEMA,
+                        "A recursive type alias is not supported; use a struct or an enum",
+                        a.name,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn prelude(&mut self) -> Code {
+        let mut c = Code::new();
+        let modules = [
+            (self.used.context, "Context"),
+            (self.used.cause, "Cause"),
+            (self.used.effect || self.used.ret, "Effect"),
+            (self.used.function, "Function"),
+            (self.used.layer, "Layer"),
+            (self.used.predicate, "Predicate"),
+            (self.used.schema, "Schema"),
+            (self.used.scope, "Scope"),
+        ];
+        for (used, m) in modules {
+            if used {
+                c.push_text(format!("import * as ${m} from \"effect/{m}\"\n"));
+            }
+        }
+        if self.used.skip {
+            c.push_text("const $skip: boolean = true\nconst $chk = (_: unknown): void => {}\n");
+        }
+        if self.used.ret {
+            c.push_text("const $ret = <A,>(a: NoInfer<A>): A => a\n");
+        }
+        c
+    }
+
+    // ---------------------------------------------------------------- statements
+
+    /// Lowers the statements of a block body between `from` and `to`, keeping the text between
+    /// them. The last statement receives `target`.
+    fn stmt_list(&mut self, stmts: &[Stmt], from: u32, to: u32, target: Target) -> Code {
+        let has_defer = stmts
+            .iter()
+            .any(|s| matches!(s.kind, StmtKind::Defer { .. }));
+        if has_defer && self.in_gen() && self.frame().kind != FrameKind::Layer {
+            return self.deferred_list(stmts, from, to, target);
+        }
+        let mut out = Code::new();
+        let mut cur = from;
+        let last = stmts.len().saturating_sub(1);
+        for (i, s) in stmts.iter().enumerate() {
+            out.push_src(Span::new(cur, s.span.start));
+            let ind = self.indent_at(s.span.start);
+            let saved_indent = std::mem::replace(&mut self.indent, ind);
+            self.pre.push(Vec::new());
+            let t = if i == last {
+                target.clone()
+            } else {
+                Target::Discard
+            };
+            let code = self.stmt_with_target(s, t);
+            let pre = self.pre.pop().unwrap_or_default();
+            for p in pre {
+                out.push(p);
+                out.push_text(self.nl());
+            }
+            out.push(code);
+            self.indent = saved_indent;
+            cur = s.span.end;
+        }
+        if stmts.is_empty() {
+            if matches!(target, Target::Assign(_) | Target::Push(_)) {
+                self.err(
+                    MISPLACED,
+                    "A block used as a value must end with an expression",
+                    Span::new(from, to),
+                );
+            }
+        }
+        out.push_src(Span::new(cur, to));
+        out
+    }
+
+    fn stmt_with_target(&mut self, s: &Stmt, target: Target) -> Code {
+        if target == Target::Discard {
+            return self.stmt(s);
+        }
+        if diverges(s) {
+            return self.stmt(s);
+        }
+        let value = gives_value(s);
+        if !value {
+            if matches!(target, Target::Assign(_) | Target::Push(_)) {
+                self.err(
+                    MISPLACED,
+                    "A block used as a value must end with an expression",
+                    s.span,
+                );
+            }
+            return self.stmt(s);
+        }
+        match &s.kind {
+            StmtKind::Expr(e) => {
+                let c = self.top_expr(e);
+                self.apply_target(c, &target)
+            }
+            StmtKind::If(n) => self.if_stmt(n, &target),
+            StmtKind::Match(m) => self.match_stmt(m, &target),
+            StmtKind::Try(t) => self.try_stmt(t, &target),
+            StmtKind::Scope { kw, body } => self.scope_stmt(*kw, body, &target),
+            _ => self.stmt(s),
+        }
+    }
+
+    fn apply_target(&mut self, value: Code, target: &Target) -> Code {
+        match target {
+            Target::Discard => value,
+            Target::Return => self.value_return(value),
+            Target::Assign(t) => Code::text(format!("{t} = ")).with(value),
+            Target::Push(t) => Code::text(format!("{t}.push(")).with(value).with_text(")"),
+        }
+    }
+
+    /// The block's value leaves the current function or generator.
+    fn value_return(&mut self, value: Code) -> Code {
+        let f = self.frame();
+        match f.kind {
+            FrameKind::Fn | FrameKind::Plain => {
+                if f.tail_void {
+                    return value;
+                }
+                let wrapped = self.with_result_type(value);
+                Code::text("return ").with(wrapped)
+            }
+            FrameKind::BlockGen { wrap: true } => {
+                Code::text("return { $v: ").with(value).with_text(" }")
+            }
+            FrameKind::BlockGen { wrap: false } | FrameKind::ParBody { .. } => {
+                Code::text("return ").with(value)
+            }
+            FrameKind::Module | FrameKind::Layer | FrameKind::Finalizer => value,
+        }
+    }
+
+    fn with_result_type(&mut self, value: Code) -> Code {
+        match self.frame().result_ty.clone() {
+            Some(ty) => {
+                self.used.ret = true;
+                Code::text(format!("$ret<{ty}>("))
+                    .with(value)
+                    .with_text(")")
+            }
+            None => value,
+        }
+    }
+
+    fn explicit_return(&mut self, value: Option<Code>, span: Span) -> Code {
+        let kind = self.frame().kind;
+        match kind {
+            FrameKind::Fn | FrameKind::Plain => match value {
+                Some(v) => {
+                    let v = self.with_result_type(v);
+                    Code::text("return ").with(v)
+                }
+                None => Code::text("return"),
+            },
+            FrameKind::BlockGen { wrap: true } => Code::text("return { $r: ")
+                .with(value.unwrap_or_else(|| Code::text("undefined")))
+                .with_text(" }"),
+            FrameKind::BlockGen { wrap: false } => match value {
+                Some(v) => Code::text("return ").with(v),
+                None => Code::text("return"),
+            },
+            FrameKind::ParBody { .. } => {
+                self.err(
+                    MISPLACED,
+                    "'return' is not allowed in the body of 'for … par'",
+                    span,
+                );
+                Code::text("return")
+            }
+            FrameKind::Finalizer => {
+                self.err(
+                    MISPLACED,
+                    "'return' is not allowed in 'defer' or 'release'",
+                    span,
+                );
+                Code::text("return")
+            }
+            FrameKind::Layer => {
+                self.err(MISPLACED, "A layer body cannot return", span);
+                Code::new()
+            }
+            FrameKind::Module => {
+                self.err(MISPLACED, "'return' is only allowed in a function", span);
+                Code::new()
+            }
+        }
+    }
+
+    fn jump(&mut self, brk: bool, span: Span) -> Code {
+        let word = if brk { "break" } else { "continue" };
+        let f = self.frame();
+        if f.loops > 0 {
+            return Code::src(span);
+        }
+        match f.kind {
+            FrameKind::BlockGen { wrap: true } => Code::text(if brk {
+                "return { $b: true }"
+            } else {
+                "return { $c: true }"
+            }),
+            FrameKind::ParBody { collecting: false } if !brk => Code::text("return"),
+            FrameKind::ParBody { .. } => {
+                self.err(
+                    MISPLACED,
+                    format!("'{word}' is not allowed in the body of 'for … par'"),
+                    span,
+                );
+                Code::text("return")
+            }
+            _ => {
+                self.err(
+                    MISPLACED,
+                    format!("'{word}' is only allowed in a loop"),
+                    span,
+                );
+                Code::new()
+            }
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) -> Code {
+        match &s.kind {
+            StmtKind::Expr(e) => {
+                let c = self.top_expr(e);
+                // A statement that starts with `{` or `function` would not be an expression.
+                let text = c.render_text(self.src);
+                if text.starts_with('{') || text.starts_with("function") {
+                    Code::text("(").with(c).with_text(")")
+                } else {
+                    c
+                }
+            }
+            StmtKind::Var {
+                kw, decls, release, ..
+            } => self.var_stmt(s.span, *kw, decls, release.as_ref()),
+            StmtKind::Fn(f) => self.fn_decl(f, false),
+            StmtKind::Function(f) => self.func(f, s.span),
+            StmtKind::If(n) => self.if_stmt(n, &Target::Discard),
+            StmtKind::ForOf(f) => self.for_of_stmt(f),
+            StmtKind::ForC {
+                kw,
+                head,
+                init,
+                test,
+                update,
+                body,
+            } => self.for_c(
+                *kw,
+                *head,
+                init.as_deref(),
+                test.as_ref(),
+                update.as_ref(),
+                body,
+            ),
+            StmtKind::While { kw, cond, body } => self.while_stmt(*kw, cond, body),
+            StmtKind::DoWhile {
+                kw,
+                body,
+                while_kw,
+                cond,
+            } => {
+                let before = self.pre_len();
+                let c = self.cond(cond, *while_kw);
+                if self.pre_len() > before {
+                    self.err(
+                        MISPLACED,
+                        "This condition needs statements before it; move it into a variable",
+                        cond.span,
+                    );
+                }
+                self.frame_mut().loops += 1;
+                let b = self.block(body, Target::Discard);
+                self.frame_mut().loops -= 1;
+                Code::src(*kw)
+                    .with_text(" ")
+                    .with(b)
+                    .with_text(" while (")
+                    .with(c)
+                    .with_text(")")
+            }
+            StmtKind::Break(span) => self.jump(true, *span),
+            StmtKind::Continue(span) => self.jump(false, *span),
+            StmtKind::Return { kw, arg } => {
+                let v = arg.as_ref().map(|e| self.top_expr(e));
+                self.explicit_return(v, *kw)
+            }
+            StmtKind::Throw { kw, arg } => {
+                let v = self.expr(arg);
+                if self.in_gen() {
+                    let fail = self.effect("fail");
+                    let mut c = Code::new();
+                    c.push_atom(format!("return yield* {fail}("), *kw);
+                    c.push(v);
+                    c.push_text(")");
+                    c
+                } else {
+                    Code::src(*kw).with_text(" ").with(v)
+                }
+            }
+            StmtKind::Try(t) => self.try_stmt(t, &Target::Discard),
+            StmtKind::Match(m) => self.match_stmt(m, &Target::Discard),
+            StmtKind::Scope { kw, body } => self.scope_stmt(*kw, body, &Target::Discard),
+            StmtKind::Defer { kw, body } => self.defer_stmt(*kw, body),
+            StmtKind::Block(b) => self.block(b, Target::Discard),
+            StmtKind::Import(_) | StmtKind::ExportList | StmtKind::Interface { .. } => {
+                Code::src(s.span)
+            }
+            StmtKind::Export { kw, decl } => self.export(*kw, decl),
+            StmtKind::ExportDefault { kw, expr } => {
+                let e = self.expr(expr);
+                self.splice(s.span, vec![(*kw, Code::src(*kw)), (expr.span, e)])
+            }
+            StmtKind::TypeAlias(a) => self.type_alias(a, false),
+            StmtKind::Struct(d) => self.struct_decl(d, false, false),
+            StmtKind::Error(d) => self.struct_decl(d, true, false),
+            StmtKind::Enum(e) => self.enum_decl(e, false),
+            StmtKind::Service(d) => self.service(d, false),
+            StmtKind::Layer(d) => self.layer(d, false),
+        }
+    }
+
+    fn export(&mut self, kw: Span, decl: &Stmt) -> Code {
+        match &decl.kind {
+            StmtKind::TypeAlias(a) => self.type_alias(a, true),
+            StmtKind::Struct(d) => self.struct_decl(d, false, true),
+            StmtKind::Error(d) => self.struct_decl(d, true, true),
+            StmtKind::Enum(e) => self.enum_decl(e, true),
+            StmtKind::Service(d) => self.service(d, true),
+            StmtKind::Layer(d) => self.layer(d, true),
+            _ => {
+                let inner = self.stmt(decl);
+                Code::src(kw).with_text(" ").with(inner)
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block, target: Target) -> Code {
+        let inner = self.stmt_list(&b.stmts, b.span.start + 1, b.span.end - 1, target);
+        Code::src(Span::new(b.span.start, b.span.start + 1))
+            .with(inner)
+            .with(Code::src(Span::new(b.span.end - 1, b.span.end)))
+    }
+
+    fn var_stmt(
+        &mut self,
+        span: Span,
+        kw: Span,
+        decls: &[Decl],
+        release: Option<&Release>,
+    ) -> Code {
+        if let Some(r) = release {
+            return self.release(span, kw, &decls[0], r);
+        }
+        let mut parts = Vec::new();
+        for d in decls {
+            parts.extend(self.pattern_defaults(&d.pattern));
+            if let Some(init) = &d.init {
+                let c = self.top_expr(init);
+                parts.push((init.span, c));
+            }
+        }
+        self.splice(span, parts)
+    }
+
+    /// Lowered default values inside a destructuring pattern.
+    fn pattern_defaults(&mut self, p: &Pattern) -> Vec<(Span, Code)> {
+        let mut out = Vec::new();
+        match p {
+            Pattern::Ident(_) => {}
+            Pattern::Object { props, .. } => {
+                for pp in props {
+                    if let PropKey::Computed(_, e) = &pp.key {
+                        let c = self.expr(e);
+                        out.push((e.span, c));
+                    }
+                    if let Some(v) = &pp.value {
+                        out.extend(self.pattern_defaults(v));
+                    }
+                    if let Some(d) = &pp.default {
+                        let c = self.expr(d);
+                        out.push((d.span, c));
+                    }
+                }
+            }
+            Pattern::Array { elems, .. } => {
+                for el in elems.iter().flatten() {
+                    out.extend(self.pattern_defaults(&el.pattern));
+                    if let Some(d) = &el.default {
+                        let c = self.expr(d);
+                        out.push((d.span, c));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn params(&mut self, p: &Params) -> Code {
+        let mut parts = Vec::new();
+        for param in &p.list {
+            parts.extend(self.pattern_defaults(&param.pattern));
+            if let Some(d) = &param.default {
+                let c = self.expr(d);
+                parts.push((d.span, c));
+            }
+        }
+        self.splice(p.span, parts)
+    }
+
+    fn param_names(&self, p: &Params) -> String {
+        p.list
+            .iter()
+            .map(|x| {
+                format!(
+                    "{}{}",
+                    if x.rest.is_some() { "..." } else { "" },
+                    self.t(x.pattern.span())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    // ---------------------------------------------------------------- conditions
+
+    fn cond(&mut self, e: &Expr, anchor: Span) -> Code {
+        self.cond_part(e, anchor)
+    }
+
+    fn cond_part(&mut self, e: &Expr, anchor: Span) -> Code {
+        match &e.kind {
+            ExprKind::Paren(inner) => Code::text("(")
+                .with(self.cond_part(inner, anchor))
+                .with_text(")"),
+            ExprKind::Unary { op, arg } if self.t(*op) == "!" => {
+                Code::text("!").with(self.cond_part(arg, *op))
+            }
+            ExprKind::Binary { left, op, right } if matches!(self.t(*op), "&&" | "||") => {
+                let first = Span::new(op.start, op.start + 1);
+                let second = Span::new(op.start + 1, op.end);
+                let l = self.cond_part(left, first);
+                let r = self.cond_part(right, second);
+                l.with(Code::src(Span::new(left.span.end, op.start)).unmapped(self.src))
+                    .with_text(self.t(*op))
+                    .with(Code::src(Span::new(op.end, right.span.start)).unmapped(self.src))
+                    .with(r)
+            }
+            _ if self.is_boolean_shaped(e) => self.expr(e),
+            _ => {
+                let c = self.expr(e);
+                self.used.skip = true;
+                // TypeScript reports the error on `satisfies boolean`, so that text is part of the
+                // check that maps onto `anchor`.
+                let check = c
+                    .clone()
+                    .with_text(" satisfies boolean")
+                    .as_check_on(self.src, anchor);
+                Code::text("($skip || $chk(")
+                    .with(check)
+                    .with_text("), ")
+                    .with(c)
+                    .with_text(")")
+            }
+        }
+    }
+
+    fn is_boolean_shaped(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Binary { op, .. } => {
+                matches!(
+                    self.t(*op),
+                    "==" | "!=" | "<" | ">" | "<=" | ">=" | "instanceof" | "in"
+                )
+            }
+            ExprKind::Is { .. } => true,
+            ExprKind::Ident => matches!(self.t(e.span), "true" | "false"),
+            ExprKind::Unary { op, .. } => self.t(*op) == "!",
+            _ => false,
+        }
+    }
+
+    // ---------------------------------------------------------------- control flow
+
+    fn if_stmt(&mut self, n: &IfNode, target: &Target) -> Code {
+        let mut c = Code::text("if (");
+        c.push(self.cond(&n.cond, n.kw));
+        c.push_text(") ");
+        let branch_target = if gives_value_if(n) {
+            target.clone()
+        } else {
+            Target::Discard
+        };
+        c.push(self.block(&n.then, branch_target.clone()));
+        if let Some((else_kw, els)) = &n.els {
+            c.push_text(" ");
+            c.push(Code::src(*else_kw));
+            c.push_text(" ");
+            match els {
+                Else::Block(b) => c.push(self.block(b, branch_target)),
+                Else::If(inner) => {
+                    // Conditions of `else if` may need statements of their own.
+                    self.pre.push(Vec::new());
+                    let code = self.if_stmt(inner, &branch_target);
+                    let pre = self.pre.pop().unwrap_or_default();
+                    if pre.is_empty() {
+                        c.push(code);
+                    } else {
+                        let nl = format!("\n{}", self.deeper());
+                        c.push_text("{");
+                        for p in pre {
+                            c.push_text(nl.clone());
+                            c.push(p);
+                        }
+                        c.push_text(nl);
+                        c.push(code);
+                        c.push_text(self.nl());
+                        c.push_text("}");
+                    }
+                }
+            }
+        }
+        c
+    }
+
+    fn if_expr(&mut self, n: &IfNode) -> Code {
+        if n.els.is_none() {
+            self.err(MISPLACED, "An 'if' used as a value needs an 'else'", n.kw);
+        }
+        // Single-expression branches become a conditional expression.
+        if let Some(c) = self.if_as_conditional(n) {
+            return c;
+        }
+        let t = self.temp();
+        self.push_pre(Code::text(format!("let {t}")));
+        let code = self.if_stmt(n, &Target::Assign(t.clone()));
+        self.push_pre(code);
+        Code::text(t)
+    }
+
+    fn if_as_conditional(&mut self, n: &IfNode) -> Option<Code> {
+        let single = |b: &Block| match b.stmts.as_slice() {
+            [
+                Stmt {
+                    kind: StmtKind::Expr(e),
+                    ..
+                },
+            ] => Some(e.clone()),
+            _ => None,
+        };
+        let then = single(&n.then)?;
+        let els = match &n.els {
+            Some((_, Else::Block(b))) => Else::Block(b.clone()),
+            Some((_, Else::If(i))) => Else::If(i.clone()),
+            None => return None,
+        };
+        let els_expr = match &els {
+            Else::Block(b) => Some(single(b)?),
+            Else::If(_) => None,
+        };
+        let saved = self.temps;
+        self.pre.push(Vec::new());
+        let cond = self.cond(&n.cond, n.kw);
+        let a = self.expr(&then);
+        let b = match (&els, els_expr) {
+            (_, Some(e)) => Some(self.expr(&e)),
+            (Else::If(i), None) => self.if_as_conditional(i),
+            _ => None,
+        };
+        let pre = self.pre.pop().unwrap_or_default();
+        let Some(b) = b.filter(|_| pre.is_empty()) else {
+            self.temps = saved;
+            return None;
+        };
+        Some(
+            Code::text("(")
+                .with(cond)
+                .with_text(" ? ")
+                .with(a)
+                .with_text(" : ")
+                .with(b)
+                .with_text(")"),
+        )
+    }
+
+    fn while_stmt(&mut self, kw: Span, cond: &Expr, body: &Block) -> Code {
+        self.pre.push(Vec::new());
+        let c = self.cond(cond, kw);
+        let pre = self.pre.pop().unwrap_or_default();
+        self.frame_mut().loops += 1;
+        let b = self.block(body, Target::Discard);
+        self.frame_mut().loops -= 1;
+        if pre.is_empty() {
+            return Code::text("while (").with(c).with_text(") ").with(b);
+        }
+        // The condition needs statements: evaluate them at the top of every iteration.
+        let inner = self.deeper();
+        let mut out = Code::text("while (true) {");
+        for p in pre {
+            out.push_text(format!("\n{inner}"));
+            out.push(p);
+        }
+        out.push_text(format!("\n{inner}if (!("));
+        out.push(c);
+        out.push_text(format!(")) break\n{inner}"));
+        out.push(b);
+        out.push_text(self.nl());
+        out.push_text("}");
+        out
+    }
+
+    fn for_c(
+        &mut self,
+        kw: Span,
+        head: Span,
+        init: Option<&Stmt>,
+        test: Option<&Expr>,
+        update: Option<&Expr>,
+        body: &Block,
+    ) -> Code {
+        let init_code = init.map(|s| self.stmt(s));
+        let before = self.pre_len();
+        let test_code = test.map(|e| self.cond(e, kw));
+        let update_code = update.map(|e| self.expr(e));
+        if self.pre_len() > before {
+            self.err(
+                MISPLACED,
+                "The header of a counting 'for' cannot contain constructs that need statements",
+                head,
+            );
+        }
+        self.frame_mut().loops += 1;
+        let b = self.block(body, Target::Discard);
+        self.frame_mut().loops -= 1;
+        let mut c = Code::text("for (");
+        if let Some(i) = init_code {
+            c.push(i);
+        }
+        c.push_text("; ");
+        if let Some(t) = test_code {
+            c.push(t);
+        }
+        c.push_text("; ");
+        if let Some(u) = update_code {
+            c.push(u);
+        }
+        c.push_text(") ");
+        c.push(b);
+        c
+    }
+
+    fn for_of_stmt(&mut self, f: &ForOf) -> Code {
+        if let Some((pkw, limit)) = &f.par {
+            if !self.require_gen("'for … par'", *pkw) {
+                return Code::new();
+            }
+            let iter = self.expr(&f.iter);
+            let lim = self.expr(limit);
+            let body = self.with_frame(Frame::new(FrameKind::ParBody { collecting: false }), |l| {
+                l.block(&f.body, Target::Discard)
+            });
+            let for_each = self.effect("forEach");
+            let gen_c = self.effect("gen");
+            let mut c = Code::new();
+            c.push_atom(format!("yield* {for_each}("), f.kw);
+            c.push(iter);
+            c.push_text(", (");
+            c.push(Code::src(f.pattern.span()));
+            c.push_text(format!(") => {gen_c}(function*() "));
+            c.push(body);
+            c.push_text("), { concurrency: ");
+            c.push(lim);
+            c.push_text(", discard: true })");
+            return c;
+        }
+        let iter = self.expr(&f.iter);
+        let mut parts = vec![(f.iter.span, iter)];
+        parts.extend(self.pattern_defaults(&f.pattern));
+        parts.sort_by_key(|p| p.0.start);
+        let head = self.splice(f.head, parts);
+        self.frame_mut().loops += 1;
+        let b = self.block(&f.body, Target::Discard);
+        self.frame_mut().loops -= 1;
+        head.with_text(" ").with(b)
+    }
+
+    fn for_expr(&mut self, f: &ForOf) -> Code {
+        if !self.require_gen("A 'for' that collects values", f.kw) {
+            return Code::text("[]");
+        }
+        let esc = escapes_stmts(&f.body.stmts, 0, true);
+        if esc.any() {
+            self.err(
+                MISPLACED,
+                "'break', 'continue' and 'return' are not allowed in a 'for' that collects values",
+                f.body.span,
+            );
+        }
+        if !block_gives_value(&f.body) {
+            self.err(
+                MISPLACED,
+                "A 'for' that collects values must end its body with an expression",
+                f.body.span,
+            );
+        }
+        let iter = self.expr(&f.iter);
+        if let Some((_, limit)) = &f.par {
+            let lim = self.expr(limit);
+            let body = self.with_frame(Frame::new(FrameKind::ParBody { collecting: true }), |l| {
+                l.block(&f.body, Target::Return)
+            });
+            let for_each = self.effect("forEach");
+            let gen_c = self.effect("gen");
+            let mut c = Code::text("(");
+            c.push_atom(format!("yield* {for_each}("), f.kw);
+            c.push(iter);
+            c.push_text(", (");
+            c.push(Code::src(f.pattern.span()));
+            c.push_text(format!(") => {gen_c}(function*() "));
+            c.push(body);
+            c.push_text("), { concurrency: ");
+            c.push(lim);
+            c.push_text(" }))");
+            return c;
+        }
+        let t = self.temp();
+        self.push_pre(Code::text(format!("const {t} = []")));
+        self.frame_mut().loops += 1;
+        let body = self.block(&f.body, Target::Push(t.clone()));
+        self.frame_mut().loops -= 1;
+        let mut c = Code::new();
+        c.push_src(f.kw);
+        c.push_text(format!(" ({} ", self.t(f.decl_kw)));
+        c.push(Code::src(f.pattern.span()));
+        c.push_text(" of ");
+        c.push(iter);
+        c.push_text(") ");
+        c.push(body);
+        self.push_pre(c);
+        Code::text(t)
+    }
+
+    fn match_stmt(&mut self, m: &MatchNode, target: &Target) -> Code {
+        let scrutinee = self.expr(&m.scrutinee);
+        let subject = if matches!(m.scrutinee.kind, ExprKind::Ident) {
+            scrutinee
+        } else {
+            let t = self.temp();
+            self.push_pre(Code::text(format!("const {t} = ")).with(scrutinee));
+            Code::text(t)
+        };
+        let subject_text = subject.render_text(self.src);
+        let arm_target = if m.arms.iter().all(|a| match &a.body {
+            ArmBody::Expr(_) => true,
+            ArmBody::Block(b) => block_gives_value(b),
+        }) {
+            target.clone()
+        } else {
+            Target::Discard
+        };
+        let mut c = Code::new();
+        let mut has_wild = false;
+        for (i, arm) in m.arms.iter().enumerate() {
+            if has_wild {
+                self.err(
+                    MISPLACED,
+                    "This arm is unreachable: '_' already matches everything",
+                    arm.span,
+                );
+                break;
+            }
+            let wild = arm.pats.iter().any(|p| matches!(p, Pat::Wild(_)));
+            if i > 0 {
+                c.push_text(" else ");
+            }
+            if wild {
+                has_wild = true;
+                if m.arms.len() > 1 && arm.pats.len() > 1 {
+                    self.err(
+                        MISPLACED,
+                        "'_' cannot be combined with other patterns",
+                        arm.span,
+                    );
+                }
+                if i > 0 {
+                    c.push_text("{");
+                }
+            } else {
+                let tests: Vec<Code> = arm
+                    .pats
+                    .iter()
+                    .map(|p| self.pat_test(p, &subject_text))
+                    .collect();
+                c.push_text(if i == 0 { "if (" } else { "if (" });
+                for (j, t) in tests.into_iter().enumerate() {
+                    if j > 0 {
+                        c.push_text(" || ");
+                    }
+                    c.push(t);
+                }
+                c.push_text(") {");
+            }
+            let inner = self.deeper();
+            let saved = std::mem::replace(&mut self.indent, inner.clone());
+            if let Some(Pat::Variant { bind: Some(b), .. }) = arm.pats.first() {
+                c.push_text(format!("\n{inner}const "));
+                c.push(Code::src(b.span()));
+                c.push_text(format!(" = {subject_text}"));
+            }
+            c.push_text(format!("\n{inner}"));
+            self.pre.push(Vec::new());
+            let body = match &arm.body {
+                ArmBody::Expr(e) => {
+                    let v = self.top_expr(e);
+                    self.apply_target(v, &arm_target)
+                }
+                ArmBody::Block(b) => self.stmt_list(
+                    &b.stmts,
+                    b.span.start + 1,
+                    b.span.end - 1,
+                    arm_target.clone(),
+                ),
+            };
+            for p in self.pre.pop().unwrap_or_default() {
+                c.push(p);
+                c.push_text(format!("\n{inner}"));
+            }
+            c.push(body);
+            self.indent = saved;
+            c.push_text(self.nl());
+            c.push_text("}");
+        }
+        if !has_wild {
+            self.used.function = true;
+            let inner = self.deeper();
+            if m.arms.is_empty() {
+                c.push_text("{");
+            } else {
+                c.push_text(" else {");
+            }
+            c.push_text(format!("\n{inner}throw $Function.absurd({subject_text})"));
+            c.push_text(self.nl());
+            c.push_text("}");
+        }
+        c
+    }
+
+    fn pat_test(&mut self, p: &Pat, subject: &str) -> Code {
+        match p {
+            Pat::Lit(s) => Code::text(format!("{subject} === ")).with(Code::src(*s)),
+            Pat::Variant { var, .. } => {
+                let mut c = Code::text(format!("{subject}._tag === \""));
+                c.push_src(var.name);
+                c.push_text("\"");
+                c
+            }
+            Pat::Wild(_) => Code::text("true"),
+        }
+    }
+
+    fn match_expr(&mut self, m: &MatchNode) -> Code {
+        let t = self.temp();
+        self.push_pre(Code::text(format!("let {t}")));
+        let code = self.match_stmt(m, &Target::Assign(t.clone()));
+        self.push_pre(code);
+        Code::text(t)
+    }
+
+    // ---------------------------------------------------------------- nested generators
+
+    fn needs_wrap(&self, esc: Escapes, target: &Target) -> bool {
+        if esc.brk || esc.cont {
+            return true;
+        }
+        if !esc.ret {
+            return false;
+        }
+        let transparent = matches!(
+            self.frame().kind,
+            FrameKind::Fn | FrameKind::BlockGen { wrap: false }
+        );
+        !(transparent && *target == Target::Return && !self.frame().tail_void)
+    }
+
+    /// Runs a nested generator and turns its completion into the effect of `target`.
+    fn finish_gen(&mut self, gen_c: Code, wrap: bool, esc: Escapes, target: &Target) -> Code {
+        if !wrap {
+            let run = Code::text("yield* ").with(gen_c);
+            return self.apply_target(run, target);
+        }
+        let k = self.temp();
+        let nl = self.nl();
+        let mut c = Code::text(format!("const {k} = yield* ")).with(gen_c);
+        if esc.ret {
+            let r = self.explicit_return(Some(Code::text(format!("{k}.$r"))), Span::default());
+            c.push_text(format!("{nl}if (\"$r\" in {k}) "));
+            c.push(r);
+        }
+        if esc.brk {
+            let b = self.jump(true, Span::default());
+            c.push_text(format!("{nl}if (\"$b\" in {k}) "));
+            c.push(b);
+        }
+        if esc.cont {
+            let b = self.jump(false, Span::default());
+            c.push_text(format!("{nl}if (\"$c\" in {k}) "));
+            c.push(b);
+        }
+        if *target != Target::Discard {
+            let v = self.apply_target(Code::text(format!("{k}.$v")), target);
+            c.push_text(nl);
+            c.push(v);
+        }
+        c
+    }
+
+    /// The expression form of a nested generator's result.
+    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes) -> Code {
+        if !wrap {
+            return Code::text("(yield* ").with(gen_c).with_text(")");
+        }
+        let t = self.temp();
+        self.push_pre(Code::text(format!("let {t}")));
+        let code = self.finish_gen(gen_c, wrap, esc, &Target::Assign(t.clone()));
+        self.push_pre(code);
+        Code::text(t)
+    }
+
+    fn gen_body(
+        &mut self,
+        stmts: &[Stmt],
+        from: u32,
+        to: u32,
+        wrap: bool,
+        value: bool,
+        prefix: Code,
+        suffix: Code,
+    ) -> Code {
+        let inner_target = if value {
+            Target::Return
+        } else {
+            Target::Discard
+        };
+        let body = self.with_frame(Frame::new(FrameKind::BlockGen { wrap }), |l| {
+            let mut c = prefix;
+            c.push(l.stmt_list(stmts, from, to, inner_target));
+            c.push(suffix);
+            if wrap && !value && !stmts.last().is_some_and(diverges) {
+                c.push_text(format!("{}  return {{}}", l.nl()));
+            }
+            c
+        });
+        let gen_c = self.effect("gen");
+        Code::text(format!("{gen_c}(function*() {{"))
+            .with(body)
+            .with_text("})")
+    }
+
+    fn scope_stmt(&mut self, kw: Span, body: &Block, target: &Target) -> Code {
+        if !self.require_gen("'scope'", kw) {
+            return Code::new();
+        }
+        let esc = escapes_block(body);
+        let wrap = self.needs_wrap(esc, target);
+        let value = *target != Target::Discard;
+        let inner = self.gen_body(
+            &body.stmts,
+            body.span.start + 1,
+            body.span.end - 1,
+            wrap,
+            value,
+            Code::new(),
+            Code::new(),
+        );
+        let scoped = self.effect("scoped");
+        let mut gen_c = Code::new();
+        gen_c.push_atom(format!("{scoped}("), kw);
+        gen_c.push(inner);
+        gen_c.push_text(")");
+        self.finish_gen(gen_c, wrap, esc, target)
+    }
+
+    fn scope_expr(&mut self, kw: Span, body: &Block) -> Code {
+        if !self.require_gen("'scope'", kw) {
+            return Code::text("undefined");
+        }
+        if !block_gives_value(body) {
+            self.err(
+                MISPLACED,
+                "A 'scope' used as a value must end with an expression",
+                body.span,
+            );
+        }
+        let esc = escapes_block(body);
+        let wrap = esc.any();
+        let inner = self.gen_body(
+            &body.stmts,
+            body.span.start + 1,
+            body.span.end - 1,
+            wrap,
+            true,
+            Code::new(),
+            Code::new(),
+        );
+        let scoped = self.effect("scoped");
+        let mut gen_c = Code::new();
+        gen_c.push_atom(format!("{scoped}("), kw);
+        gen_c.push(inner);
+        gen_c.push_text(")");
+        self.gen_value(gen_c, wrap, esc)
+    }
+
+    fn deferred_list(&mut self, stmts: &[Stmt], from: u32, to: u32, target: Target) -> Code {
+        let esc = escapes_stmts(stmts, 0, false);
+        let wrap = self.needs_wrap(esc, &target);
+        let value = target != Target::Discard;
+        self.temps += 1;
+        let scope_var = format!("$s{}", self.temps);
+        let inner_target = if value {
+            Target::Return
+        } else {
+            Target::Discard
+        };
+        let body = self.with_frame(
+            Frame {
+                scope_var: Some(scope_var.clone()),
+                ..Frame::new(FrameKind::BlockGen { wrap })
+            },
+            |l| {
+                let mut c = l.stmt_list(stmts, from, to, inner_target);
+                if wrap && !value && !stmts.last().is_some_and(diverges) {
+                    c.push_text(format!("{}return {{}}", l.nl()));
+                }
+                c
+            },
+        );
+        let scoped_with = self.effect("scopedWith");
+        let gen_fn = self.effect("gen");
+        let gen_c = Code::text(format!(
+            "{scoped_with}(({scope_var}) => {gen_fn}(function*() {{"
+        ))
+        .with(body)
+        .with_text(format!("{}}}))", self.nl()));
+        let nl = self.nl();
+        let done = self.finish_gen(gen_c, wrap, esc, &target);
+        Code::text(nl).with(done).with_text(self.nl())
+    }
+
+    fn defer_stmt(&mut self, kw: Span, body: &Stmt) -> Code {
+        if !self.require_gen("'defer'", kw) {
+            return Code::new();
+        }
+        let inner = self.finalizer_body(body);
+        let or_die = self.effect("orDie");
+        if self.frame().kind == FrameKind::Layer {
+            let add = self.effect("addFinalizer");
+            let as_void = self.effect("asVoid");
+            let mut c = Code::new();
+            c.push_atom(format!("yield* {add}(() => {as_void}({or_die}("), kw);
+            c.push(inner);
+            c.push_text(")))");
+            return c;
+        }
+        let scope_var = self
+            .frames
+            .iter()
+            .rev()
+            .find_map(|f| f.scope_var.clone())
+            .unwrap_or_else(|| "$scope".to_string());
+        self.used.scope = true;
+        let mut c = Code::new();
+        c.push_atom(
+            format!("yield* $Scope.addFinalizer({scope_var}, {or_die}("),
+            kw,
+        );
+        c.push(inner);
+        c.push_text("))");
+        c
+    }
+
+    /// The body of `defer` or `release` as an effect.
+    fn finalizer_body(&mut self, body: &Stmt) -> Code {
+        let gen_c = self.effect("gen");
+        let inner = self.with_frame(Frame::new(FrameKind::Finalizer), |l| match &body.kind {
+            StmtKind::Block(b) => l.block(b, Target::Discard),
+            _ => {
+                l.pre.push(Vec::new());
+                let c = l.stmt(body);
+                let mut out = Code::text("{ ");
+                for p in l.pre.pop().unwrap_or_default() {
+                    out.push(p);
+                    out.push_text("; ");
+                }
+                out.push(c);
+                out.push_text(" }");
+                out
+            }
+        });
+        Code::text(format!("{gen_c}(function*() "))
+            .with(inner)
+            .with_text(")")
+    }
+
+    fn release(&mut self, span: Span, kw: Span, d: &Decl, r: &Release) -> Code {
+        if !self.require_gen("'release'", r.kw) {
+            return Code::new();
+        }
+        let Some(init) = &d.init else {
+            return Code::new();
+        };
+        let acquire = self.as_effect(init);
+        let release = self.finalizer_body(&r.body);
+        let acquire_release = self.effect("acquireRelease");
+        let or_die = self.effect("orDie");
+        let mut c = Code::src(Span::new(kw.start, init.span.start));
+        c.push_atom(format!("yield* {acquire_release}("), r.kw);
+        c.push(acquire);
+        c.push_text(", (");
+        c.push(Code::text(self.t(d.pattern.span())));
+        c.push_text(format!(") => {or_die}("));
+        c.push(release);
+        c.push_text("))");
+        let _ = span;
+        c
+    }
+
+    /// An expression turned into an effect without running it.
+    fn as_effect(&mut self, e: &Expr) -> Code {
+        match &e.kind {
+            ExprKind::Run(inner) => self.expr(inner),
+            ExprKind::Await { kw, arg } => self.await_effect(*kw, arg),
+            ExprKind::TryMark { kw, arg } => self.try_mark_effect(*kw, arg),
+            _ => {
+                let gen_c = self.effect("gen");
+                self.pre.push(Vec::new());
+                let v = self.with_frame(Frame::new(FrameKind::BlockGen { wrap: false }), |l| {
+                    l.top_expr(e)
+                });
+                let pre = self.pre.pop().unwrap_or_default();
+                let mut c = Code::text(format!("{gen_c}(function*() {{ "));
+                for p in pre {
+                    c.push(p);
+                    c.push_text("; ");
+                }
+                c.push_text("return ");
+                c.push(v);
+                c.push_text(" })");
+                c
+            }
+        }
+    }
+
+    fn try_stmt(&mut self, t: &TryNode, target: &Target) -> Code {
+        if !self.in_gen() {
+            return self.js_try(t, target);
+        }
+        if let Some((fkw, _)) = &t.finally {
+            self.err(
+                MISPLACED,
+                "'finally' is not available in effectful code; use defer",
+                *fkw,
+            );
+        }
+        if t.catches.is_empty() {
+            self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
+        }
+        let mut esc = escapes_block(&t.body);
+        for c in &t.catches {
+            esc.merge(escapes_block(&c.body));
+        }
+        let wrap = self.needs_wrap(esc, target);
+        let value = *target != Target::Discard && gives_value_try(t);
+        let gen_c = self.try_gen(t, wrap, value);
+        self.finish_gen(
+            gen_c,
+            wrap,
+            esc,
+            if value { target } else { &Target::Discard },
+        )
+    }
+
+    fn try_expr(&mut self, t: &TryNode) -> Code {
+        if !self.in_gen() {
+            let v = self.temp();
+            self.push_pre(Code::text(format!("let {v}")));
+            let code = self.js_try(t, &Target::Assign(v.clone()));
+            self.push_pre(code);
+            return Code::text(v);
+        }
+        if !gives_value_try(t) {
+            self.err(
+                MISPLACED,
+                "A 'try' used as a value must end every block with an expression",
+                t.span,
+            );
+        }
+        let mut esc = escapes_block(&t.body);
+        for c in &t.catches {
+            esc.merge(escapes_block(&c.body));
+        }
+        let wrap = esc.any();
+        let gen_c = self.try_gen(t, wrap, true);
+        self.gen_value(gen_c, wrap, esc)
+    }
+
+    fn try_gen(&mut self, t: &TryNode, wrap: bool, value: bool) -> Code {
+        let catch_all = t
+            .catches
+            .iter()
+            .any(|c| matches!(c.kind, CatchKind::All(_)));
+        let (prefix, suffix) = if catch_all {
+            self.used.cause = true;
+            let fail = self.effect("fail");
+            let nl = self.nl();
+            (
+                Code::text(format!("{nl}  try {{")),
+                Code::text(format!(
+                    "{nl}  }} catch ($x) {{{nl}    return yield* {fail}(new $Cause.UnknownError($x)){nl}  }}{nl}"
+                )),
+            )
+        } else {
+            (Code::new(), Code::new())
+        };
+        let body = self.gen_body(
+            &t.body.stmts,
+            t.body.span.start + 1,
+            t.body.span.end - 1,
+            wrap,
+            value,
+            prefix,
+            suffix,
+        );
+        let catch_fn = self.effect("catch");
+        let gen_fn = self.effect("gen");
+        let mut handler = Code::new();
+        handler.push_atom(
+            format!(".pipe({catch_fn}(($e) => {gen_fn}(function*() {{"),
+            t.catches.first().map(|c| c.kw).unwrap_or(t.kw),
+        );
+        let inner = self.deeper();
+        let saved = std::mem::replace(&mut self.indent, inner.clone());
+        let mut first = true;
+        let mut has_all = false;
+        for c in &t.catches {
+            let arm = self.with_frame(Frame::new(FrameKind::BlockGen { wrap }), |l| {
+                let target = if value {
+                    Target::Return
+                } else {
+                    Target::Discard
+                };
+                let mut a = l.stmt_list(
+                    &c.body.stmts,
+                    c.body.span.start + 1,
+                    c.body.span.end - 1,
+                    target,
+                );
+                if wrap && !value && !c.body.stmts.last().is_some_and(diverges) {
+                    a.push_text(format!("{}return {{}}", l.nl()));
+                }
+                a
+            });
+            match &c.kind {
+                CatchKind::Tags(pats) => {
+                    self.used.predicate = true;
+                    handler.push_text(format!("\n{inner}{}if (", if first { "" } else { "else " }));
+                    for (j, p) in pats.iter().enumerate() {
+                        if let Pat::Variant { var, .. } = p {
+                            if j > 0 {
+                                handler.push_text(" || ");
+                            }
+                            handler.push_text("$Predicate.isTagged($e, \"");
+                            handler.push_src(var.name);
+                            handler.push_text("\")");
+                        }
+                    }
+                    handler.push_text(") {");
+                    if let Some(Pat::Variant { bind: Some(b), .. }) = pats.first() {
+                        handler.push_text(format!("\n{inner}  const "));
+                        handler.push(Code::src(b.span()));
+                        handler.push_text(" = $e");
+                    }
+                }
+                CatchKind::All(name) => {
+                    has_all = true;
+                    handler.push_text(format!("\n{inner}{}{{", if first { "" } else { "else " }));
+                    handler.push_text(format!("\n{inner}  const "));
+                    handler.push_src(*name);
+                    handler.push_text(" = $e");
+                }
+            }
+            handler.push(arm);
+            handler.push_text(format!("\n{inner}}}"));
+            first = false;
+        }
+        if !has_all {
+            let fail = self.effect("fail");
+            handler.push_text(format!(
+                "\n{inner}{}return yield* {fail}($e)",
+                if first { "" } else { "else " }
+            ));
+        }
+        self.indent = saved;
+        handler.push_text(format!("{}}})))", self.nl()));
+        body.with(handler)
+    }
+
+    /// `try` in a plain function: a JavaScript exception handler.
+    fn js_try(&mut self, t: &TryNode, target: &Target) -> Code {
+        let value = *target != Target::Discard && gives_value_try(t);
+        let bt = if value {
+            target.clone()
+        } else {
+            Target::Discard
+        };
+        let mut c = Code::src(t.kw).with_text(" ");
+        c.push(self.block(&t.body, bt.clone()));
+        for ct in &t.catches {
+            match &ct.kind {
+                CatchKind::All(name) => {
+                    c.push_text(" ");
+                    c.push_src(ct.kw);
+                    c.push_text(" (");
+                    c.push_src(*name);
+                    c.push_text(") ");
+                    c.push(self.block(&ct.body, bt.clone()));
+                }
+                CatchKind::Tags(_) => {
+                    self.err(MISPLACED, "Tagged 'catch' handles typed errors and is only allowed in fn and layer bodies", ct.span);
+                }
+            }
+        }
+        if let Some((fkw, fb)) = &t.finally {
+            c.push_text(" ");
+            c.push_src(*fkw);
+            c.push_text(" ");
+            c.push(self.block(fb, Target::Discard));
+        }
+        c
+    }
+
+    // ---------------------------------------------------------------- expressions
+
+    /// An expression in a position where running an effect needs no parentheses.
+    fn top_expr(&mut self, e: &Expr) -> Code {
+        match &e.kind {
+            ExprKind::Run(inner) if self.in_gen() => {
+                let i = self.expr(inner);
+                let mut c = Code::new();
+                c.push_atom("yield*", Span::new(e.span.end - 1, e.span.end));
+                c.push_text(" ");
+                c.push(i);
+                c
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    fn is_plain(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Ident | ExprKind::Lit => true,
+            ExprKind::Template(t) => t.exprs.iter().all(|(_, x, _)| self.is_plain(x)),
+            ExprKind::TaggedTemplate(tag, t) => {
+                self.is_plain(tag) && t.exprs.iter().all(|(_, x, _)| self.is_plain(x))
+            }
+            ExprKind::Array(elems) => elems.iter().all(|el| match el {
+                Elem::Expr(x) | Elem::Spread(_, x) => self.is_plain(x),
+                Elem::Hole(_) => true,
+            }),
+            ExprKind::Object(props) => props.iter().all(|p| match p {
+                Prop::KeyValue { key, value } => self.key_plain(key) && self.is_plain(value),
+                Prop::Shorthand(_) => true,
+                Prop::Spread(_, x) => self.is_plain(x),
+                Prop::Method { .. } => false,
+            }),
+            ExprKind::Paren(x)
+            | ExprKind::Unary { arg: x, .. }
+            | ExprKind::Postfix { arg: x, .. }
+            | ExprKind::TypeOp { expr: x, .. } => self.is_plain(x),
+            ExprKind::Arrow(f) => match &f.body {
+                Body::Expr(b) => {
+                    self.is_plain(b)
+                        && f.params
+                            .list
+                            .iter()
+                            .all(|p| p.default.as_ref().is_none_or(|d| self.is_plain(d)))
+                }
+                Body::Block(_) => false,
+            },
+            ExprKind::Member { obj, .. } => self.is_plain(obj),
+            ExprKind::Index { obj, index, .. } => self.is_plain(obj) && self.is_plain(index),
+            ExprKind::Call { callee, args, .. } => {
+                self.is_plain(callee) && args.iter().all(|a| self.is_plain(&a.expr))
+            }
+            ExprKind::New { callee, args, .. } => {
+                self.is_plain(callee)
+                    && args
+                        .as_ref()
+                        .is_none_or(|(a, _)| a.iter().all(|x| self.is_plain(&x.expr)))
+            }
+            ExprKind::Binary { left, op, right } => {
+                !matches!(self.t(*op), "==" | "!=") && self.is_plain(left) && self.is_plain(right)
+            }
+            ExprKind::Assign { left, right, .. } => self.is_plain(left) && self.is_plain(right),
+            _ => false,
+        }
+    }
+
+    fn key_plain(&self, k: &PropKey) -> bool {
+        match k {
+            PropKey::Computed(_, e) => self.is_plain(e),
+            _ => true,
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) -> Code {
+        if self.is_plain(e) {
+            if let ExprKind::Ident = e.kind {
+                if self.in_await && self.t(e.span) == "$signal" {
+                    return Code::src(e.span);
+                }
+            }
+            return Code::src(e.span);
+        }
+        match &e.kind {
+            ExprKind::Ident | ExprKind::Lit => Code::src(e.span),
+            ExprKind::Template(t) => self.template(t),
+            ExprKind::TaggedTemplate(tag, t) => {
+                let tag_code = self.expr(tag);
+                let tpl = self.template(t);
+                self.splice(e.span, vec![(tag.span, tag_code), (t.span, tpl)])
+            }
+            ExprKind::Array(elems) => {
+                let exprs: Vec<&Expr> = elems
+                    .iter()
+                    .filter_map(|el| match el {
+                        Elem::Expr(x) | Elem::Spread(_, x) => Some(x),
+                        Elem::Hole(_) => None,
+                    })
+                    .collect();
+                let codes = self.exprs_in_order(&exprs);
+                let parts = exprs.iter().map(|x| x.span).zip(codes).collect();
+                self.splice(e.span, parts)
+            }
+            ExprKind::Object(props) => self.object(e.span, props),
+            ExprKind::Paren(inner) => {
+                let c = self.expr(inner);
+                self.splice(e.span, vec![(inner.span, c)])
+            }
+            ExprKind::Arrow(f) => self.arrow(f),
+            ExprKind::Function(f) => self.func(f, e.span),
+            ExprKind::Fn(f) => self.fn_value(f, None),
+            ExprKind::Member { obj, .. } => {
+                let c = self.expr(obj);
+                self.splice(e.span, vec![(obj.span, c)])
+            }
+            ExprKind::Index { obj, index, .. } => {
+                let codes = self.exprs_in_order(&[obj, index]);
+                let mut it = codes.into_iter();
+                self.splice(
+                    e.span,
+                    vec![
+                        (obj.span, it.next().unwrap()),
+                        (index.span, it.next().unwrap()),
+                    ],
+                )
+            }
+            ExprKind::Call { callee, args, .. } => {
+                // A method call keeps its receiver: order the receiver, not the method, with the arguments.
+                let (head, head_span): (&Expr, Span) = match &callee.kind {
+                    ExprKind::Member { obj, .. } => (obj, obj.span),
+                    _ => (callee, callee.span),
+                };
+                let mut exprs: Vec<&Expr> = vec![head];
+                exprs.extend(args.iter().map(|a| &a.expr));
+                let codes = self.exprs_in_order(&exprs);
+                let mut parts = vec![(head_span, codes[0].clone())];
+                for (a, c) in args.iter().zip(codes.into_iter().skip(1)) {
+                    parts.push((a.expr.span, c));
+                }
+                self.splice(e.span, parts)
+            }
+            ExprKind::New { callee, args, .. } => {
+                let mut exprs: Vec<&Expr> = vec![callee];
+                if let Some((a, _)) = args {
+                    exprs.extend(a.iter().map(|x| &x.expr));
+                }
+                let codes = self.exprs_in_order(&exprs);
+                let parts = exprs.iter().map(|x| x.span).zip(codes).collect();
+                self.splice(e.span, parts)
+            }
+            ExprKind::Run(inner) => {
+                let i = self.expr(inner);
+                if !self.require_gen("'!'", Span::new(e.span.end - 1, e.span.end)) {
+                    return i;
+                }
+                let mut c = Code::text("(");
+                c.push_atom("yield*", Span::new(e.span.end - 1, e.span.end));
+                c.push_text(" ");
+                c.push(i);
+                c.push_text(")");
+                c
+            }
+            ExprKind::Await { kw, arg } => {
+                if !self.require_gen("'await'", *kw) {
+                    return self.expr(arg);
+                }
+                let eff = self.await_effect(*kw, arg);
+                Code::text("(yield* ").with(eff).with_text(")")
+            }
+            ExprKind::TryMark { kw, arg } => {
+                if !self.require_gen("The 'try' marker", *kw) {
+                    return self.expr(arg);
+                }
+                let eff = self.try_mark_effect(*kw, arg);
+                Code::text("(yield* ").with(eff).with_text(")")
+            }
+            ExprKind::AwaitSignal => {
+                if !self.in_await {
+                    self.err(
+                        MISPLACED,
+                        "'await.signal' is only available inside the operand of 'await'",
+                        e.span,
+                    );
+                }
+                let mut c = Code::new();
+                c.push_alias("$signal", e.span);
+                c
+            }
+            ExprKind::Unary { arg, .. }
+            | ExprKind::Postfix { arg, .. }
+            | ExprKind::TypeOp { expr: arg, .. } => {
+                let c = self.expr(arg);
+                self.splice(e.span, vec![(arg.span, c)])
+            }
+            ExprKind::Binary { left, op, right } => self.binary(e, left, *op, right),
+            ExprKind::Assign { left, right, .. } => {
+                let l = self.expr(left);
+                let r = self.expr(right);
+                self.splice(e.span, vec![(left.span, l), (right.span, r)])
+            }
+            ExprKind::Is {
+                expr,
+                kw,
+                not,
+                variant,
+            } => {
+                let x = self.expr(expr);
+                let needs_parens = !matches!(
+                    expr.kind,
+                    ExprKind::Ident
+                        | ExprKind::Member { .. }
+                        | ExprKind::Call { .. }
+                        | ExprKind::Index { .. }
+                        | ExprKind::Paren(_)
+                        | ExprKind::Run(_)
+                );
+                let mut c = if needs_parens {
+                    Code::text("(").with(x).with_text(")")
+                } else {
+                    x
+                };
+                let op_span = match not {
+                    Some(n) => kw.to(*n),
+                    None => *kw,
+                };
+                c.push_atom(
+                    if not.is_some() {
+                        "._tag !=="
+                    } else {
+                        "._tag ==="
+                    },
+                    op_span,
+                );
+                c.push_text(" \"");
+                c.push_src(variant.name);
+                c.push_text("\"");
+                c
+            }
+            ExprKind::Variant { name, arg, .. } => self.variant(*name, arg.as_deref()),
+            ExprKind::If(n) => self.if_expr(n),
+            ExprKind::Match(m) => self.match_expr(m),
+            ExprKind::Try(t) => self.try_expr(t),
+            ExprKind::Scope { kw, body } => self.scope_expr(*kw, body),
+            ExprKind::For(f) => self.for_expr(f),
+            ExprKind::Par { kw, args, parens } => {
+                if !self.require_gen("'par'", *kw) {
+                    return Code::src(e.span);
+                }
+                let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+                let codes = self.exprs_in_order(&exprs);
+                let all = self.effect("all");
+                let mut c = Code::new();
+                c.push_atom(format!("{all}("), *kw);
+                c.push_text("[");
+                let inner = self.splice(
+                    Span::new(parens.start + 1, parens.end - 1),
+                    exprs.iter().map(|x| x.span).zip(codes).collect(),
+                );
+                c.push(inner);
+                c.push_text("], { concurrency: \"unbounded\" })");
+                c
+            }
+            ExprKind::Panic { kw, args, parens } => {
+                let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+                let codes = self.exprs_in_order(&exprs);
+                let inner = self.splice(
+                    Span::new(parens.start + 1, parens.end - 1),
+                    exprs.iter().map(|x| x.span).zip(codes).collect(),
+                );
+                let mut c = Code::new();
+                if self.in_gen() {
+                    let die = self.effect("die");
+                    c.push_atom(format!("(yield* {die}("), *kw);
+                    c.push(inner);
+                    c.push_text("))");
+                } else {
+                    c.push_atom("(() => { throw ", *kw);
+                    c.push(inner);
+                    c.push_text(" })()");
+                }
+                c
+            }
+        }
+    }
+
+    fn binary(&mut self, e: &Expr, left: &Expr, op: Span, right: &Expr) -> Code {
+        let op_text = self.t(op);
+        if matches!(op_text, "==" | "!=")
+            && (matches!(left.kind, ExprKind::Variant { .. })
+                || matches!(right.kind, ExprKind::Variant { .. }))
+        {
+            self.err(
+                MISPLACED,
+                format!("Compare a variant with 'is': x is .Name; '{op_text}' compares references"),
+                op,
+            );
+        }
+        let op_code = match op_text {
+            "==" => {
+                let mut c = Code::new();
+                c.push_atom("===", op);
+                c
+            }
+            "!=" => {
+                let mut c = Code::new();
+                c.push_atom("!==", op);
+                c
+            }
+            _ => Code::src(op),
+        };
+        if matches!(op_text, "&&" | "||" | "??") {
+            let l = self.expr(left);
+            self.pre.push(Vec::new());
+            let r = self.expr(right);
+            let right_pre = self.pre.pop().unwrap_or_default();
+            if right_pre.is_empty() {
+                return self.splice(e.span, vec![(left.span, l), (op, op_code), (right.span, r)]);
+            }
+            // The right side needs statements: run them only when the operator would evaluate it.
+            let t = self.temp();
+            self.push_pre(Code::text(format!("let {t}")));
+            self.push_pre(Code::text(format!("{t} = ")).with(l));
+            let test = match op_text {
+                "&&" => format!("if ({t}) {{"),
+                "||" => format!("if (!{t}) {{"),
+                _ => format!("if ({t} === undefined || {t} === null) {{"),
+            };
+            let inner = self.deeper();
+            let mut c = Code::text(test);
+            for p in right_pre {
+                c.push_text(format!("\n{inner}"));
+                c.push(p);
+            }
+            c.push_text(format!("\n{inner}{t} = "));
+            c.push(r);
+            c.push_text(self.nl());
+            c.push_text("}");
+            self.push_pre(c);
+            return Code::text(t);
+        }
+        let codes = self.exprs_in_order(&[left, right]);
+        let mut it = codes.into_iter();
+        self.splice(
+            e.span,
+            vec![
+                (left.span, it.next().unwrap()),
+                (op, op_code),
+                (right.span, it.next().unwrap()),
+            ],
+        )
+    }
+
+    fn template(&mut self, t: &Template) -> Code {
+        let exprs: Vec<&Expr> = t.exprs.iter().map(|(_, x, _)| x).collect();
+        let codes = self.exprs_in_order(&exprs);
+        let parts = exprs.iter().map(|x| x.span).zip(codes).collect();
+        self.splice(t.span, parts)
+    }
+
+    fn object(&mut self, span: Span, props: &[Prop]) -> Code {
+        let inner = self.object_inner(span, props);
+        Code::src(Span::new(span.start, span.start + 1))
+            .with(inner)
+            .with(Code::src(Span::new(span.end - 1, span.end)))
+    }
+
+    /// The text between the braces of an object literal.
+    fn object_inner(&mut self, span: Span, props: &[Prop]) -> Code {
+        let mut parts: Vec<(Span, Code)> = Vec::new();
+        for p in props {
+            match p {
+                Prop::KeyValue { key, value } => {
+                    if let PropKey::Computed(_, k) = key {
+                        let c = self.expr(k);
+                        parts.push((k.span, c));
+                    }
+                    let c = self.expr(value);
+                    parts.push((value.span, c));
+                }
+                Prop::Shorthand(_) => {}
+                Prop::Spread(_, x) => {
+                    let c = self.expr(x);
+                    parts.push((x.span, c));
+                }
+                Prop::Method { func, .. } => {
+                    if let Body::Block(b) = &func.body {
+                        let body = self.function_body(func, b);
+                        let mut ps = Vec::new();
+                        for param in &func.params.list {
+                            if let Some(d) = &param.default {
+                                let c = self.expr(d);
+                                ps.push((d.span, c));
+                            }
+                        }
+                        let _ = ps;
+                        parts.push((b.span, body));
+                    }
+                }
+            }
+        }
+        self.splice(Span::new(span.start + 1, span.end - 1), parts)
+    }
+
+    fn variant(&mut self, name: Span, arg: Option<&Expr>) -> Code {
+        let mut c = Code::text("({ _tag: \"");
+        c.push_src(name);
+        c.push_text("\" as const");
+        match arg.map(|a| (&a.kind, a)) {
+            Some((ExprKind::Object(props), a)) => {
+                if !props.is_empty() {
+                    c.push_text(",");
+                    let inner = self.object_inner(a.span, props);
+                    c.push(inner);
+                }
+            }
+            Some((_, a)) => {
+                c.push_text(", ...");
+                c.push(self.expr(a));
+            }
+            None => {}
+        }
+        c.push_text(" })");
+        c
+    }
+
+    fn await_effect(&mut self, kw: Span, arg: &Expr) -> Code {
+        self.check_marker_operand(arg);
+        let uses_signal = contains_signal(arg);
+        let saved = self.in_await;
+        self.in_await = true;
+        let inner = self.with_frame(Frame::new(FrameKind::Plain), |l| l.expr(arg));
+        self.in_await = saved;
+        let try_promise = self.effect("tryPromise");
+        let mut c = Code::new();
+        c.push_atom(format!("{try_promise}("), kw);
+        c.push_text(if uses_signal {
+            "($signal) => "
+        } else {
+            "() => "
+        });
+        c.push(inner);
+        c.push_text(")");
+        c
+    }
+
+    fn try_mark_effect(&mut self, kw: Span, arg: &Expr) -> Code {
+        self.check_marker_operand(arg);
+        let inner = self.with_frame(Frame::new(FrameKind::Plain), |l| l.expr(arg));
+        let try_fn = self.effect("try");
+        let mut c = Code::new();
+        c.push_atom(format!("{try_fn}("), kw);
+        c.push_text("() => ");
+        c.push(inner);
+        c.push_text(")");
+        c
+    }
+
+    fn check_marker_operand(&mut self, arg: &Expr) {
+        if let Some(span) = find_effect(arg) {
+            self.err(MISPLACED, "The operand of 'await' or 'try' cannot run effects; bind the value to a const first", span);
+        }
+    }
+
+    // ---------------------------------------------------------------- functions
+
+    fn arrow(&mut self, f: &Func) -> Code {
+        let params = self.with_frame(Frame::new(FrameKind::Plain), |l| l.params(&f.params));
+        let head_end = match &f.body {
+            Body::Expr(b) => b.span.start,
+            Body::Block(b) => b.span.start,
+        };
+        let mut c = self.splice(
+            Span::new(f.span.start, head_end),
+            vec![(f.params.span, params)],
+        );
+        match &f.body {
+            Body::Block(b) => c.push(self.function_body(f, b)),
+            Body::Expr(b) => {
+                let (body, pre) = self.with_frame(Frame::new(FrameKind::Plain), |l| {
+                    l.pre.push(Vec::new());
+                    let v = l.top_expr(b);
+                    (v, l.pre.pop().unwrap_or_default())
+                });
+                if pre.is_empty() {
+                    c.push(body);
+                } else {
+                    c.push_text("{ ");
+                    for p in pre {
+                        c.push(p);
+                        c.push_text("; ");
+                    }
+                    c.push_text("return ");
+                    c.push(body);
+                    c.push_text(" }");
+                }
+            }
+        }
+        c
+    }
+
+    fn func(&mut self, f: &Func, span: Span) -> Code {
+        let params = self.with_frame(Frame::new(FrameKind::Plain), |l| l.params(&f.params));
+        let Body::Block(b) = &f.body else {
+            return Code::src(span);
+        };
+        let body = self.function_body(f, b);
+        self.splice(span, vec![(f.params.span, params), (b.span, body)])
+    }
+
+    fn function_body(&mut self, f: &Func, b: &Block) -> Code {
+        let tail_void = f.ret.is_some_and(|r| self.t(r).trim() == "void");
+        let frame = Frame {
+            tail_void,
+            ..Frame::new(FrameKind::Plain)
+        };
+        let saved_await = std::mem::replace(&mut self.in_await, false);
+        let c = self.with_frame(frame, |l| l.block(b, Target::Return));
+        self.in_await = saved_await;
+        c
+    }
+
+    fn fn_decl(&mut self, f: &FnDef, _export: bool) -> Code {
+        let name = f.name.expect("named fn");
+        let value = self.fn_value(f, None);
+        let mut c = Code::new();
+        c.push_atom("const", f.kw);
+        c.push_text(" ");
+        c.push_src(name);
+        c.push_text(" = ");
+        c.push(value);
+        c
+    }
+
+    /// An `fn` as an expression. `method` names the service for a layer method.
+    fn fn_value(&mut self, f: &FnDef, method: Option<&str>) -> Code {
+        let sig = &f.sig;
+        let full = sig.result.is_some() && sig.throws.is_some() && sig.uses.is_some();
+        let result_ty = sig.result.map(|r| self.t(r).trim().to_string());
+        let tail_void = result_ty.as_deref() == Some("void");
+        let frame = Frame {
+            result_ty: if full || tail_void {
+                None
+            } else {
+                result_ty.clone()
+            },
+            tail_void,
+            ..Frame::new(FrameKind::Fn)
+        };
+        let params = self.with_frame(Frame::new(FrameKind::Plain), |l| l.params(&f.params));
+        let saved_await = std::mem::replace(&mut self.in_await, false);
+        let body = self.with_frame(frame, |l| l.block(&f.body, Target::Return));
+        self.in_await = saved_await;
+
+        let mut c = Code::new();
+        let label = match (method, f.name) {
+            (Some(service), Some(n)) => Some(format!("{service}.{}", self.t(n))),
+            (None, Some(n)) => Some(self.t(n).to_string()),
+            _ => None,
+        };
+        let head = match &label {
+            Some(l) => format!(
+                "{}({})(function*",
+                self.effect("fn"),
+                crate::code::json_string(l)
+            ),
+            None => format!("{}(function*", self.effect("fnUntraced")),
+        };
+        c.push_atom(head, f.kw);
+        c.push(params);
+        if full {
+            self.used.effect = true;
+            c.push_text(format!(
+                ": $Effect.fn.Return<{}, {}, {}>",
+                self.t(sig.result.unwrap()),
+                self.t(sig.throws.unwrap()),
+                self.t(sig.uses.unwrap())
+            ));
+        }
+        c.push_text(" ");
+        c.push(body);
+        if let Some((_, args, parens)) = &f.pipe {
+            let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+            let codes = self.with_frame(Frame::new(FrameKind::Plain), |l| l.exprs_in_order(&exprs));
+            let inner = self.splice(
+                Span::new(parens.start + 1, parens.end - 1),
+                exprs.iter().map(|x| x.span).zip(codes).collect(),
+            );
+            let names = self.param_names(&f.params);
+            let sep = if names.is_empty() { "" } else { ", " };
+            c.push_text(format!(", ($effect{sep}{names}) => $effect.pipe("));
+            c.push(inner);
+            c.push_text(")");
+        }
+        c.push_text(")");
+        if !full && (sig.throws.is_some() || sig.uses.is_some()) {
+            let a = result_ty.unwrap_or_else(|| "unknown".into());
+            let e = sig
+                .throws
+                .map(|s| self.t(s).to_string())
+                .unwrap_or_else(|| "unknown".into());
+            let r = sig
+                .uses
+                .map(|s| self.t(s).to_string())
+                .unwrap_or_else(|| "unknown".into());
+            self.used.effect = true;
+            let mut check = Code::new();
+            let anchor = sig.throws.or(sig.uses).unwrap();
+            check.push_atom(
+                format!(" satisfies (...args: never) => $Effect.Effect<{a}, {e}, {r}>"),
+                anchor,
+            );
+            c.push(check);
+        }
+        c
+    }
+
+    // ---------------------------------------------------------------- data
+
+    fn key(&self, name: &str) -> String {
+        if self.key_base.is_empty() {
+            name.to_string()
+        } else {
+            format!("{}/{}", self.key_base, name)
+        }
+    }
+
+    fn export_kw(export: bool) -> &'static str {
+        if export { "export " } else { "" }
+    }
+
+    fn struct_decl(&mut self, d: &DataDecl, is_error: bool, export: bool) -> Code {
+        let name = self.t(d.name).to_string();
+        self.current_data = self.data.get(&name).map(|x| x.index);
+        let fields = self.fields_code(&d.fields);
+        self.current_data = None;
+        let ex = Self::export_kw(export);
+        let key = crate::code::json_string(&self.key(&name));
+        let class = self.schema("Class");
+        let tagged = self.schema("TaggedError");
+        let decode = self.schema("decodeUnknownEffect");
+        let encode = self.schema("encodeEffect");
+        let json = self.schema("toCodecJson");
+        let mut c = Code::new();
+        c.push_atom(format!("{ex}class"), d.kw);
+        c.push_text(" ");
+        c.push_src(d.name);
+        if is_error {
+            c.push_text(format!(
+                " extends {tagged}<{name}>()({}, ",
+                crate::code::json_string(&name)
+            ));
+        } else {
+            c.push_text(format!(" extends {class}<{name}>({key})("));
+        }
+        c.push(fields);
+        c.push_text(format!(
+            ") {{\n{i}  static decode = (input: unknown) => {decode}({json}({name}))(input)\n{i}  static encode = (value: {name}) => {encode}({json}({name}))(value)\n{i}}}",
+            i = self.indent
+        ));
+        c.push(self.encoded_type(&name, ex));
+        c
+    }
+
+    fn fields_code(&mut self, fields: &[Field]) -> Code {
+        let mut c = Code::text("{");
+        for (i, f) in fields.iter().enumerate() {
+            c.push_text(if i == 0 { " " } else { ", " });
+            c.push_src(f.name);
+            c.push_text(": ");
+            let mut ty = self.schema_of(&f.ty);
+            if !f.checks.is_empty() {
+                let exprs: Vec<&Expr> = f.checks.iter().collect();
+                let codes =
+                    self.with_frame(Frame::new(FrameKind::Plain), |l| l.exprs_in_order(&exprs));
+                ty.push_text(".check(");
+                for (j, cc) in codes.into_iter().enumerate() {
+                    if j > 0 {
+                        ty.push_text(", ");
+                    }
+                    ty.push(cc);
+                }
+                ty.push_text(")");
+            }
+            if f.optional {
+                let opt = self.schema("optional");
+                ty = Code::text(format!("{opt}(")).with(ty).with_text(")");
+            }
+            c.push(ty);
+        }
+        c.push_text(if fields.is_empty() { "}" } else { " }" });
+        c
+    }
+
+    fn schema_of(&mut self, ft: &FieldTy) -> Code {
+        match ft {
+            FieldTy::Prim(s) => {
+                let member = match self.t(*s) {
+                    "string" => "String",
+                    "number" => "Number",
+                    "boolean" => "Boolean",
+                    "bigint" => "BigInt",
+                    "unknown" => "Unknown",
+                    "null" => "Null",
+                    "undefined" => "Undefined",
+                    "Date" => "Date",
+                    _ => "URL",
+                };
+                let text = self.schema(member);
+                let mut c = Code::new();
+                c.push_atom(text, *s);
+                c
+            }
+            FieldTy::Lit(s) => {
+                let lit = self.schema("Literal");
+                Code::text(format!("{lit}("))
+                    .with(Code::src(*s))
+                    .with_text(")")
+            }
+            FieldTy::Array(inner, _) => {
+                let arr = self.schema("Array");
+                let i = self.schema_of(inner);
+                Code::text(format!("{arr}(")).with(i).with_text(")")
+            }
+            FieldTy::Union(members, _) => {
+                let all_lits = members.iter().all(|m| matches!(m, FieldTy::Lit(_)));
+                let f = if all_lits {
+                    self.schema("Literals")
+                } else {
+                    self.schema("Union")
+                };
+                let mut c = Code::text(format!("{f}(["));
+                for (i, m) in members.iter().enumerate() {
+                    if i > 0 {
+                        c.push_text(", ");
+                    }
+                    if all_lits {
+                        c.push_src(m.span());
+                    } else {
+                        c.push(self.schema_of(m));
+                    }
+                }
+                c.push_text("])");
+                c
+            }
+            FieldTy::Name(s) => self.schema_ref(*s),
+        }
+    }
+
+    fn schema_ref(&mut self, s: Span) -> Code {
+        let name = self.t(s);
+        let root = name.split('.').next().unwrap_or(name);
+        if let Some(info) = self.data.get(name) {
+            let (index, scc, kind, in_cycle) = (info.index, info.scc, info.kind, info.in_cycle);
+            let cur = self.current_data;
+            let same_cycle = cur.is_some_and(|c| {
+                self.data.values().any(|d| d.index == c && d.scc == scc) && in_cycle
+            });
+            if same_cycle {
+                let suspend = self.schema("suspend");
+                let codec = self.schema("Codec");
+                let ty = if kind == DataKind::Class {
+                    name.to_string()
+                } else {
+                    name.to_string()
+                };
+                return Code::text(format!("{suspend}((): {codec}<{ty}, $Encoded_{name}> => "))
+                    .with(Code::src(s))
+                    .with_text(")");
+            }
+            if cur.is_some_and(|c| index >= c) {
+                let suspend = self.schema("suspend");
+                return Code::text(format!("{suspend}(() => "))
+                    .with(Code::src(s))
+                    .with_text(")");
+            }
+            return Code::src(s);
+        }
+        match self.imports.get(root) {
+            Some(false) => Code::src(s),
+            Some(true) => {
+                self.err(
+                    SCHEMA,
+                    format!(
+                        "'{name}' is imported as a type only, so it has no schema to use in a field"
+                    ),
+                    s,
+                );
+                Code::src(s)
+            }
+            None => {
+                self.err(
+                    SCHEMA,
+                    format!("'{name}' is not a struct, enum, error or schema-backed type, so it cannot be a field type"),
+                    s,
+                );
+                Code::src(s)
+            }
+        }
+    }
+
+    /// For a declaration in a cycle: the type of its encoded form, written out.
+    fn encoded_type(&mut self, name: &str, ex: &str) -> Code {
+        let Some(decl) = self.cyclic.get(name).cloned() else {
+            return Code::new();
+        };
+        let body = match decl {
+            CyclicDecl::Fields(fields, tag) => self.object_type(&fields, tag.as_deref(), true),
+            CyclicDecl::Enum(variants) => variants
+                .iter()
+                .map(|v| self.object_type(&v.fields, Some(self.t(v.name)), true))
+                .collect::<Vec<_>>()
+                .join(" | "),
+        };
+        Code::text(format!("{}{ex}type $Encoded_{name} = {body}", self.nl()))
+    }
+
+    fn object_type(&self, fields: &[Field], tag: Option<&str>, encoded: bool) -> String {
+        let mut parts = Vec::new();
+        if let Some(t) = tag {
+            parts.push(format!("readonly _tag: {}", crate::code::json_string(t)));
+        }
+        for f in fields {
+            let ty = self.ts_type(&f.ty, encoded);
+            if f.optional {
+                parts.push(format!("readonly {}?: {} | undefined", self.t(f.name), ty));
+            } else {
+                parts.push(format!("readonly {}: {}", self.t(f.name), ty));
+            }
+        }
+        format!("{{ {} }}", parts.join("; "))
+    }
+
+    fn ts_type(&self, ft: &FieldTy, encoded: bool) -> String {
+        match ft {
+            FieldTy::Prim(s) | FieldTy::Lit(s) => self.t(*s).to_string(),
+            FieldTy::Array(inner, _) => format!("ReadonlyArray<{}>", self.ts_type(inner, encoded)),
+            FieldTy::Union(ms, _) => ms
+                .iter()
+                .map(|m| self.ts_type(m, encoded))
+                .collect::<Vec<_>>()
+                .join(" | "),
+            FieldTy::Name(s) => {
+                let n = self.t(*s);
+                if !encoded {
+                    n.to_string()
+                } else if self.cyclic.contains_key(n) {
+                    format!("$Encoded_{n}")
+                } else {
+                    format!("(typeof {n})[\"Encoded\"]")
+                }
+            }
+        }
+    }
+
+    fn enum_decl(&mut self, d: &EnumDecl, export: bool) -> Code {
+        let name = self.t(d.name).to_string();
+        let ex = Self::export_kw(export);
+        self.current_data = self.data.get(&name).map(|x| x.index);
+        let mut cases = Code::text("{");
+        for (i, v) in d.variants.iter().enumerate() {
+            cases.push_text(if i == 0 { " " } else { ", " });
+            cases.push_src(v.name);
+            cases.push_text(": ");
+            cases.push(self.fields_code(&v.fields));
+        }
+        cases.push_text(if d.variants.is_empty() { "}" } else { " }" });
+        self.current_data = None;
+        let tu = self.schema("TaggedUnion");
+        let decode = self.schema("decodeUnknownEffect");
+        let encode = self.schema("encodeEffect");
+        let json = self.schema("toCodecJson");
+        let raw = format!("$Enum_{name}");
+        let nl = self.nl();
+        let mut c = Code::new();
+        c.push_atom("const", d.kw);
+        c.push_text(format!(" {raw} = {tu}("));
+        c.push(cases);
+        c.push_text(")");
+        if self.cyclic.contains_key(&name) {
+            let union = d
+                .variants
+                .iter()
+                .map(|v| self.object_type(&v.fields, Some(self.t(v.name)), false))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            c.push_text(format!("{nl}{ex}type "));
+            c.push_src(d.name);
+            c.push_text(format!(" = {union}"));
+        } else {
+            c.push_text(format!("{nl}{ex}type "));
+            c.push_src(d.name);
+            c.push_text(format!(" = typeof {raw}.Type"));
+        }
+        c.push_text(format!("{nl}{ex}const {name} = Object.assign({raw}, {{"));
+        for v in &d.variants {
+            let vn = self.t(v.name);
+            if v.fields.is_empty() {
+                c.push_text(format!("{nl}  {vn}: () => {raw}.cases.{vn}.make({{}}),"));
+            } else {
+                c.push_text(format!(
+                    "{nl}  {vn}: (fields: Parameters<typeof {raw}.cases.{vn}.make>[0]) => {raw}.cases.{vn}.make(fields),"
+                ));
+            }
+        }
+        c.push_text(format!(
+            "{nl}  decode: (input: unknown) => {decode}({json}({raw}))(input),{nl}  encode: (value: {name}) => {encode}({json}({raw}))(value),{nl}}})"
+        ));
+        c.push(self.encoded_type(&name, ex));
+        c
+    }
+
+    fn type_alias(&mut self, a: &TypeAlias, export: bool) -> Code {
+        let name = self.t(a.name).to_string();
+        let ex = Self::export_kw(export);
+        let Some(field) = a
+            .field
+            .as_ref()
+            .filter(|_| self.aliases_with_schema.contains(&name))
+        else {
+            if !a.checks.is_empty() {
+                self.err(
+                    SCHEMA,
+                    "'where' needs a type whose names all have schemas",
+                    a.name,
+                );
+            }
+            let mut c = Code::new();
+            if export {
+                c.push_text("export ");
+            }
+            c.push(Code::src(Span::new(a.kw.start, a.rhs.end)));
+            return c;
+        };
+        self.current_data = self.data.get(&name).map(|x| x.index);
+        let mut schema = self.schema_of(field);
+        self.current_data = None;
+        if !a.checks.is_empty() {
+            let exprs: Vec<&Expr> = a.checks.iter().collect();
+            let codes = self.with_frame(Frame::new(FrameKind::Plain), |l| l.exprs_in_order(&exprs));
+            schema.push_text(".check(");
+            for (j, cc) in codes.into_iter().enumerate() {
+                if j > 0 {
+                    schema.push_text(", ");
+                }
+                schema.push(cc);
+            }
+            schema.push_text(")");
+        }
+        let decode = self.schema("decodeUnknownEffect");
+        let encode = self.schema("encodeEffect");
+        let json = self.schema("toCodecJson");
+        let raw = format!("$Type_{name}");
+        let id = crate::code::json_string(&self.key(&name));
+        let nl = self.nl();
+        let mut c = Code::new();
+        c.push_atom("const", a.kw);
+        c.push_text(format!(" {raw} = "));
+        c.push(schema);
+        c.push_text(format!(".annotate({{ identifier: {id} }})"));
+        c.push_text(format!("{nl}{ex}type "));
+        c.push_src(a.name);
+        c.push_text(format!(" = typeof {raw}.Type"));
+        c.push_text(format!(
+            "{nl}{ex}const {name} = Object.assign({raw}, {{{nl}  decode: (input: unknown) => {decode}({json}({raw}))(input),{nl}  encode: (value: {name}) => {encode}({json}({raw}))(value),{nl}}})"
+        ));
+        c
+    }
+
+    // ---------------------------------------------------------------- services and layers
+
+    fn effect_type(&self, sig: &Signature) -> String {
+        let a = sig.result.map(|s| self.t(s)).unwrap_or("void");
+        let e = sig.throws.map(|s| self.t(s)).unwrap_or("never");
+        let r = sig.uses.map(|s| self.t(s)).unwrap_or("never");
+        format!("$Effect.Effect<{a}, {e}, {r}>")
+    }
+
+    fn service(&mut self, d: &ServiceDecl, export: bool) -> Code {
+        let name = self.t(d.name).to_string();
+        let ex = Self::export_kw(export);
+        self.used.context = true;
+        self.used.effect = true;
+        let key = crate::code::json_string(&self.key(&name));
+        let nl = self.nl();
+        let mut c = Code::new();
+        c.push_atom(format!("{ex}class"), d.kw);
+        c.push_text(" ");
+        c.push_src(d.name);
+        c.push_text(format!(" extends $Context.Service<{name}, {{"));
+        for m in &d.methods {
+            let mname = self.t(m.name);
+            if SERVICE_MEMBERS.contains(&mname) {
+                self.err(RESERVED, format!("'{mname}' is a built-in member of every service; choose another method name"), m.name);
+            }
+            c.push_text(format!("{nl}  "));
+            c.push_src(m.name);
+            c.push(Code::src(m.params.span));
+            c.push_text(format!(": {}", self.effect_type(&m.sig)));
+        }
+        c.push_text(format!("{nl}}}>()({key}) {{"));
+        for m in &d.methods {
+            let mname = self.t(m.name);
+            let mut args = Vec::new();
+            for p in &m.params.list {
+                match p.pattern {
+                    Pattern::Ident(s) => args.push(format!(
+                        "{}{}",
+                        if p.rest.is_some() { "..." } else { "" },
+                        self.t(s)
+                    )),
+                    _ => self.err(
+                        MISPLACED,
+                        "Parameters of a service method must be plain names",
+                        p.span,
+                    ),
+                }
+            }
+            c.push_text(format!(
+                "{nl}  static {mname} = {} => {name}.use(($s) => $s.{mname}({}))",
+                self.t(m.params.span),
+                args.join(", ")
+            ));
+        }
+        c.push_text(format!("{nl}}}"));
+        c
+    }
+
+    fn layer(&mut self, d: &LayerDecl, export: bool) -> Code {
+        let ex = Self::export_kw(export);
+        let service = self.t(d.service).to_string();
+        let layer_effect = {
+            self.used.layer = true;
+            "$Layer.effect".to_string()
+        };
+        let gen_c = self.effect("gen");
+        let mut methods = Vec::new();
+        let body = self.with_frame(Frame::new(FrameKind::Layer), |l| {
+            let mut out = Code::new();
+            let mut cur = d.body.span.start + 1;
+            for s in &d.body.stmts {
+                out.push_src(Span::new(cur, s.span.start));
+                let ind = l.indent_at(s.span.start);
+                let saved = std::mem::replace(&mut l.indent, ind);
+                l.pre.push(Vec::new());
+                let code = match &s.kind {
+                    StmtKind::Fn(f) if f.name.is_some() => {
+                        let mname = l.t(f.name.unwrap());
+                        methods.push(mname.to_string());
+                        let value = l.fn_value(f, Some(&service));
+                        let mut c = Code::new();
+                        c.push_atom("const", f.kw);
+                        c.push_text(" ");
+                        c.push_src(f.name.unwrap());
+                        c.push_text(format!(": {service}[\"Service\"][\"{mname}\"] = "));
+                        c.push(value);
+                        c
+                    }
+                    _ => l.stmt(s),
+                };
+                for p in l.pre.pop().unwrap_or_default() {
+                    out.push(p);
+                    out.push_text(l.nl());
+                }
+                out.push(code);
+                l.indent = saved;
+                cur = s.span.end;
+            }
+            out.push_src(Span::new(cur, d.body.span.end - 1));
+            out
+        });
+        let nl = self.nl();
+        let mut c = Code::new();
+        c.push_atom(format!("{ex}const"), d.kw);
+        c.push_text(" ");
+        c.push_src(d.name);
+        c.push_text(" = ");
+        if let Some(p) = &d.params {
+            let params = self.with_frame(Frame::new(FrameKind::Plain), |l| l.params(p));
+            c.push(params);
+            c.push_text(" => ");
+        }
+        c.push_text(format!("{layer_effect}("));
+        c.push_src(d.service);
+        c.push_text(format!(", {gen_c}(function*() {{"));
+        c.push(body);
+        c.push_text(format!(
+            "{nl}  return {service}.of({{ {} }}){nl}}}))",
+            methods.join(", ")
+        ));
+        c
+    }
+}
+
+// -------------------------------------------------------------------- analysis helpers
+
+fn field_names(src: &str, fields: &[Field]) -> Vec<String> {
+    let mut spans = Vec::new();
+    for f in fields {
+        f.ty.names(&mut spans);
+    }
+    spans.iter().map(|s| s.text(src).to_string()).collect()
+}
+
+/// Strongly connected components; returns the component of each node.
+fn tarjan(edges: &[Vec<usize>]) -> Vec<usize> {
+    struct St<'e> {
+        edges: &'e [Vec<usize>],
+        index: Vec<Option<usize>>,
+        low: Vec<usize>,
+        on: Vec<bool>,
+        stack: Vec<usize>,
+        comp: Vec<usize>,
+        next: usize,
+        ncomp: usize,
+    }
+    fn visit(s: &mut St, v: usize) {
+        s.index[v] = Some(s.next);
+        s.low[v] = s.next;
+        s.next += 1;
+        s.stack.push(v);
+        s.on[v] = true;
+        for &w in &s.edges[v].clone() {
+            if s.index[w].is_none() {
+                visit(s, w);
+                s.low[v] = s.low[v].min(s.low[w]);
+            } else if s.on[w] {
+                s.low[v] = s.low[v].min(s.index[w].unwrap());
+            }
+        }
+        if s.low[v] == s.index[v].unwrap() {
+            while let Some(w) = s.stack.pop() {
+                s.on[w] = false;
+                s.comp[w] = s.ncomp;
+                if w == v {
+                    break;
+                }
+            }
+            s.ncomp += 1;
+        }
+    }
+    let n = edges.len();
+    let mut s = St {
+        edges,
+        index: vec![None; n],
+        low: vec![0; n],
+        on: vec![false; n],
+        stack: vec![],
+        comp: vec![0; n],
+        next: 0,
+        ncomp: 0,
+    };
+    for v in 0..n {
+        if s.index[v].is_none() {
+            visit(&mut s, v);
+        }
+    }
+    s.comp
+}
+
+fn diverges(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Return { .. }
+        | StmtKind::Throw { .. }
+        | StmtKind::Break(_)
+        | StmtKind::Continue(_) => true,
+        StmtKind::Expr(e) => matches!(e.kind, ExprKind::Panic { .. }),
+        _ => false,
+    }
+}
+
+fn block_gives_value(b: &Block) -> bool {
+    match b.stmts.last() {
+        Some(s) => diverges(s) || gives_value(s),
+        None => false,
+    }
+}
+
+fn gives_value_if(n: &IfNode) -> bool {
+    match &n.els {
+        None => false,
+        Some((_, Else::Block(b))) => block_gives_value(&n.then) && block_gives_value(b),
+        Some((_, Else::If(i))) => block_gives_value(&n.then) && gives_value_if(i),
+    }
+}
+
+fn gives_value_try(t: &TryNode) -> bool {
+    block_gives_value(&t.body) && t.catches.iter().all(|c| block_gives_value(&c.body))
+}
+
+fn gives_value(s: &Stmt) -> bool {
+    match &s.kind {
+        StmtKind::Expr(_) => true,
+        StmtKind::If(n) => gives_value_if(n),
+        StmtKind::Match(m) => m.arms.iter().all(|a| match &a.body {
+            ArmBody::Expr(_) => true,
+            ArmBody::Block(b) => block_gives_value(b),
+        }),
+        StmtKind::Try(t) => gives_value_try(t),
+        StmtKind::Scope { body, .. } => block_gives_value(body),
+        _ => false,
+    }
+}
+
+fn escapes_block(b: &Block) -> Escapes {
+    escapes_stmts(&b.stmts, 0, false)
+}
+
+/// Which of `return`, `break` and `continue` leave the given statements.
+fn escapes_stmts(stmts: &[Stmt], loops: u32, any_jump: bool) -> Escapes {
+    let mut e = Escapes::default();
+    for s in stmts {
+        e.merge(escapes_stmt(s, loops, any_jump));
+    }
+    e
+}
+
+fn escapes_stmt(s: &Stmt, loops: u32, any_jump: bool) -> Escapes {
+    let mut e = Escapes::default();
+    match &s.kind {
+        StmtKind::Return { arg, .. } => {
+            e.ret = true;
+            if let Some(a) = arg {
+                e.merge(escapes_expr(a, loops, any_jump));
+            }
+        }
+        StmtKind::Break(_) => e.brk = loops == 0 || any_jump,
+        StmtKind::Continue(_) => e.cont = loops == 0 || any_jump,
+        StmtKind::Expr(x) | StmtKind::Throw { arg: x, .. } => {
+            e.merge(escapes_expr(x, loops, any_jump))
+        }
+        StmtKind::Var { decls, .. } => {
+            for d in decls {
+                if let Some(i) = &d.init {
+                    e.merge(escapes_expr(i, loops, any_jump));
+                }
+            }
+        }
+        StmtKind::If(n) => e.merge(escapes_if(n, loops, any_jump)),
+        StmtKind::ForOf(f) => {
+            e.merge(escapes_expr(&f.iter, loops, any_jump));
+            if f.par.is_none() {
+                e.merge(escapes_stmts(&f.body.stmts, loops + 1, any_jump));
+            }
+        }
+        StmtKind::ForC { body, .. }
+        | StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. } => {
+            e.merge(escapes_stmts(&body.stmts, loops + 1, any_jump));
+        }
+        StmtKind::Try(t) => {
+            e.merge(escapes_stmts(&t.body.stmts, loops, any_jump));
+            for c in &t.catches {
+                e.merge(escapes_stmts(&c.body.stmts, loops, any_jump));
+            }
+        }
+        StmtKind::Match(m) => {
+            for a in &m.arms {
+                match &a.body {
+                    ArmBody::Expr(x) => e.merge(escapes_expr(x, loops, any_jump)),
+                    ArmBody::Block(b) => e.merge(escapes_stmts(&b.stmts, loops, any_jump)),
+                }
+            }
+        }
+        StmtKind::Scope { body, .. } | StmtKind::Block(body) => {
+            e.merge(escapes_stmts(&body.stmts, loops, any_jump))
+        }
+        _ => {}
+    }
+    e
+}
+
+fn escapes_if(n: &IfNode, loops: u32, any_jump: bool) -> Escapes {
+    let mut e = escapes_expr(&n.cond, loops, any_jump);
+    e.merge(escapes_stmts(&n.then.stmts, loops, any_jump));
+    match &n.els {
+        Some((_, Else::Block(b))) => e.merge(escapes_stmts(&b.stmts, loops, any_jump)),
+        Some((_, Else::If(i))) => e.merge(escapes_if(i, loops, any_jump)),
+        None => {}
+    }
+    e
+}
+
+/// Jumps inside blocks that are part of an expression, such as an `if` used as a value.
+fn escapes_expr(x: &Expr, loops: u32, any_jump: bool) -> Escapes {
+    let mut e = Escapes::default();
+    walk_expr(x, &mut |node| match &node.kind {
+        ExprKind::If(n) => e.merge(escapes_if(n, loops, any_jump)),
+        ExprKind::Match(m) => {
+            for a in &m.arms {
+                if let ArmBody::Block(b) = &a.body {
+                    e.merge(escapes_stmts(&b.stmts, loops, any_jump));
+                }
+            }
+        }
+        ExprKind::Try(t) => {
+            e.merge(escapes_stmts(&t.body.stmts, loops, any_jump));
+            for c in &t.catches {
+                e.merge(escapes_stmts(&c.body.stmts, loops, any_jump));
+            }
+        }
+        ExprKind::Scope { body, .. } => e.merge(escapes_stmts(&body.stmts, loops, any_jump)),
+        ExprKind::For(f) if f.par.is_none() => {
+            e.merge(escapes_stmts(&f.body.stmts, loops + 1, any_jump))
+        }
+        _ => {}
+    });
+    e
+}
+
+/// Visits `x` and its sub-expressions, without entering functions or statement blocks.
+fn walk_expr(x: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(x);
+    let mut go = |e: &Expr| walk_expr(e, f);
+    match &x.kind {
+        ExprKind::Template(t) => t.exprs.iter().for_each(|(_, e, _)| go(e)),
+        ExprKind::TaggedTemplate(tag, t) => {
+            go(tag);
+            t.exprs.iter().for_each(|(_, e, _)| go(e));
+        }
+        ExprKind::Array(els) => els.iter().for_each(|el| {
+            if let Elem::Expr(e) | Elem::Spread(_, e) = el {
+                go(e)
+            }
+        }),
+        ExprKind::Object(props) => props.iter().for_each(|p| match p {
+            Prop::KeyValue { value, .. } => go(value),
+            Prop::Spread(_, e) => go(e),
+            _ => {}
+        }),
+        ExprKind::Paren(e)
+        | ExprKind::Run(e)
+        | ExprKind::Await { arg: e, .. }
+        | ExprKind::TryMark { arg: e, .. }
+        | ExprKind::Unary { arg: e, .. }
+        | ExprKind::Postfix { arg: e, .. }
+        | ExprKind::TypeOp { expr: e, .. }
+        | ExprKind::Is { expr: e, .. } => go(e),
+        ExprKind::Member { obj, .. } => go(obj),
+        ExprKind::Index { obj, index, .. } => {
+            go(obj);
+            go(index);
+        }
+        ExprKind::Call { callee, args, .. } => {
+            go(callee);
+            args.iter().for_each(|a| go(&a.expr));
+        }
+        ExprKind::New { callee, args, .. } => {
+            go(callee);
+            if let Some((a, _)) = args {
+                a.iter().for_each(|x| go(&x.expr));
+            }
+        }
+        ExprKind::Binary { left, right, .. } | ExprKind::Assign { left, right, .. } => {
+            go(left);
+            go(right);
+        }
+        ExprKind::Variant { arg: Some(a), .. } => go(a),
+        ExprKind::Par { args, .. } | ExprKind::Panic { args, .. } => {
+            args.iter().for_each(|a| go(&a.expr))
+        }
+        ExprKind::If(n) => go(&n.cond),
+        ExprKind::Match(m) => go(&m.scrutinee),
+        ExprKind::For(fo) => go(&fo.iter),
+        _ => {}
+    }
+}
+
+fn contains_signal(x: &Expr) -> bool {
+    let mut found = false;
+    walk_expr(x, &mut |e| {
+        if matches!(e.kind, ExprKind::AwaitSignal) {
+            found = true;
+        }
+    });
+    found
+}
+
+/// The first place in `x` that runs an effect.
+fn find_effect(x: &Expr) -> Option<Span> {
+    let mut found = None;
+    walk_expr(x, &mut |e| {
+        if found.is_none()
+            && matches!(
+                e.kind,
+                ExprKind::Run(_) | ExprKind::Await { .. } | ExprKind::TryMark { .. }
+            )
+        {
+            found = Some(e.span);
+        }
+    });
+    found
+}

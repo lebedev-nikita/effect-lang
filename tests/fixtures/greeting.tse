@@ -1,0 +1,32 @@
+import { Effect } from "effect"
+
+error NotFound { id: string }
+
+struct User {
+  id: string
+  name: string
+  role: "admin" | "member"
+}
+
+service Users {
+  fn find(id: string): User throws NotFound
+}
+
+export layer UsersMemory: Users {
+  const users = new Map([["1", new User({ id: "1", name: "Ann", role: "admin" })]])
+
+  fn find(id) {
+    const user = users.get(id)
+    if (user == undefined) { throw new NotFound({ id }) }
+    user
+  }
+}
+
+export fn greeting(id: string) {
+  const user = try { Users.find(id)! } catch .NotFound {
+    return "hello, stranger"
+  }
+  if (user.role == "admin") { `hello, admin ${user.name}` } else { `hello, ${user.name}` }
+}
+
+export const run = (id: string) => greeting(id).pipe(Effect.provide(UsersMemory), Effect.runPromise)

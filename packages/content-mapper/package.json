@@ -1,0 +1,19 @@
+{
+  "name": "@tse-lang/content-mapper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript 7.1 content mapper for .tse files",
+  "files": [
+    "bin"
+  ],
+  "typescript": {
+    "contentMapper": {
+      "exec": ["node", "./bin/+mapper.ts"],
+      "extensions": [".tse"]
+    }
+  },
+  "dependencies": {
+    "@tse-lang/wasm": "workspace:*"
+  }
+}

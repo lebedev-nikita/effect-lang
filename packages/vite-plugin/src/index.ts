@@ -1,0 +1,54 @@
+// Compiles `.tse` modules for Vite, Vite+ and Vitest.
+import { createRequire } from "node:module";
+import { relative, sep } from "node:path";
+
+import { transformWithOxc, type Plugin } from "vite-plus";
+
+interface Diagnostic {
+  readonly message: string;
+  readonly code: number;
+  readonly line: number;
+  readonly column: number;
+}
+
+interface CompileResult {
+  readonly code: string;
+  readonly map: string;
+  readonly diagnostics: ReadonlyArray<Diagnostic>;
+}
+
+const require = createRequire(import.meta.url);
+const wasm = require("@tse-lang/wasm") as {
+  compile(source: string, fileName: string, keyBase: string): string;
+};
+
+/** The module path that prefixes service keys and schema identifiers: `src/users`. */
+const keyBase = (root: string, file: string): string =>
+  relative(root, file).replace(/\.tse$/, "").split(sep).join("/");
+
+export default function tse(): Plugin {
+  let root = process.cwd();
+  return {
+    name: "tse",
+    enforce: "pre",
+    configResolved(config) {
+      root = config.root;
+    },
+    async transform(source, id) {
+      const file = id.split("?")[0] ?? id;
+      if (!file.endsWith(".tse")) return null;
+      const result = JSON.parse(wasm.compile(source, file, keyBase(root, file))) as CompileResult;
+      const first = result.diagnostics[0];
+      if (first !== undefined) {
+        const more = result.diagnostics.length > 1 ? ` (and ${result.diagnostics.length - 1} more)` : "";
+        this.error({
+          message: `tse${first.code}: ${first.message}${more}`,
+          id: file,
+          loc: { file, line: first.line, column: first.column },
+        });
+      }
+      const js = await transformWithOxc(result.code, `${file}.ts`, { lang: "ts", sourcemap: true }, JSON.parse(result.map));
+      return { code: js.code, map: js.map };
+    },
+  };
+}

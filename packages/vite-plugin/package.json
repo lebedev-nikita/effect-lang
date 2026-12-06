@@ -1,0 +1,14 @@
+{
+  "name": "@tse-lang/vite-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Vite plugin that compiles .tse files",
+  "exports": "./src/index.ts",
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@tse-lang/wasm": "workspace:*"
+  }
+}
