@@ -1,4 +1,4 @@
-//! The TSE compiler: turns `.tse` source into TypeScript that uses Effect 4, with a span map
+//! The TSE compiler: turns `.effect` source into TypeScript that uses Effect 4, with a span map
 //! back to the source for TypeScript's content mapper protocol and a source map for bundlers.
 //!
 //! The compiler is purely syntactic. It knows no types; `tsc` checks the generated code.

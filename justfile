@@ -13,7 +13,7 @@ wasm:
     cargo build -p tse_wasm --target wasm32-unknown-unknown --release
     wasm-bindgen --target nodejs --out-dir packages/wasm/dist target/wasm32-unknown-unknown/release/tse_wasm.wasm
 
-# Print the TypeScript generated for a .tse file.
+# Print the TypeScript generated for a .effect file.
 emit file *args:
     cargo run -q -p tse_cli -- emit {{ file }} {{ args }}
 

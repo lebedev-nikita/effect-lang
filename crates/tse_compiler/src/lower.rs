@@ -1323,7 +1323,9 @@ impl<'a> Lowerer<'a> {
             } else {
                 c.push_text(" else {");
             }
-            c.push_text(format!("\n{inner}throw $Function.absurd({subject_text})"));
+            // A missing case is reported at `match`.
+            c.push_text(format!("\n{inner}throw "));
+            c.push_atom(format!("$Function.absurd({subject_text})"), m.kw);
             c.push_text(self.nl());
             c.push_text("}");
         }
@@ -2257,12 +2259,13 @@ impl<'a> Lowerer<'a> {
         self.in_await = saved;
         let try_promise = self.effect("tryPromise");
         let mut c = Code::new();
-        c.push_atom(format!("{try_promise}("), kw);
-        c.push_text(if uses_signal {
+        // The arrow is part of the atom so that an error about the operand lands on `await`.
+        let arrow = if uses_signal {
             "($signal) => "
         } else {
             "() => "
-        });
+        };
+        c.push_atom(format!("{try_promise}({arrow}"), kw);
         c.push(inner);
         c.push_text(")");
         c
@@ -2273,8 +2276,7 @@ impl<'a> Lowerer<'a> {
         let inner = self.with_frame(Frame::new(FrameKind::Plain), |l| l.expr(arg));
         let try_fn = self.effect("try");
         let mut c = Code::new();
-        c.push_atom(format!("{try_fn}("), kw);
-        c.push_text("() => ");
+        c.push_atom(format!("{try_fn}(() => "), kw);
         c.push(inner);
         c.push_text(")");
         c

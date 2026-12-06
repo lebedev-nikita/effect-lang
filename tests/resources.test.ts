@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect, test } from "vite-plus/test";
 
-import * as R from "./fixtures/resources.tse";
+import * as R from "./fixtures/resources.effect";
 
 const run = <A, E>(e: Effect.Effect<A, E>) => Effect.runPromise(e);
 

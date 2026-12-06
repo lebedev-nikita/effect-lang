@@ -18,7 +18,7 @@ package at `typescript/schemas/contentmapper.schema.json`, and the
 ### Checked with a throwaway mapper on `typescript@7.1.1-rc`
 
 - **Configuration** is a top-level `contentMappers` array in `tsconfig.json`, next to `compilerOptions`:
-  `{ "package": "…", "extensions": [".tse"] }`, with optional `include`, `options` and `outputExtensions`.
+  `{ "package": "…", "extensions": [".effect"] }`, with optional `include`, `options` and `outputExtensions`.
 - **The mapper package** declares its command in `package.json` under `typescript.contentMapper.exec`, for example
   `["node", "./dist/+mapper.js"]`.
 - **Transport** is JSON-RPC 2.0 over stdio with `Content-Length` framing. TypeScript sends every request; ids are
@@ -27,22 +27,22 @@ package at `typescript/schemas/contentmapper.schema.json`, and the
   content and returns `{ text, extension, mappings, diagnostics }`.
 - **Mappings** are tuples `[virtualStart, virtualLength, originalStart, originalLength, kind]`. Kind `0` is verbatim
   text, `1` is an atom (a rewritten span), `2` is an alias (an atom whose original text is shown in messages).
-- **Type errors** in mapped spans are reported at the original line and column of the `.tse` file. A `.ts` file can
-  import from `./x.tse` and gets its types.
+- **Type errors** in mapped spans are reported at the original line and column of the `.effect` file. A `.ts` file can
+  import from `./x.effect` and gets its types.
 - **Errors in unmapped virtual code** are still reported, with a note that the location has no counterpart in the
   original file.
 - **Mapper diagnostics** are reported with the mapper's own prefix, for example `tse1001`. TypeScript still parses the
   returned text, so a mapper that reports a syntax error must not also return broken TypeScript.
 - **`--runExternalCode`** is required on the command line. Without it, `tsc` reports `TS18068`.
-- **No JavaScript is emitted for mapped files.** With `declaration`, `greet.tse` produces `greet.d.tse.ts`, and the
-  import in emitted JavaScript stays `./greet.tse`.
-- **`outputExtensions: { ".tse": ".js" }`** together with `rewriteRelativeImportExtensions` changes this to `greet.d.ts`
-  and rewrites the import to `./greet.js`. The file `greet.js` itself must come from our own tooling.
+- **No JavaScript is emitted for mapped files.** With `declaration`, `greet.effect` produces `greet.d.effect.ts`, and
+  the import in emitted JavaScript stays `./greet.effect`.
+- **`outputExtensions: { ".effect": ".js" }`** together with `rewriteRelativeImportExtensions` changes this to
+  `greet.d.ts` and rewrites the import to `./greet.js`. The file `greet.js` itself must come from our own tooling.
 - **`TS_CONTENT_MAPPER_DEBUG=1`** prints the JSON-RPC traffic.
 - **The emitted TypeScript is erasable.** Node runs the generated module directly, so any type stripper can produce the
   JavaScript.
 - **The language server works outside VS Code.** `tsc --lsp --stdio`, driven by a minimal LSP client with
-  `initializationOptions: { "runExternalCode": true }`, returns diagnostics and hover for a `.tse` file at the
+  `initializationOptions: { "runExternalCode": true }`, returns diagnostics and hover for a `.effect` file at the
   original positions. Without that option it returns nothing for mapped files.
 
 ### Taken from the pull request description, not checked
@@ -73,7 +73,7 @@ package at `typescript/schemas/contentmapper.schema.json`, and the
 packages/
   compiler/        pure: compile(source, options) -> { code, segments, diagnostics }
   content-mapper/  stdio JSON-RPC server around the compiler
-  vite-plugin/     .tse -> TypeScript + source map for Vite, Rolldown and Vitest
+  vite-plugin/     .effect -> TypeScript + source map for Vite, Rolldown and Vitest
   cli/             `tse emit <file>` to print the generated TypeScript
 editors/
   vscode/          language id, TextMate grammar, content mapper registration
@@ -147,7 +147,7 @@ Each milestone ends with fixtures that type-check through the content mapper and
 
 1. **Scaffold.** Workspace, strict TypeScript configuration, checks and CI.
 2. **Walking skeleton.** `fn`, `!`, `const`, calls, last-expression values and `return`, through all four packages.
-   Exit criteria: a fixture project with one `.tse` and one `.ts` file passes `tsc --runExternalCode`, reports a
+   Exit criteria: a fixture project with one `.effect` and one `.ts` file passes `tsc --runExternalCode`, reports a
    deliberate type error at the right position, and runs under the test runner.
 3. **Expressions and control flow.** The full expression grammar, `if`, loops, boolean conditions, `==`, `match` on
    literals, block values, and rejection of removed syntax.
@@ -157,13 +157,13 @@ Each milestone ends with fixtures that type-check through the content mapper and
 6. **Services.** `service`, `layer`, signatures with `throws` and `uses`, and function-level `.pipe`.
 7. **Resources and concurrency.** `defer`, `release`, `scope`, `for … par` and `par(…)`.
 8. **Editors.** The VS Code extension, and the Zed extension with its tree-sitter grammar. Exit criteria: in both
-   editors a `.tse` file is highlighted and shows type errors, hover and go-to-definition.
+   editors a `.effect` file is highlighted and shows type errors, hover and go-to-definition.
 9. **Publishing.** Source maps, `tse emit`, and library output using `outputExtensions`.
 10. **Hardening.** Error positions for every construct, and a formatter.
 
 ## Testing
 
-- **Golden tests.** `.tse` input against a snapshot of the generated TypeScript.
+- **Golden tests.** `.effect` input against a snapshot of the generated TypeScript.
 - **Type fixtures.** Small projects run through `tsc --runExternalCode`; tests assert diagnostic positions and snapshot
   the emitted declarations, which captures the inferred types.
 - **Runtime tests.** Fixtures executed through the bundler plugin against Effect 4.

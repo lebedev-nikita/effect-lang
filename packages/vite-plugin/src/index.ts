@@ -1,4 +1,4 @@
-// Compiles `.tse` modules for Vite, Vite+ and Vitest.
+// Compiles `.effect` modules for Vite, Vite+ and Vitest.
 import { createRequire } from "node:module";
 import { relative, sep } from "node:path";
 
@@ -24,7 +24,7 @@ const wasm = require("@tse-lang/wasm") as {
 
 /** The module path that prefixes service keys and schema identifiers: `src/users`. */
 const keyBase = (root: string, file: string): string =>
-  relative(root, file).replace(/\.tse$/, "").split(sep).join("/");
+  relative(root, file).replace(/\.effect$/, "").split(sep).join("/");
 
 export default function tse(): Plugin {
   let root = process.cwd();
@@ -36,7 +36,7 @@ export default function tse(): Plugin {
     },
     async transform(source, id) {
       const file = id.split("?")[0] ?? id;
-      if (!file.endsWith(".tse")) return null;
+      if (!file.endsWith(".effect")) return null;
       const result = JSON.parse(wasm.compile(source, file, keyBase(root, file))) as CompileResult;
       const first = result.diagnostics[0];
       if (first !== undefined) {

@@ -4,7 +4,7 @@ TSE is a language that compiles to TypeScript using [Effect](https://effect.webs
 expressions, types and npm interop, and replaces the generator, `pipe` and class boilerplate of Effect code with
 keywords.
 
-Source files use the `.tse` extension. Nothing in this document is implemented yet; see the
+Source files use the `.effect` extension. Nothing in this document is implemented yet; see the
 [implementation plan](implementation-plan.md). Every construct below was checked by writing its TypeScript output by
 hand and compiling it with `typescript@7.1.1-rc` against `effect@4.2.0`.
 

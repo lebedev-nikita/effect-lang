@@ -21,6 +21,10 @@ fn greeting(id: string) {
 
 TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`.
 
+TSE is an unofficial prototype and a proposal to the Effect team. It is not affiliated with or endorsed by Effect.
+Source files use the `.effect` extension to show what an official format could look like; the idea and the extension
+are theirs to take.
+
 ## Status
 
 The language is designed but not implemented. There is nothing to install yet.

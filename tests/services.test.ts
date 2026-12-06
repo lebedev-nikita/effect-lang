@@ -1,7 +1,7 @@
 import { Effect, Exit, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 
-import * as S from "./fixtures/services.tse";
+import * as S from "./fixtures/services.effect";
 
 test("a layer with parameters implements a service", async () => {
   const result = await Effect.runPromise(S.program().pipe(Effect.provide(S.app)));

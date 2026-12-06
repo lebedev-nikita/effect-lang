@@ -3,14 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TypeScript 7.1 content mapper for .tse files",
+  "description": "TypeScript 7.1 content mapper for .effect files",
   "files": [
     "bin"
   ],
   "typescript": {
     "contentMapper": {
       "exec": ["node", "./bin/+mapper.ts"],
-      "extensions": [".tse"]
+      "extensions": [".effect"]
     }
   },
   "dependencies": {

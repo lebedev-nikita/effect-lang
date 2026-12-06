@@ -1,8 +1,8 @@
-//! `tse emit <file>`: prints the TypeScript generated for a `.tse` file.
+//! `tse emit <file>`: prints the TypeScript generated for a `.effect` file.
 
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: tse emit <file.tse> [--map]\n\nPrints the TypeScript generated for a TSE file.\n  --map  also print the span map, one mapping per line";
+const USAGE: &str = "Usage: tse emit <file.effect> [--map]\n\nPrints the TypeScript generated for a TSE file.\n  --map  also print the span map, one mapping per line";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

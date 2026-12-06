@@ -549,8 +549,10 @@ impl<'a> Parser<'a> {
                 Ok(FieldTy::Lit(start.to(self.bump())))
             }
             TokenKind::Punct if text == "(" => {
-                self.bump();
-                let inner = self.with_nl(false, |p| p.field_ty())?;
+                let open = self.bump();
+                let inner = self.with_nl(false, |p| p.field_ty()).map_err(|_| {
+                    Diagnostic::new(SCHEMA, "Function types cannot be field types; describe such data with an interface", open.start, open.end)
+                })?;
                 self.expect(")")?;
                 Ok(inner)
             }
@@ -2220,6 +2222,14 @@ impl<'a> Parser<'a> {
                 }
             }
             self.pos = save;
+        } else if self.tok().kind == TokenKind::Ident && self.peek_is(1, "in") {
+            let t = self.peek(1);
+            return Err(Diagnostic::new(
+                REMOVED,
+                "'for … in' is not part of the language; use for (const k of Object.keys(obj))",
+                t.start,
+                t.end,
+            ));
         } else if self.tok().kind == TokenKind::Ident
             && (self.peek_is(1, "of") || self.peek_is(1, "in"))
         {

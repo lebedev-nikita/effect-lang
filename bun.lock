@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "tse-lang",
+      "name": "effect-lang",
       "devDependencies": {
         "@tse-lang/content-mapper": "workspace:*",
         "@tse-lang/vite-plugin": "workspace:*",

@@ -163,7 +163,7 @@ mod tests {
         assert!(init.contains("\"utf-8\""));
         s.handle(r#"{"jsonrpc":"2.0","id":2,"method":"openProject","params":{"configFileName":"/p/tsconfig.json","projectHandle":"h","compilerOptions":{}}}"#);
         let r = s
-            .handle(r#"{"jsonrpc":"2.0","id":3,"method":"transform","params":{"fileName":"/p/src/a.tse","content":"const a = 1\n","projectHandle":"h"}}"#)
+            .handle(r#"{"jsonrpc":"2.0","id":3,"method":"transform","params":{"fileName":"/p/src/a.effect","content":"const a = 1\n","projectHandle":"h"}}"#)
             .unwrap();
         let v: Value = serde_json::from_str(&r).unwrap();
         assert_eq!(v["result"]["extension"], ".ts");
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn key_base_is_relative_without_extension() {
         assert_eq!(
-            key_base(Path::new("/p"), Path::new("/p/src/users.tse")),
+            key_base(Path::new("/p"), Path::new("/p/src/users.effect")),
             "src/users"
         );
     }

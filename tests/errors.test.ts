@@ -1,7 +1,7 @@
 import { Cause, Effect, Exit } from "effect";
 import { expect, test } from "vite-plus/test";
 
-import * as E from "./fixtures/errors.tse";
+import * as E from "./fixtures/errors.effect";
 
 const run = <A, Er>(e: Effect.Effect<A, Er>) => Effect.runPromise(e);
 const exit = <A, Er>(e: Effect.Effect<A, Er>) => Effect.runPromiseExit(e);
