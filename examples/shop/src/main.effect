@@ -1,0 +1,26 @@
+// Run with `effect-lang src/main.effect tea mug`: checks out the given items, paying by card.
+import { Effect } from "effect"
+import { ShopMemory } from "./memory.effect"
+import { checkout, Payment } from "./shop.effect"
+
+fn main(skus: string[]) {
+  const receipt = try {
+    checkout(skus, Payment.Card({ last4: "4242" }))!
+  } catch (e: .UnknownItem) {
+    return console.log(`there is no "${e.sku}" in the catalog`)
+  } catch .EmptyOrder {
+    return console.log("nothing to sell: every item is out of stock")
+  } catch (e: .Declined) {
+    return console.log(`payment declined: ${e.reason}`)
+  }
+
+  for (const item of receipt.items) {
+    console.log(`${item.name.padEnd(8)} ${item.price}`)
+  }
+  for (const sku of receipt.skipped) {
+    console.log(`${sku.padEnd(8)} out of stock`)
+  }
+  console.log(`${"total".padEnd(8)} ${receipt.total}, paid with ${receipt.paidWith}`)
+}
+
+Effect.runPromise(main(process.argv.slice(2)).pipe(Effect.provide(ShopMemory)))

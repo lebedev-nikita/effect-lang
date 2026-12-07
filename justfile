@@ -67,9 +67,11 @@ vscode: install
 zed:
     cargo build --manifest-path editors/zed/Cargo.toml --target wasm32-wasip2 --release
 
-# Build the example library from .effect files and import it as a consumer would.
+# Build the example library and import it as a consumer would; type-check, test and run the example program.
 example: packages
     cd examples/library && vp run build && vp exec tsc -p tsconfig.check.json && node +check.ts
+    cd examples/shop && vp exec tsc --runExternalCode --pretty false && vp test
+    {{ effect_lang }} examples/shop/src/main.effect tea mug
 
 # Format .effect files in place.
 fmt: packages
@@ -146,11 +148,11 @@ publish: check test grammar-test example pack-test
         echo "packages/$p has another version than $version"; exit 1
       fi
     done
-    if curl -sf "https://registry.npmjs.org/@effect-lang%2fcore/$version" >/dev/null; then
-      echo "$version is already published"; exit 1
     if [ "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" != "$version" ]; then
       echo "the crates have another version than $version"; exit 1
     fi
+    if curl -sf "https://registry.npmjs.org/@effect-lang%2fcore/$version" >/dev/null; then
+      echo "$version is already published"; exit 1
     fi
     # The plugin depends on core, so core goes first.
     for p in core vite-plugin; do

@@ -1,0 +1,73 @@
+// The domain of a small shop: its data, the services it needs, and `checkout`, which uses them.
+export struct Item {
+  sku: string
+  name: string
+  price: number
+}
+
+export enum Payment {
+  Card { last4: string }
+  Cash
+}
+
+export struct Receipt {
+  items: Item[]
+  skipped: string[]
+  total: number
+  paidWith: string
+}
+
+export error UnknownItem { sku: string }
+export error OutOfStock { sku: string }
+export error Declined { reason: string }
+export error EmptyOrder {}
+
+export service Catalog {
+  fn find(sku: string): Item throws UnknownItem
+}
+
+export service Stock {
+  fn reserve(sku: string) throws OutOfStock
+  fn putBack(sku: string)
+}
+
+export service Payments {
+  fn charge(amount: number, payment: Payment) throws Declined
+}
+
+// Sells what is in stock and reports the rest as skipped. A failed payment puts the items back.
+export fn checkout(skus: string[], payment: Payment) {
+  const found = each (const sku of skus) par 4 {
+    Catalog.find(sku)!
+  }
+
+  const skipped: string[] = []
+  const items = each (const item of found) {
+    try {
+      Stock.reserve(item.sku)!
+    } catch .OutOfStock {
+      skipped.push(item.sku)
+      continue
+    }
+    item
+  }
+  if (items.length == 0) {
+    throw new EmptyOrder({})
+  }
+
+  const total = items.reduce((sum, item) => sum + item.price, 0)
+  try {
+    Payments.charge(total, payment)!
+  } catch (e: .Declined) {
+    for (const item of items) {
+      Stock.putBack(item.sku)!
+    }
+    throw e
+  }
+
+  const paidWith = match (payment) {
+    .Card({ last4 }) => `card ending in ${last4}`,
+    .Cash => "cash",
+  }
+  return new Receipt({ items, skipped, total, paidWith })
+}

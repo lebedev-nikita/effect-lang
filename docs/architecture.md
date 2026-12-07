@@ -25,7 +25,9 @@ editors/
   vscode/          language id, TextMate grammar, content mapper registration
   zed/             language definition and the TypeScript 7 language server
   tree-sitter-effect/ the grammar for Zed, extending tree-sitter-typescript
-examples/library/  a library built from `.effect` files
+examples/
+  shop/            a program with services, layers and typed errors, and a test that replaces the layers
+  library/         a library built from `.effect` files
 tests/             fixtures type-checked by `tsc` and run by Vitest
 ```
 

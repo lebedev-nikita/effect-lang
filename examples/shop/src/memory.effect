@@ -1,0 +1,50 @@
+// Implementations of the shop's services that keep their data in memory.
+import { Layer, Ref } from "effect"
+import { Catalog, Declined, Item, OutOfStock, Payments, Stock, UnknownItem } from "./shop.effect"
+
+export layer CatalogMemory(items: Item[]): Catalog {
+  const bySku = new Map(items.map((item) => [item.sku, item]))
+
+  fn find(sku) {
+    const item = bySku.get(sku)
+    if (!item) {
+      throw new UnknownItem({ sku })
+    }
+    return item
+  }
+}
+
+export layer StockMemory(counts: Record<string, number>): Stock {
+  const left = Ref.make(new Map(Object.entries(counts)))!
+
+  fn reserve(sku) {
+    const count = Ref.get(left)!.get(sku) ?? 0
+    if (count == 0) {
+      throw new OutOfStock({ sku })
+    }
+    Ref.update(left, (m) => new Map(m).set(sku, count - 1))!
+  }
+
+  fn putBack(sku) {
+    Ref.update(left, (m) => new Map(m).set(sku, (m.get(sku) ?? 0) + 1))!
+  }
+}
+
+// Accepts cash, and cards up to a limit.
+export layer PaymentsLimit(limit: number): Payments {
+  fn charge(amount, payment) {
+    if (payment is .Card && amount > limit) {
+      throw new Declined({ reason: `over the card limit of ${limit}` })
+    }
+  }
+}
+
+export const ShopMemory = Layer.mergeAll(
+  CatalogMemory([
+    new Item({ sku: "tea", name: "Tea", price: 4 }),
+    new Item({ sku: "mug", name: "Mug", price: 9 }),
+    new Item({ sku: "kettle", name: "Kettle", price: 40 }),
+  ]),
+  StockMemory({ tea: 10, mug: 0, kettle: 2 }),
+  PaymentsLimit(30),
+)
