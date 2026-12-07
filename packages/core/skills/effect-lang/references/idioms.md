@@ -18,7 +18,7 @@ How code written with Effect in TypeScript reads in Effect Lang.
 | `Effect.catchTag("A", f)`, `Effect.catchTags({ A, B })`                                        | `try { x! } catch .A { … } catch (e: .B) { … }`                               |
 | `Effect.mapError`                                                                              | `catch (e: .A) { throw new B({ cause: e }) }`                                 |
 | `Effect.catch(f)`                                                                              | `catch (e) { … }`, which also catches exceptions                              |
-| `Effect.ignore`                                                                                | `try { x! } catch (e) {}`                                                     |
+| `Effect.ignore`                                                                                | `try { x! } catch {}`                                                         |
 | `Effect.tryPromise({ try, catch })`                                                            | `try { await p } catch ({ cause }: .UnknownError) { throw new E({ cause }) }` |
 | `Effect.try({ try, catch })`                                                                   | `try { try f() } catch ({ cause }: .UnknownError) { throw new E({ cause }) }` |
 | `Effect.promise(() => p)`, where a rejection is a defect                                       | The same, `Effect.promise(() => p)!`; `await p` fails with `UnknownError`     |
@@ -86,7 +86,7 @@ it.effect("writes the report", fn () {
   and add `Scope` to the function's type.
 
 Either form is fine where the language's is not shorter: `x.pipe(Effect.orElseSucceed(() => d))!` or
-`try { x! } catch (e) { d }`, `Option.isNone(o)` or `o is .None`. Combinators that do not handle errors, such as
+`try { x! } catch { d }`, `Option.isNone(o)` or `o is .None`. Combinators that do not handle errors, such as
 `Effect.timeout`, `Effect.retry` and `Effect.orDie`, stay in a pipe.
 
 ## Migrating Effect TypeScript
