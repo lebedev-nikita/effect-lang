@@ -30,6 +30,34 @@ module.exports = grammar(TypeScript, {
     [$.asserts, $.type_predicate],
   ]),
 
+  // `is` binds like a relational operator, more tightly than `==`, `|` and `&&`.
+  precedences: ($, previous) => previous.concat([
+    [
+      'member',
+      'template_call',
+      'call',
+      $.update_expression,
+      'unary_void',
+      'binary_exp',
+      'binary_times',
+      'binary_plus',
+      'binary_shift',
+      'binary_compare',
+      'binary_relation',
+      'is',
+      'binary_equality',
+      'bitwise_and',
+      'bitwise_xor',
+      'bitwise_or',
+      'logical_and',
+      'logical_or',
+      'ternary',
+      $.sequence_expression,
+      $.arrow_function,
+    ],
+    ['unary', 'binary', $.await_expression, 'is'],
+  ]),
+
   rules: {
     declaration: ($, previous) => choice(
       previous,
@@ -157,8 +185,20 @@ module.exports = grammar(TypeScript, {
     match_arm: $ => seq(
       field('pattern', $.match_patterns),
       '=>',
-      field('body', choice($.statement_block, $.expression)),
+      field('body', choice($.statement_block, $.expression, $._arm_jump)),
     ),
+
+    // `throw`, `return`, `break` and `continue` as a whole arm, without a semicolon.
+    _arm_jump: $ => choice(
+      alias($.arm_throw, $.throw_statement),
+      alias($.arm_return, $.return_statement),
+      alias('break', $.break_statement),
+      alias('continue', $.continue_statement),
+    ),
+
+    arm_throw: $ => seq('throw', $.expression),
+
+    arm_return: $ => prec.right(seq('return', optional($.expression))),
 
     match_patterns: $ => seq($._match_pattern, repeat(seq('|', $._match_pattern))),
 
@@ -186,12 +226,14 @@ module.exports = grammar(TypeScript, {
       field('arguments', $.arguments),
     ),
 
-    is_expression: $ => prec.left('binary', seq(
+    // Right-associative, so that `|` after a variant continues the list of variants.
+    is_expression: $ => prec.right('is', seq(
       field('left', $.expression),
       'is',
       optional('not'),
       '.',
       field('variant', alias($.identifier, $.variant_name)),
+      repeat(seq('|', '.', field('variant', alias($.identifier, $.variant_name)))),
     )),
 
     try_expression: $ => prec.right(seq(

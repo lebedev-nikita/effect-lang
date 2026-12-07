@@ -228,8 +228,8 @@ fn lookup(id: string) {
   any tagged error, including a library's: `.SchemaError` from `decode`, `.TimeoutError` from `Effect.timeout`,
   `.NoSuchElementError` from `Effect.fromOption`. The tag must be one the `try` block can fail with; `tsc` reports a
   misspelled or impossible tag at the tag.
-- Several tags share an arm: `catch .NotFound | .Timeout { … }`. Such an arm cannot bind the error; write one arm per
-  tag to use it.
+- Several tags share an arm: `catch .NotFound | .Timeout(e) { … }`. Only the last tag binds, and the binding covers
+  all of them: `e` is a `NotFound | Timeout`.
 - `catch e` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
   `Cause.UnknownError` with the exception in `e.cause`.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
@@ -264,13 +264,14 @@ const b = Payment.Cash()
   the tag (`.Card`), binds the value (`.Card(c)`) or destructures it (`.Card({ last4 })`).
 - The short form `.Card(…)` is checked against the type expected where it stands: an annotated `const`, a typed
   parameter or result. Where no type is expected, a misspelled tag shows up only later, so write `Payment.Card(…)`.
-- `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm. Without `_`,
-  a missing case is a `tsc` error at `match`.
-- An arm body is an expression or a block. `throw` and `return` are statements, so they need a block:
-  `.None => { throw new Missing() }`; `panic(…)` is an expression.
-- `x is .Name` and `x is not .Name` test one tag and narrow the type, for enums and errors alike; for several, write
-  `x is .A || x is .B`. After `?.`, `o?.payment is .Cash` is `false` when a link is missing. Compare variants with `is`,
-  never `==`.
+- `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm, and only
+  its last pattern binds, for all of them: `.Card | .Transfer(p) => p._tag`. Without `_`, a missing case is a `tsc`
+  error at `match`.
+- An arm body is an expression, a block, or a bare `throw`, `return`, `break` or `continue`:
+  `.None => throw new Missing()`. `const`, `let` and other statements need a block.
+- `x is .Name`, `x is .A | .B` and `x is not .A | .B` test tags and narrow the type, for enums and errors alike. They
+  test the tag alone; bind fields in a `match` arm. After `?.`, `o?.payment is .Cash` is `false` when a link is
+  missing. Compare variants with `is`, never `==`.
 - Patterns and `is` work on any value with a `_tag`, including Effect's `Option` (`.Some({ value })`, `.None`) and
   `Result` (`.Success({ success })`, `.Failure({ failure })`). Create those with `Option.some(x)`, `Option.none()`,
   `Result.succeed(x)` and `Result.fail(e)`, not with `.Some(…)`: the short form builds a plain object. In effectful code,

@@ -206,9 +206,14 @@ fn statements_where_values_go() {
     use effect_lang_compiler::diagnostics::SYNTAX;
     check("const y = throw", SYNTAX, "throw");
     check(
-        "const f = (s: string) => match (s) {\n  \"a\" => return 0,\n  _ => 1,\n}",
+        "const f = (s: string) => s.length > 0 ? s : return 0",
         SYNTAX,
         "return",
+    );
+    check(
+        "const f = (s: string) => match (s) {\n  \"a\" => const x = 1,\n  _ => 1,\n}",
+        SYNTAX,
+        "const",
     );
     check(
         "const f = (xs: number[]) => each (const x of xs) {\n  { value: x }\n}",
@@ -223,9 +228,19 @@ fn statements_where_values_go() {
 fn messages_for_near_misses() {
     use effect_lang_compiler::diagnostics::SYNTAX;
     check(
-        "enum P { A, B }\nconst f = (p: P) => p is .A | .B",
+        "enum P { A, B }\nconst f = (p: P) => p is .A(a)",
+        MISPLACED,
+        "(a)",
+    );
+    check(
+        "enum P { A { x: number }, B { x: number } }\nconst f = (p: P) => match (p) {\n  .A(a) | .B => 1,\n}",
         SYNTAX,
-        "| .B",
+        "a) |",
+    );
+    check(
+        "error E { x: number }\nerror F { x: number }\nfn f(g: () => Effect.Effect<number, E | F>) {\n  return try { g()! } catch .E(e) | .F { 0 }\n}",
+        SYNTAX,
+        "e) |",
     );
     check(
         "fn f(xs: number[], n: number) {\n  for (const x of xs) par n + 1 { g(x)! }\n}",
@@ -241,6 +256,28 @@ fn messages_for_near_misses() {
         "const f = (m: Map<string, number>) => m.get(\"a\")!",
         MISPLACED,
         "!",
+    );
+}
+
+#[test]
+fn several_patterns_and_jumps_in_arms() {
+    valid(
+        "enum P { A, B, C }\nconst f = (p: P) => p is .A | .B\nconst g = (p: P) => p is not .A | .B | .C",
+    );
+    valid(
+        "enum P { A { x: number }, B { x: number }, C }\nconst f = (p: P) => match (p) {\n  .A | .B(v) => v.x,\n  .C => 0,\n}",
+    );
+    valid(
+        "error E { x: number }\nerror F { x: number }\nfn f(g: () => Effect.Effect<number, E | F>) {\n  return try { g()! } catch .E | .F({ x }) { x }\n}",
+    );
+    valid(
+        "error Missing {}\nfn f(o: Option.Option<number>) {\n  const v = match (o) {\n    .Some({ value }) => value,\n    .None => throw new Missing(),\n  }\n  return v\n}",
+    );
+    valid(
+        "const f = (xs: number[]) => {\n  let n = 0\n  for (const x of xs) {\n    n += match (x) {\n      0 => continue,\n      -1 => break,\n      _ => x,\n    }\n  }\n  return n\n}",
+    );
+    valid(
+        "const f = (s: string) => {\n  match (s) {\n    \"a\" => return,\n    _ => console.log(s),\n  }\n}",
     );
 }
 

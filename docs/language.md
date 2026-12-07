@@ -237,10 +237,10 @@ const items = each (const id of ids) par 8 { Stock.check(id)! }
 
 ### `match`
 
-Arms are separated by commas. An arm body is an expression or a block; a block follows the rules of
-[blocks used as values](#blocks-used-as-values) when the value of the `match` is used. `throw` and `return` are
-statements, so an arm that throws is a block: `.None => { throw new Missing() }`. Patterns are literals, short-form
-[variants](#variants) and `_`; a pattern that an earlier arm already matches is a compile error.
+Arms are separated by commas. An arm body is an expression, a block, or one of `throw`, `return`, `break` and
+`continue`, which leave the `match` without a value. A block follows the rules of
+[blocks used as values](#blocks-used-as-values) when the value of the `match` is used. Patterns are literals,
+short-form [variants](#variants) and `_`; a pattern that an earlier arm already matches is a compile error.
 
 ```ts
 const text = match (status) {
@@ -257,13 +257,19 @@ const label = match (payment) {
   },
   .Cash => "cash",
 }
+
+const value = match (cached) {
+  .Some({ value }) => value,
+  .None => throw new Missing(),            // leaves the function with an error
+}
 ```
 
-Several patterns can share an arm, separated by `|`. Such an arm cannot bind or destructure.
+Several patterns can share an arm, separated by `|`. Only the last of them binds or destructures, and the binding
+covers all of them: its type is the union of the variants.
 
 ```ts
 const kind = match (payment) {
-  .Card | .Transfer => "cashless",
+  .Card | .Transfer(p) => `cashless: ${p._tag}`,
   .Cash => "cash",
 }
 ```
@@ -357,8 +363,8 @@ const user = try { Users.find(id)! }
 
 - A tagged `catch` removes that error from the function's type. Unhandled errors stay in it.
 - A tag must be one that the `try` block can fail with; `tsc` reports a misspelled or impossible tag at the tag.
-- Several tags can share an arm, as in `match`: `catch .NotFound | .Timeout { … }`. Such an arm cannot bind the
-  error.
+- Several tags can share an arm, as in `match`: `catch .NotFound | .Timeout(e) { … }`. The binding after the last
+  tag covers all of them, so `e` is a `NotFound | Timeout`.
 - `catch e` must come last and must name its binding. It also catches exceptions thrown by code written inside the
   `try` block. They arrive as `UnknownError`, with the original exception in `e.cause`. Tagged arms never catch
   exceptions.
@@ -576,14 +582,16 @@ Patterns use the short form without an empty call, so the parentheses show which
 `.Cash` tests for one. A pattern can test the tag alone (`.Card`), bind the whole value (`.Card(c)`) or destructure its
 fields (`.Card({ last4 })`). Patterns appear after `is`, in `match` arms and in `catch`.
 
-`is` and `is not` test one variant, and `tsc` narrows the type afterwards. They work on any tagged value, including
-errors. After optional chaining, `order?.payment is .Cash` is `false` when `order` or `payment` is missing. To test
-several variants, write `p is .Card || p is .Transfer`, or use `match`.
+`is` and `is not` test a variant, or several separated by `|`, and `tsc` narrows the type afterwards. They work on
+any tagged value, including errors. After optional chaining, `order?.payment is .Cash` is `false` when `order` or
+`payment` is missing.
 
 ```ts
 if (p is .Cash) { return "cash" }
 if (p is not .Card) { return `transfer to ${p.iban}` }
 return `card ${p.last4}`
+
+const cashless = (p: Payment) => p is .Card | .Transfer
 ```
 
 Writing `==` or `!=` next to a short-form variant is a compile error. Comparing variants in any other way, such as
@@ -719,6 +727,7 @@ classes and schemas.
 | `layer L: S { … }` | `Layer.effect(S, Effect.gen(…))` |
 | `layer L(a: A): S { … }` | A function that returns `Layer.effect(S, Effect.gen(…))` |
 | `x is .T` | `x._tag === "T"` |
+| `x is .A \| .B` | `$is(x, ["A", "B"])`, a type guard defined in the file |
 | `.T({ a })`, `.T()` | `{ _tag: "T", a }`, `{ _tag: "T" }` |
 | `E.T()` | A constructor function generated for each variant of `E` |
 | `match` | An `if` chain that ends in an `absurd` check |

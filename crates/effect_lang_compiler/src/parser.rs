@@ -1064,24 +1064,18 @@ impl<'a> Parser<'a> {
                 }
                 "is" => {
                     let not = self.eat("not");
-                    let dot = self.expect(".")?;
-                    let name = self.ident()?;
-                    if self.is("|") && self.peek_is(1, ".") && !self.tok().nl {
-                        let bar = self.tok();
-                        return Err(Diagnostic::new(
-                            SYNTAX,
-                            "'is' tests one variant; write 'x is .A || x is .B', or use match",
-                            bar.start,
-                            bar.end,
-                        ));
+                    let mut variants = vec![self.is_variant()?];
+                    while self.is("|") && self.peek_is(1, ".") {
+                        self.bump();
+                        variants.push(self.is_variant()?);
                     }
-                    let span = left.span.to(name);
+                    let span = left.span.to(variants[variants.len() - 1].name);
                     Expr {
                         kind: ExprKind::Is {
                             expr: Box::new(left),
                             kw: op_span,
                             not,
-                            variant: VariantRef { dot, name },
+                            variants,
                         },
                         span,
                     }
@@ -1540,16 +1534,26 @@ impl<'a> Parser<'a> {
                 removed("Async functions are not part of the language; use fn and await")
             }
             "var" => removed("'var' is not part of the language; use const or let"),
-            "throw" | "return" | "break" | "continue" | "const" | "let" | "while" | "do"
-            | "else" | "catch" | "finally" | "defer" => Err(Diagnostic::new(
+            "throw" | "return" | "break" | "continue" => Err(Diagnostic::new(
                 SYNTAX,
                 format!(
                     "'{text}' starts a statement and cannot stand where a value is expected; \
-                     in a match arm, put it in a block: => {{ {text} … }}"
+                     it can be a whole match arm, or the last line of a block"
                 ),
                 span.start,
                 span.end,
             )),
+            "const" | "let" | "while" | "do" | "else" | "catch" | "finally" | "defer" => {
+                Err(Diagnostic::new(
+                    SYNTAX,
+                    format!(
+                        "'{text}' starts a statement and cannot stand where a value is expected; \
+                         in a match arm, put it in a block: => {{ {text} … }}"
+                    ),
+                    span.start,
+                    span.end,
+                ))
+            }
             _ => {
                 self.bump();
                 if self.is("=>") && !self.tok().nl {
@@ -2026,19 +2030,17 @@ impl<'a> Parser<'a> {
                 while p.eat("|").is_some() {
                     pats.push(p.pat()?);
                 }
-                if pats.len() > 1
-                    && pats
-                        .iter()
-                        .any(|x| matches!(x, Pat::Variant { bind: Some(_), .. }))
-                {
-                    return Err(syntax(
-                        "An arm with several patterns cannot bind values",
-                        Span::new(start, p.prev_end()),
-                    ));
-                }
+                p.check_alternatives(&pats)?;
                 p.expect("=>")?;
+                let jump = p.tok().kind == TokenKind::Ident
+                    && matches!(
+                        p.text_of(p.tok()),
+                        "throw" | "return" | "break" | "continue"
+                    );
                 let body = if p.is("{") {
                     ArmBody::Block(p.block()?)
+                } else if jump {
+                    ArmBody::Jump(Box::new(p.with_nl(true, |p| p.stmt())?))
                 } else {
                     ArmBody::Expr(p.with_nl(true, |p| p.expr())?)
                 };
@@ -2112,6 +2114,37 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// A variant after `is`, which tests the tag alone.
+    fn is_variant(&mut self) -> PResult<VariantRef> {
+        let dot = self.expect(".")?;
+        let name = self.ident()?;
+        if self.is("(") && !self.tok().nl {
+            let open = self.tok();
+            return Err(Diagnostic::new(
+                MISPLACED,
+                "'is' tests the tag alone; bind or destructure the value in a match arm",
+                open.start,
+                open.end,
+            ));
+        }
+        Ok(VariantRef { dot, name })
+    }
+
+    /// Checks that only the last of several patterns binds: `.A | .B(e)` binds `e` for both.
+    fn check_alternatives(&self, pats: &[Pat]) -> PResult<()> {
+        let n = pats.len();
+        for p in pats.iter().take(n.saturating_sub(1)) {
+            if let Pat::Variant { bind: Some(b), .. } = p {
+                return Err(syntax(
+                    "Only the last of several patterns binds, and the binding covers all of \
+                     them: .A | .B(x)",
+                    b.span(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn try_node(&mut self) -> PResult<TryNode> {
         let kw = self.expect("try")?;
         let body = self.block()?;
@@ -2139,16 +2172,7 @@ impl<'a> Parser<'a> {
                 while self.eat("|").is_some() {
                     pats.push(self.variant_pat()?);
                 }
-                if pats.len() > 1
-                    && pats
-                        .iter()
-                        .any(|x| matches!(x, Pat::Variant { bind: Some(_), .. }))
-                {
-                    return Err(syntax(
-                        "An arm with several tags cannot bind values",
-                        ckw.to(Span::new(self.prev_end(), self.prev_end())),
-                    ));
-                }
+                self.check_alternatives(&pats)?;
                 CatchKind::Tags(pats)
             } else {
                 CatchKind::All(self.binding_ident()?)
@@ -2329,7 +2353,12 @@ impl<'a> Parser<'a> {
             (TokenKind::Ident, "return") => {
                 let kw = self.bump();
                 let t = self.tok();
-                let arg = if t.nl || t.kind == TokenKind::Eof || self.is("}") || self.is(";") {
+                let arg = if t.nl
+                    || t.kind == TokenKind::Eof
+                    || self.is("}")
+                    || self.is(";")
+                    || self.is(",")
+                {
                     None
                 } else {
                     Some(self.expr()?)

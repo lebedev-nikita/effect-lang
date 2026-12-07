@@ -1,8 +1,9 @@
 # Data: `struct`, `enum`, `error` and `type`
 
 All three declarations are backed by an Effect schema, so they nest in each other and convert to and from JSON.
-Declarations can appear in any order and refer to themselves or each other; such a cycle must stay inside one file,
-because `tsc` rejects a cycle across files.
+Declarations can appear in any order and refer to themselves or each other. Such a cycle must stay inside one file,
+because `tsc` rejects a cycle across files, and must go through a `struct`, `enum` or `error`: a `type` alias cannot
+be part of it.
 
 ```effect
 import { Schema } from "effect"
@@ -42,12 +43,15 @@ Fields are separated by newlines or commas. A field type is one of:
 - a union or an array of field types, such as `"a" | "b"` or `Order[]`;
 - the name of another `struct`, `enum`, `error` or schema-backed `type`.
 
+Fields written on the line of `{` stay there when formatted, while they fit: `error NotFound { id: string }`.
+
 `name?: T` makes a field optional. Functions, `Map` and other library classes are not field types: the compiler
 reports `effect1005`. Describe such data with an `interface`, which has no schema.
 
 ## Constraints with `where`
 
-`where` after a field type adds checks from Effect's `Schema` module, separated by commas. `new` throws when a field
+`where` after a field type adds checks from Effect's `Schema` module, separated by commas. The checks apply to the
+whole field type: `tags: string[] where Schema.isMinLength(1)` requires a non-empty array. `new` throws when a field
 fails one, and `decode` fails with `SchemaError`. Common checks: `Schema.isInt()`, `Schema.isGreaterThanOrEqualTo(n)`,
 `Schema.isLessThanOrEqualTo(n)`, `Schema.isBetween({ minimum, maximum })`, `Schema.isMinLength(n)`,
 `Schema.isMaxLength(n)`, `Schema.isPattern(re)`, and `Schema.makeFilter(f)` for any other rule.
@@ -79,8 +83,9 @@ fn roundTrip(json: unknown) {
 - `new Order({ … })` creates a `struct` or `error` value and checks its fields. Both are classes, so
   `x instanceof Order` works.
 - Every `struct`, `enum`, `error` and schema-backed `type` has `decode(json)` and `encode(value)`, effects that fail
-  with `SchemaError`; handle it with `catch .SchemaError(e)`. In the JSON form, `Date` is an ISO string and `bigint`
-  and `URL` are strings.
+  with `SchemaError`; handle it with `catch .SchemaError(e)`. In the JSON form, `Date` is an ISO string, `bigint`
+  and `URL` are strings, and an optional field that holds `undefined` is `null`; `decode` accepts a missing key or
+  `null` for it.
 - An `error` value is thrown with `throw new Declined({ … })` and caught with `catch .Declined`.
 - Variants are created with a call: `Payment.Cash()`, or `.Cash()` where the type is known. Each variant is a plain
   object with a `_tag`.

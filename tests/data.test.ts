@@ -70,3 +70,13 @@ test("is after optional chaining", () => {
 test("a pattern may rebind the name of the matched value", () => {
   expect(D.evaluate(D.Expr.Neg({ e: D.Expr.Num({ n: 2 }) }))).toBe(-2);
 });
+
+test("several variants after is, and one binding for several patterns", () => {
+  expect(D.cashless(D.Payment.Cash())).toBe(false);
+  expect(D.cashless(D.Payment.Transfer({ iban: "DE1" }))).toBe(true);
+  expect(D.account(D.Payment.Cash())).toBe("none");
+  expect(D.account(D.Payment.Card({ last4: "4242" }))).toBe("4242");
+  expect(D.account(D.Payment.Transfer({ iban: "DE1" }))).toBe("DE1");
+  expect(D.tagOf(D.Payment.Transfer({ iban: "DE1" }))).toBe("Transfer");
+  expect(D.tagOf(D.Payment.Cash())).toBe("Cash");
+});

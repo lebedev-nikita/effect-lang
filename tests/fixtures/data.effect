@@ -85,6 +85,21 @@ export const narrow = (p: Payment) => {
   return `card ${p.last4}`
 }
 
+export const cashless = (p: Payment) => p is .Card | .Transfer
+
+export const account = (p: Payment) => {
+  if (p is not .Card | .Transfer) {
+    return "none"
+  }
+  return p is .Card ? p.last4 : p.iban
+}
+
+// The binding after the last of several patterns covers all of them.
+export const tagOf = (p: Payment) => match (p) {
+  .Card | .Transfer(x) => x._tag,
+  .Cash => "Cash",
+}
+
 // A block arm gives the value of its last line.
 export const short = (p: Payment) => match (p) {
   .Card(c) => {

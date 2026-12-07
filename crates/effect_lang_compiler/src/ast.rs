@@ -96,11 +96,12 @@ pub enum ExprKind {
         op: Span,
         right: Box<Expr>,
     },
+    /// `x is .A`, `x is not .A | .B`.
     Is {
         expr: Box<Expr>,
         kw: Span,
         not: Option<Span>,
-        variant: VariantRef,
+        variants: Vec<VariantRef>,
     },
     TypeOp {
         expr: Box<Expr>,
@@ -379,6 +380,19 @@ impl Pat {
 pub enum ArmBody {
     Expr(Expr),
     Block(Block),
+    /// `throw`, `return`, `break` or `continue` without braces.
+    Jump(Box<Stmt>),
+}
+
+impl ArmBody {
+    /// The statements of a block, or the jump as a list of one.
+    pub fn stmts(&self) -> Option<&[Stmt]> {
+        match self {
+            ArmBody::Expr(_) => None,
+            ArmBody::Block(b) => Some(&b.stmts),
+            ArmBody::Jump(s) => Some(std::slice::from_ref(s.as_ref())),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

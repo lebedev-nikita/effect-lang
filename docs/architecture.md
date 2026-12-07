@@ -79,6 +79,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 - **Line breaks follow the newline rules.** The printer breaks only after an operator or an opening bracket, or before
   `?`, `:` or a `.` that is not followed by an uppercase letter. A member such as `.Inner` stays at the end of a line,
   where a line start would make it a variant.
+- **Fields follow Prettier's rule for objects.** The fields of a `struct`, `error` or variant written on the line of
+  `{` stay on one line while they fit; written with a line break after `{`, they stay one per line. A field with a
+  `where` list before another field always breaks the declaration, because the commas would run together.
 - **Parentheses are kept as written.** The printer adds them only where Prettier does, around a broken `return` value
   and around a conditional body of an arrow function.
 - **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement

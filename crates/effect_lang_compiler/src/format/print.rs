@@ -649,6 +649,7 @@ impl<'a> Printer<'a> {
             let body = match &a.body {
                 ArmBody::Block(b) => cat![" ", self.block(b)],
                 ArmBody::Expr(e) => self.arrow_body(e),
+                ArmBody::Jump(j) => cat![" ", self.stmt_inner(j)],
             };
             items.push((a.span, cat![join(Doc::from(" | "), pats), " =>", body]));
         }
@@ -780,14 +781,35 @@ impl<'a> Printer<'a> {
         cat![head, self.fields_block(&d.fields, Span::new(open, close))]
     }
 
+    /// Fields on one line with commas, or one per line. As with objects in Prettier, fields
+    /// written with a line break after `{` stay one per line.
     fn fields_block(&mut self, fields: &[Field], inner: Span) -> Doc {
         if fields.is_empty() {
             return self.empty_braces(inner);
         }
+        let first = self
+            .comments
+            .iter()
+            .filter(|c| c.start >= inner.start && c.end <= fields[0].span.start)
+            .map(|c| c.start)
+            .next()
+            .unwrap_or(fields[0].span.start);
+        // On one line, the commas of a `where` list would run into the next field.
+        let checks_inside = fields[..fields.len() - 1]
+            .iter()
+            .any(|f| !f.checks.is_empty());
+        let preserve = checks_inside || self.newline_between(inner.start, first);
         let items = fields.iter().map(|f| (f.span, self.field(f))).collect();
         let (items, dangling) = self.attach(items, inner);
-        let body = self.join_lines(items, dangling);
-        cat!["{", indent(cat![hardline(), body]), hardline(), "}"]
+        if preserve {
+            let body = self.join_lines(items, dangling);
+            return cat!["{", indent(cat![hardline(), body]), hardline(), "}"];
+        }
+        let mut body = self.join_sep(items, if_break(NIL, Doc::from(",")), line());
+        for d in dangling {
+            body = cat![body, hardline(), d];
+        }
+        group(cat!["{", indent(cat![line(), body]), line(), "}"])
     }
 
     fn field(&mut self, f: &Field) -> Doc {
@@ -826,7 +848,7 @@ impl<'a> Printer<'a> {
                 d = cat![
                     d,
                     " ",
-                    self.variant_fields(&v.fields, Span::new(vopen, vclose))
+                    self.fields_block(&v.fields, Span::new(vopen, vclose))
                 ];
             }
             items.push((v.span, d));
@@ -834,20 +856,6 @@ impl<'a> Printer<'a> {
         let (items, dangling) = self.attach(items, inner);
         let body = self.join_lines(items, dangling);
         cat![head, "{", indent(cat![hardline(), body]), hardline(), "}"]
-    }
-
-    /// The fields of a variant: on one line with commas, or one per line.
-    fn variant_fields(&mut self, fields: &[Field], inner: Span) -> Doc {
-        if fields.is_empty() {
-            return self.empty_braces(inner);
-        }
-        let items = fields.iter().map(|f| (f.span, self.field(f))).collect();
-        let (items, dangling) = self.attach(items, inner);
-        let mut body = self.join_sep(items, if_break(NIL, Doc::from(",")), line());
-        for d in dangling {
-            body = cat![body, hardline(), d];
-        }
-        group(cat!["{", indent(cat![line(), body]), line(), "}"])
     }
 
     fn type_alias(&mut self, a: &TypeAlias) -> Doc {
@@ -1183,11 +1191,15 @@ impl<'a> Printer<'a> {
                 self.assignment(l, &op, right)
             }
             ExprKind::Is {
-                expr, not, variant, ..
+                expr,
+                not,
+                variants,
+                ..
             } => {
                 let x = self.expr(expr);
                 let kw = if not.is_some() { " is not ." } else { " is ." };
-                cat![x, kw, self.src_doc(variant.name)]
+                let names: Vec<Doc> = variants.iter().map(|v| self.src_doc(v.name)).collect();
+                cat![x, kw, join(Doc::from(" | ."), names)]
             }
             ExprKind::TypeOp { expr, kw, ty } => {
                 let x = self.expr(expr);

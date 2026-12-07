@@ -30,6 +30,7 @@ struct Used {
     run: bool,
     tag: bool,
     drop: bool,
+    is: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -556,6 +557,11 @@ impl<'a> Lowerer<'a> {
             c.push_text(
                 "type $Tag<E> = E extends { readonly _tag: infer K extends string } ? K : never\n",
             );
+        }
+        if self.used.is {
+            // `x is .A | .B`: a type predicate narrows `x` as `x._tag === "A"` would, evaluates `x`
+            // once, and rejects a tag that `x` cannot have at the tag.
+            c.push_text("const $is = <T extends { readonly _tag: string } | null | undefined, const K extends NonNullable<T>[\"_tag\"]>(x: T, tags: readonly K[]): x is Extract<T, { readonly _tag: K }> => x != null && (tags as readonly string[]).includes(x._tag)\n");
         }
         if self.used.read {
             // Assignments inside a nested generator are invisible to definite assignment and
@@ -1408,7 +1414,8 @@ impl<'a> Lowerer<'a> {
             }
             let inner = self.deeper();
             let saved = std::mem::replace(&mut self.indent, inner.clone());
-            if let Some(Pat::Variant { bind: Some(b), .. }) = arm.pats.first() {
+            // Only the last of several patterns binds, for all of them.
+            if let Some(Pat::Variant { bind: Some(b), .. }) = arm.pats.last() {
                 c.push_text(format!("\n{inner}const "));
                 c.push(Code::src(b.span()));
                 c.push_text(format!(" = {subject_text}"));
@@ -1436,6 +1443,12 @@ impl<'a> Lowerer<'a> {
                     &b.stmts,
                     b.span.start + 1,
                     b.span.end - 1,
+                    arm_target.clone(),
+                ),
+                ArmBody::Jump(j) => self.stmt_list(
+                    std::slice::from_ref(j.as_ref()),
+                    j.span.start,
+                    j.span.end,
                     arm_target.clone(),
                 ),
             };
@@ -1975,7 +1988,7 @@ impl<'a> Lowerer<'a> {
                         }
                     }
                     handler.push_text(") {");
-                    if let Some(Pat::Variant { bind: Some(b), .. }) = pats.first() {
+                    if let Some(Pat::Variant { bind: Some(b), .. }) = pats.last() {
                         handler.push_text(format!("\n{inner}  const "));
                         handler.push(Code::src(b.span()));
                         handler.push_text(" = $e;");
@@ -2384,8 +2397,34 @@ impl<'a> Lowerer<'a> {
                 expr,
                 kw,
                 not,
-                variant,
+                variants,
+            } if variants.len() > 1 => {
+                self.used.is = true;
+                let x = self.expr(expr);
+                let op_span = match not {
+                    Some(n) => kw.to(*n),
+                    None => *kw,
+                };
+                let mut c = Code::new();
+                c.push_atom(if not.is_some() { "!$is(" } else { "$is(" }, op_span);
+                c.push(x);
+                c.push_text(", [");
+                for (i, v) in variants.iter().enumerate() {
+                    if i > 0 {
+                        c.push_text(", ");
+                    }
+                    c.push_atom(format!("\"{}\"", self.t(v.name)), v.name);
+                }
+                c.push_text("])");
+                c
+            }
+            ExprKind::Is {
+                expr,
+                kw,
+                not,
+                variants,
             } => {
+                let variant = &variants[0];
                 let x = self.expr(expr);
                 let needs_parens = !matches!(
                     expr.kind,
@@ -3470,9 +3509,11 @@ fn tail_completes(stmts: &[Stmt]) -> bool {
         StmtKind::Block(b) => tail_completes(&b.stmts),
         StmtKind::Try(t) => !passes_returns(try_escapes(t)),
         StmtKind::Scope { body, .. } => !passes_returns(escapes_block(body)),
-        StmtKind::Match(m) => m.arms.iter().any(|a| match &a.body {
-            ArmBody::Expr(e) => !matches!(e.kind, ExprKind::Panic { .. }),
-            ArmBody::Block(b) => tail_completes(&b.stmts),
+        StmtKind::Match(m) => m.arms.iter().any(|a| match a.body.stmts() {
+            None => {
+                !matches!(&a.body, ArmBody::Expr(e) if matches!(e.kind, ExprKind::Panic { .. }))
+            }
+            Some(stmts) => tail_completes(stmts),
         }),
         _ => true,
     }
@@ -3675,7 +3716,7 @@ impl Assigned<'_> {
             self.pats(&a.pats);
             match &a.body {
                 ArmBody::Expr(e) => self.expr(e),
-                ArmBody::Block(b) => self.stmts(&b.stmts),
+                body => self.stmts(body.stmts().unwrap_or_default()),
             }
         }
     }
@@ -3711,7 +3752,7 @@ impl Assigned<'_> {
                         self.pats(&a.pats);
                         match &a.body {
                             ArmBody::Expr(e) => self.expr(e),
-                            ArmBody::Block(b) => self.stmts(&b.stmts),
+                            body => self.stmts(body.stmts().unwrap_or_default()),
                         }
                     }
                 }
@@ -3783,7 +3824,11 @@ fn escapes_stmt(s: &Stmt, loops: u32, any_jump: bool) -> Escapes {
             for a in &m.arms {
                 match &a.body {
                     ArmBody::Expr(x) => e.merge(escapes_expr(x, loops, any_jump)),
-                    ArmBody::Block(b) => e.merge(escapes_stmts(&b.stmts, loops, any_jump)),
+                    body => e.merge(escapes_stmts(
+                        body.stmts().unwrap_or_default(),
+                        loops,
+                        any_jump,
+                    )),
                 }
             }
         }
@@ -3812,8 +3857,8 @@ fn escapes_expr(x: &Expr, loops: u32, any_jump: bool) -> Escapes {
     walk_expr(x, &mut |node| match &node.kind {
         ExprKind::Match(m) => {
             for a in &m.arms {
-                if let ArmBody::Block(b) = &a.body {
-                    e.merge(escapes_stmts(&b.stmts, loops, any_jump));
+                if let Some(stmts) = a.body.stmts() {
+                    e.merge(escapes_stmts(stmts, loops, any_jump));
                 }
             }
         }

@@ -210,3 +210,26 @@ export fn keyBeforeValue(log: string[], k: number) {
   }
   return o
 }
+
+// `break`, `continue` and `return` can be a whole match arm.
+export const sumUntilZero = (xs: number[]) => {
+  let total = 0
+  for (const x of xs) {
+    total += match (x) {
+      0 => break,
+      -1 => continue,
+      _ => x,
+    }
+  }
+  return total
+}
+
+export fn firstLong(words: string[]) {
+  for (const w of words) {
+    match (w.length > 3) {
+      true => return w,
+      false => continue,
+    }
+  }
+  return "none"
+}

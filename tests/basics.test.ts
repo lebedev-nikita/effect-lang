@@ -98,3 +98,9 @@ test("an assignment evaluates its target before a value that needs statements", 
   expect(await Effect.runPromise(B.keyBeforeValue(log, 1))).toEqual({ key: "value" });
   expect(log).toEqual(["key", "value"]);
 });
+
+test("jumps as match arms", async () => {
+  expect(B.sumUntilZero([1, -1, 2, 0, 5])).toBe(3);
+  expect(await Effect.runPromise(B.firstLong(["a", "abcd", "xyzzy"]))).toBe("abcd");
+  expect(await Effect.runPromise(B.firstLong(["a"]))).toBe("none");
+});

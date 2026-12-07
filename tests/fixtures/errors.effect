@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 
 export error NotFound {
   id: string
@@ -57,6 +57,26 @@ export fn either(id: string) {
   } catch .NotFound | .Timeout {
     "soft failure"
   }
+}
+
+// The binding after the last of several tags covers all of them.
+export fn failure(id: string) {
+  return try {
+    find(id)!
+  } catch .NotFound | .Timeout(e) {
+    e._tag
+  } catch .Banned({ reason }) {
+    reason
+  }
+}
+
+// `throw` can be a whole match arm.
+export fn required(o: Option.Option<string>) {
+  const v = match (o) {
+    .Some({ value }) => value,
+    .None => throw new NotFound({ id: "none" }),
+  }
+  return v.toUpperCase()
 }
 
 // A statement `try` has no value; its blocks assign a variable declared before it.

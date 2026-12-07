@@ -1,4 +1,4 @@
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { expect, test } from "vite-plus/test";
 
 import * as E from "./fixtures/errors.effect";
@@ -64,4 +64,13 @@ test("await, await.signal and interruption", async () => {
   const timedOut = await exit(E.withTimeout());
   expect(Exit.isFailure(timedOut)).toBe(true);
   expect(await run(E.deadline("1"))).toBe("user 1");
+});
+
+test("one binding for several tags, and throw as a match arm", async () => {
+  expect(await run(E.failure("missing"))).toBe("NotFound");
+  expect(await run(E.failure("slow"))).toBe("Timeout");
+  expect(await run(E.failure("banned"))).toBe("spam");
+  expect(await run(E.required(Option.some("a")))).toBe("A");
+  const missing = await exit(E.required(Option.none()));
+  expect(Exit.isFailure(missing) && Cause.squash(missing.cause)).toBeInstanceOf(E.NotFound);
 });

@@ -20,6 +20,8 @@
 | `TS1360: Type '"NotFoud"' does not satisfy the expected type '"NotFound"'` | at a `catch` tag | The tag is misspelled, or the `try` block cannot fail with it (`'never'`: it cannot fail at all). |
 | `TS2367: This comparison appears to be unintentional because the types '"Csh"' and '"Cash"' have no overlap` | at a `match` pattern | The pattern names a variant or literal that the value cannot have. |
 | `TS2322: Type '"Cahs"' is not assignable to type '"Card" \| "Cash"'` | at a short variant | The variant name is misspelled. |
+| `TS2820: Type '"Csh"' is not assignable to type '"Card" \| "Cash"'. Did you mean '"Cash"'?` | at a variant after `is` with `\|` | The value cannot have that tag. |
+| `TS2339: Property 'id' does not exist on type 'NotFound \| Timeout'` | at a field of a binding shared by several tags | The binding covers every tag of the arm; use only what all of them have, or give the tags arms of their own. |
 | `TS7022: 'f' implicitly has type 'any' …`, with `TS7024` at `fn` | at a recursive `fn` | Give the `fn` the full signature: `: A throws E uses R`, with `never` for none. |
 | `TS2339: Property 'extra' does not exist on type …` | at a layer method's `fn` | The service has no such method; a helper is `const helper = fn (…) { … }`. |
 | `TS2322: Type '() => Effect<number, never, Log>' is not assignable to type '() => Effect<number, never, never>'` | at a layer method | The method uses a service its signature does not list. Get the service in the layer body (`const log = Log!`). |
@@ -59,6 +61,7 @@ Knowing the output helps to read an error that mentions it.
 | `service S { … }` | `Context.Service` with a static method per service method |
 | `layer L: S { … }` | `Layer.effect(S, Effect.gen(…))` ending in `return S.of({ …methods })` |
 | `x is .T`, `.T({ a })` | `x._tag === "T"`, `{ _tag: "T", a }` |
+| `x is .A \| .B` | `$is(x, ["A", "B"])`, a type guard defined in the file |
 | `match` | An `if` chain that ends in `Function.absurd(x)` |
 
 Generated names start with `$`, such as `$Effect` or `$1`; they belong to the compiler.

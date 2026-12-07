@@ -315,6 +315,52 @@ fn variants_and_newline_rules() {
 }
 
 #[test]
+fn fields_follow_the_object_rule() {
+    // Fields written on the line of `{` stay there while they fit, as an object does in Prettier.
+    assert_eq!(
+        fmt("error NotFound { id: string }\nstruct P {x: number,y: number}"),
+        "error NotFound { id: string }\nstruct P { x: number, y: number }\n"
+    );
+    assert_eq!(
+        fmt("struct P {\n  x: number, y: number }"),
+        "struct P {\n  x: number\n  y: number\n}\n"
+    );
+    assert_eq!(
+        fmt("enum S {\n  A { x: number }\n  B {\n    y: number\n  }\n}"),
+        "enum S {\n  A { x: number }\n  B {\n    y: number\n  }\n}\n"
+    );
+    let narrow = FormatOptions {
+        print_width: 30,
+        ..FormatOptions::default()
+    };
+    assert_eq!(
+        fmt_with("struct Person { first: string, last: string }", narrow),
+        "struct Person {\n  first: string\n  last: string\n}\n"
+    );
+    // A `where` list on one line would run into the next field.
+    assert_eq!(
+        fmt("struct U { name: string where Schema.isMinLength(1), age: number }"),
+        "struct U {\n  name: string where Schema.isMinLength(1)\n  age: number\n}\n"
+    );
+}
+
+#[test]
+fn arms_and_alternatives() {
+    assert_eq!(
+        fmt("const f = (o: O) => match (o) { .Some(s) => s.value, .None => throw new Missing() }"),
+        "const f = (o: O) => match (o) {\n  .Some(s) => s.value,\n  .None => throw new Missing(),\n}\n"
+    );
+    assert_eq!(
+        fmt("const f = (p: P) => p is not .A|.B"),
+        "const f = (p: P) => p is not .A | .B\n"
+    );
+    assert_eq!(
+        fmt("const f = (x: number) => { match (x) { 0 => return, _ => g(x) } }"),
+        "const f = (x: number) => {\n  match (x) {\n    0 => return,\n    _ => g(x),\n  }\n}\n"
+    );
+}
+
+#[test]
 fn options() {
     let src = "import {a} from 'x'\nconst s = \"it's\"\nf(aaaaaaaaaa, bbbbbbbbbb)\n";
     let out = fmt_with(
@@ -471,6 +517,25 @@ layer StoreMemory: Store {
   const map = new Map<string, string>()
   fn get(key) { return map.get(key) ?? panic("missing") }
   fn set(key, value) { map.set(key, value) }
+}
+
+error Gone { id: string }
+struct Pair { left: number, right: number }
+enum Shape { Dot, Line { length: number }, Box {
+  w: number
+  h: number
+} }
+const area = (s: Shape) => match (s) {
+  .Dot => 0,
+  .Line | .Box(b) => b._tag.length, // several patterns, one binding
+}
+const flat = (s: Shape) => s is .Dot | .Line && s is not .Box
+fn sizes(xs: Shape[]) {
+  for (const s of xs) {
+    const n = match (s) { .Dot => continue, .Line(l) => l.length, .Box => break }
+    if (n == 0) { return }
+  }
+  return try { find()! } catch .Gone | .Missing({ id }) { id }
 }
 
 export default chains

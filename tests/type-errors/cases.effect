@@ -111,3 +111,16 @@ fn recursive(n: number) {
 fn fullSignature(): string throws never uses never {
   return 1
 }
+
+const misspelledAlternative = (p: Payment) => p is .Card | .Csh
+
+fn sharedBinding(slow: boolean) {
+  return try {
+    if (slow) {
+      throw new Timeout({})
+    }
+    Users.find("1")!
+  } catch .NotFound | .Timeout(e) {
+    e.id
+  }
+}

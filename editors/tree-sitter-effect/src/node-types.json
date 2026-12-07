@@ -3586,7 +3586,7 @@
         ]
       },
       "variant": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
           {
@@ -3806,11 +3806,27 @@
         "required": true,
         "types": [
           {
+            "type": "break_statement",
+            "named": true
+          },
+          {
+            "type": "continue_statement",
+            "named": true
+          },
+          {
             "type": "expression",
             "named": true
           },
           {
+            "type": "return_statement",
+            "named": true
+          },
+          {
             "type": "statement_block",
+            "named": true
+          },
+          {
+            "type": "throw_statement",
             "named": true
           }
         ]
