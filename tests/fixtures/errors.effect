@@ -187,3 +187,34 @@ export fn deadline(id: string) {
   }
   return user
 }
+
+// `panic` in a plain function is a defect too: no `catch` handles it.
+export const positive = (n: number) => (n > 0 ? n : panic("not positive"))
+
+export fn positiveOrZero(n: number) {
+  return try {
+    positive(n)
+  } catch e {
+    0
+  }
+}
+
+export fn positiveMarked(n: number) {
+  const value = try positive(n)
+  return value
+}
+
+export const positiveOrNull = (n: number) => {
+  try {
+    return positive(n)
+  } catch e {
+    return null
+  }
+}
+
+const later = (n: number): Promise<number> =>
+  n > 0 ? Promise.resolve(n) : panic(new RangeError("not positive"))
+
+export fn positiveLater(n: number) {
+  return await later(n)
+}

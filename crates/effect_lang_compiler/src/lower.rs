@@ -31,6 +31,9 @@ struct Used {
     tag: bool,
     drop: bool,
     is: bool,
+    panic: bool,
+    rethrow: bool,
+    unpanic: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -562,6 +565,36 @@ impl<'a> Lowerer<'a> {
             // `x is .A | .B`: a type predicate narrows `x` as `x._tag === "A"` would, evaluates `x`
             // once, and rejects a tag that `x` cannot have at the tag.
             c.push_text("const $is = <T extends { readonly _tag: string } | null | undefined, const K extends NonNullable<T>[\"_tag\"]>(x: T, tags: readonly K[]): x is Extract<T, { readonly _tag: K }> => x != null && (tags as readonly string[]).includes(x._tag)\n");
+        }
+        if self.used.panic || self.used.rethrow || self.used.unpanic {
+            // `panic` in a plain function throws an exception marked as a defect, which `catch e`,
+            // a plain `catch`, `try call()` and `await` pass on instead of handling.
+            c.push_text("const $panicKey = globalThis.Symbol.for(\"effect-lang/panic\")\n");
+        }
+        if self.used.panic {
+            c.push_text(concat!(
+                "const $panic: (defect: unknown) => never = (defect) => {\n",
+                "  let e = defect\n",
+                "  if (!(defect instanceof globalThis.Error && globalThis.Object.isExtensible(defect))) {\n",
+                "    let message = \"panic\"\n",
+                "    try { message = globalThis.String(defect) } catch {}\n",
+                "    e = new globalThis.Error(message, { cause: defect })\n",
+                "  }\n",
+                "  globalThis.Object.defineProperty(e, $panicKey, { value: true })\n",
+                "  throw e\n",
+                "}\n",
+            ));
+        }
+        if self.used.rethrow || self.used.unpanic {
+            c.push_text("const $isPanic = (e: unknown): boolean => typeof e === \"object\" && e !== null && $panicKey in e\n");
+        }
+        if self.used.rethrow {
+            c.push_text(
+                "const $rethrow = (e: unknown): void => { if ($isPanic(e)) { throw e } }\n",
+            );
+        }
+        if self.used.unpanic {
+            c.push_text("const $unpanic = <A,>(effect: $Effect.Effect<A, $Cause.UnknownError>): $Effect.Effect<A, $Cause.UnknownError> => effect.pipe($Effect.catch((e) => $isPanic(e.cause) ? $Effect.die(e.cause) : $Effect.fail(e)))\n");
         }
         if self.used.read {
             // Assignments inside a nested generator are invisible to definite assignment and
@@ -1921,12 +1954,13 @@ impl<'a> Lowerer<'a> {
             .any(|c| matches!(c.kind, CatchKind::All(_)));
         let (prefix, suffix) = if catch_all {
             self.used.cause = true;
+            self.used.rethrow = true;
             let fail = self.effect("fail");
             let nl = self.nl();
             (
                 Code::text(format!("{nl}  try {{")),
                 Code::text(format!(
-                    "{nl}  }} catch ($x) {{{nl}    return yield* {fail}(new $Cause.UnknownError($x)){nl}  }}{nl}"
+                    "{nl}  }} catch ($x) {{{nl}    $rethrow($x){nl}    return yield* {fail}(new $Cause.UnknownError($x)){nl}  }}{nl}"
                 )),
             )
         } else {
@@ -2034,12 +2068,16 @@ impl<'a> Lowerer<'a> {
         for ct in &t.catches {
             match &ct.kind {
                 CatchKind::All(name) => {
+                    // A panic passes through: it is a defect, not an error to handle.
+                    self.used.rethrow = true;
+                    let n = self.t(*name).to_string();
                     c.push_text(" ");
                     c.push_src(ct.kw);
                     c.push_text(" (");
                     c.push_src(*name);
-                    c.push_text(") ");
+                    c.push_text(format!(") {{ $rethrow({n}); "));
                     c.push(self.block(&ct.body, bt.clone()));
+                    c.push_text(" }");
                 }
                 CatchKind::Tags(_) => {
                     self.err(MISPLACED, "Tagged 'catch' handles typed errors and is only allowed in fn and layer bodies", ct.span);
@@ -2500,9 +2538,10 @@ impl<'a> Lowerer<'a> {
                     c.push(inner);
                     c.push_text("))");
                 } else {
-                    c.push_atom("(() => { throw ", *kw);
+                    self.used.panic = true;
+                    c.push_atom("$panic(", *kw);
                     c.push(inner);
-                    c.push_text(" })()");
+                    c.push_text(")");
                 }
                 c
             }
@@ -2670,9 +2709,11 @@ impl<'a> Lowerer<'a> {
         } else {
             "() => "
         };
-        c.push_atom(format!("{try_promise}({arrow}"), kw);
+        self.used.unpanic = true;
+        self.used.cause = true;
+        c.push_atom(format!("$unpanic({try_promise}({arrow}"), kw);
         c.push(inner);
-        c.push_text(")");
+        c.push_text("))");
         c
     }
 
@@ -2683,9 +2724,11 @@ impl<'a> Lowerer<'a> {
         self.in_marker = saved;
         let try_fn = self.effect("try");
         let mut c = Code::new();
-        c.push_atom(format!("{try_fn}(() => "), kw);
+        self.used.unpanic = true;
+        self.used.cause = true;
+        c.push_atom(format!("$unpanic({try_fn}(() => "), kw);
         c.push(inner);
-        c.push_text(")");
+        c.push_text("))");
         c
     }
 

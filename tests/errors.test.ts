@@ -74,3 +74,16 @@ test("one binding for several tags, and throw as a match arm", async () => {
   const missing = await exit(E.required(Option.none()));
   expect(Exit.isFailure(missing) && Cause.squash(missing.cause)).toBeInstanceOf(E.NotFound);
 });
+
+test("panic in a plain function is a defect that no catch handles", async () => {
+  expect(await run(E.positiveOrZero(2))).toBe(2);
+  const caught = await exit(E.positiveOrZero(-1));
+  expect(Exit.isFailure(caught) && Cause.hasDies(caught.cause)).toBe(true);
+  const marked = await exit(E.positiveMarked(-1));
+  expect(Exit.isFailure(marked) && Cause.hasDies(marked.cause)).toBe(true);
+  expect(() => E.positiveOrNull(-1)).toThrow("not positive");
+  expect(E.positiveOrNull(3)).toBe(3);
+  const later = await exit(E.positiveLater(-1));
+  expect(Exit.isFailure(later) && Cause.squash(later.cause)).toBeInstanceOf(RangeError);
+  expect(await run(E.positiveLater(4))).toBe(4);
+});

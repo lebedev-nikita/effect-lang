@@ -336,8 +336,13 @@ fn depth(t: Tree): number throws never uses never {
 ### `throw` and `panic`
 
 `throw` fails with a typed error that appears in the function's type. `panic(value)` stops with a defect that appears in
-no type and is not caught by `catch`. In a plain function, including an arrow function inside an `fn`, `throw` and
-`panic` throw a JavaScript exception; a `catch e` around the code that calls it catches that exception.
+no type and is not caught by `catch`.
+
+In a plain function, including an arrow function inside an `fn`, `throw` throws a JavaScript exception, which a
+`catch e` around the code that calls it catches. `panic` stays a defect there too: it throws an exception that
+`catch e`, a `catch` in a plain function, `try call()` and `await` pass on, so the effect that called the function
+dies. Called from TypeScript, such a function throws the value when it is an `Error`, and otherwise an `Error` with
+the value as its message and `cause`.
 
 ```ts
 if (rows.length == 0) { throw new NotFound({ id }) }
@@ -366,7 +371,8 @@ const user = try { Users.find(id)! }
 - Several tags can share an arm, as in `match`: `catch .NotFound | .Timeout(e) { … }`. The binding after the last
   tag covers all of them, so `e` is a `NotFound | Timeout`.
 - `catch e` must come last and must name its binding. It also catches exceptions thrown by code written inside the
-  `try` block. They arrive as `UnknownError`, with the original exception in `e.cause`. Tagged arms never catch
+  `try` block, except a [`panic`](#throw-and-panic). They arrive as `UnknownError`, with the original exception in
+  `e.cause`. Tagged arms never catch
   exceptions.
 - `return` inside either block leaves the function.
 
@@ -705,7 +711,7 @@ classes and schemas.
 | `await p` | `yield* Effect.tryPromise((signal) => p)` |
 | `try call()` | `yield* Effect.try(() => call())` |
 | `throw e` | `return yield* Effect.fail(e)` |
-| `panic(x)` | `yield* Effect.die(x)` |
+| `panic(x)` | `yield* Effect.die(x)`; in a plain function, `$panic(x)`, which throws a marked exception |
 | `try { … } catch .A { … } catch e { … }` | A nested `Effect.gen` piped through `Effect.catchTags` and `Effect.catch` |
 | `defer s` | `Effect.scopedWith` around the enclosing block and `Scope.addFinalizer` |
 | `const x = a release r` | `yield* Effect.acquireRelease(a, (x) => Effect.orDie(r))` |

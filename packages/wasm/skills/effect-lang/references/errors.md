@@ -49,7 +49,7 @@ Knowing the output helps to read an error that mentions it.
 | `await p` | `yield* Effect.tryPromise((signal) => p)` |
 | `try call()` | `yield* Effect.try(() => call())` |
 | `throw e` | `return yield* Effect.fail(e)` |
-| `panic(x)` | `yield* Effect.die(x)` |
+| `panic(x)` | `yield* Effect.die(x)`; in a plain function `$panic(x)`, an exception that every `catch` passes on |
 | `try { … } catch .A { … }` | A nested `Effect.gen` piped through `Effect.catch` with `Predicate.isTagged` |
 | `defer s` | `Effect.scopedWith` around the enclosing block, and `Scope.addFinalizer` |
 | `const x = a release r` | `yield* Effect.acquireRelease(a, (x) => Effect.orDie(r))` |

@@ -125,7 +125,8 @@ fn loadName(id: string) {
   cancellation signal: `await fetch(url, { signal: await.signal })`.
 - **`throw x`** fails with a typed error that appears in the function's type. **`panic(x)`** stops with a defect,
   which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`. Inside a plain arrow
-  function, even one in an `fn`, both throw a JavaScript exception instead.
+  function, even one in an `fn`, `throw` throws a JavaScript exception, which `catch e` catches; `panic` stays a
+  defect there too.
 - **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
   and inferred when omitted; each part written is checked against the body. A declared result type is checked at
   every `return`. `throws never` and `uses never` declare none.
@@ -231,7 +232,7 @@ fn lookup(id: string) {
 - Several tags share an arm: `catch .NotFound | .Timeout(e) { … }`. Only the last tag binds, and the binding covers
   all of them: `e` is a `NotFound | Timeout`.
 - `catch e` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
-  `Cause.UnknownError` with the exception in `e.cause`.
+  `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
 
 ## `match`, variants and `is`
