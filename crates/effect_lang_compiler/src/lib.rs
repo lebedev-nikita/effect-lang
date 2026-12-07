@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod format;
 pub mod lower;
 pub mod parser;
+pub mod project;
 pub mod scanner;
 
 pub use code::{Kind, Mapping};
@@ -16,8 +17,7 @@ pub use diagnostics::Diagnostic;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
-    /// Prefix of service keys and schema identifiers, usually the module path without its
-    /// extension, relative to the project root.
+    /// Prefix of service keys and schema identifiers: [`project::key_base`] of the file.
     pub key_base: String,
 }
 

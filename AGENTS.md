@@ -6,12 +6,12 @@ everything that CI runs except `just check`.
 
 - All language logic lives in `crates/effect_lang_compiler`. The npm packages and editor extensions only adapt it; keep them
   thin.
-- A change to the language changes `docs/language.md` and the agent skill in `packages/wasm/skills/effect-lang` in the
+- A change to the language changes `docs/language.md` and the agent skill in `packages/core/skills/effect-lang` in the
   same commit. The skill's `effect` code blocks must compile without diagnostics; `cargo test` checks them.
 - Every construct needs a fixture in `tests/fixtures` that type-checks through the content mapper and runs in
   `tests/*.test.ts`. Deliberate type errors go in `tests/type-errors` with their expected line and column.
 - After changing `crates/`, run `just wasm`: the content mapper and the Vite plugin load the compiler from
-  `packages/wasm/dist`.
+  `packages/core/dist`.
 - After changing `editors/tree-sitter-effect/grammar.js`, run `just grammar` and commit the generated `src/`. Then update
   `rev` in `editors/zed/extension.toml` to a commit that contains the new grammar.
 

@@ -6,10 +6,7 @@
 
 pub mod format_server;
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-
-use effect_lang_compiler::{Options, compile};
+use effect_lang_compiler::{Options, compile, project};
 use serde_json::{Value, json};
 
 /// `SpanMapFeature.All` and `SpanMapFeature.Formatting` in TypeScript's content mapper schema.
@@ -19,7 +16,6 @@ const FORMATTING: u32 = 2048;
 #[derive(Default)]
 pub struct Server {
     utf16: bool,
-    projects: HashMap<String, PathBuf>,
 }
 
 impl Server {
@@ -28,7 +24,13 @@ impl Server {
     }
 
     /// Handles one JSON-RPC message. Returns the response, or `None` for a notification.
-    pub fn handle(&mut self, message: &str) -> Option<String> {
+    /// `read` returns the text of a file, or `None` when there is none; it finds the
+    /// `package.json` that service keys start from.
+    pub fn handle(
+        &mut self,
+        message: &str,
+        read: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Option<String> {
         let request: Value = match serde_json::from_str(message) {
             Ok(v) => v,
             Err(_) => return Some(error(Value::Null, -32700, "Parse error")),
@@ -38,14 +40,10 @@ impl Server {
         let params = request.get("params").cloned().unwrap_or(Value::Null);
         let result = match method {
             "initialize" => Ok(self.initialize(&params)),
-            "openProject" => self.open_project(&params),
-            "transform" => self.transform(&params),
-            "closeProject" => {
-                if let Some(h) = params.get("projectHandle").and_then(Value::as_str) {
-                    self.projects.remove(h);
-                }
-                Ok(Value::Null)
-            }
+            // A file's service keys depend on its package, not on its project.
+            "openProject" => Ok(json!({})),
+            "transform" => self.transform(&params, read),
+            "closeProject" => Ok(Value::Null),
             _ => return Some(error(id, -32601, &format!("Method not found: {method}"))),
         };
         Some(match result {
@@ -64,24 +62,11 @@ impl Server {
         json!({ "positionEncoding": if self.utf16 { "utf-16" } else { "utf-8" }, "diagnosticSource": "effect" })
     }
 
-    fn open_project(&mut self, params: &Value) -> Result<Value, String> {
-        let handle = params
-            .get("projectHandle")
-            .and_then(Value::as_str)
-            .ok_or("openProject requires projectHandle")?;
-        let config = params
-            .get("configFileName")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let root = Path::new(config)
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        self.projects.insert(handle.to_string(), root);
-        Ok(json!({}))
-    }
-
-    fn transform(&mut self, params: &Value) -> Result<Value, String> {
+    fn transform(
+        &mut self,
+        params: &Value,
+        read: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Result<Value, String> {
         let file = params
             .get("fileName")
             .and_then(Value::as_str)
@@ -90,13 +75,8 @@ impl Server {
             .get("content")
             .and_then(Value::as_str)
             .ok_or("transform requires content")?;
-        let handle = params
-            .get("projectHandle")
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        let root = self.projects.get(handle).cloned().unwrap_or_default();
         let options = Options {
-            key_base: key_base(&root, Path::new(file)),
+            key_base: project::key_base(file, read),
         };
         let out = compile(content, &options);
         let conv = |text: &str, offset: u32| -> u32 {
@@ -143,19 +123,6 @@ impl Server {
     }
 }
 
-/// The module path of `file` relative to `root`, without its extension: `src/users`.
-pub fn key_base(root: &Path, file: &Path) -> String {
-    let rel = file.strip_prefix(root).unwrap_or(file);
-    let rel = rel.with_extension("");
-    rel.components()
-        .filter_map(|c| match c {
-            std::path::Component::Normal(s) => s.to_str(),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 fn error(id: Value, code: i32, message: &str) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }).to_string()
 }
@@ -164,36 +131,32 @@ fn error(id: Value, code: i32, message: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn transforms_a_file() {
-        let mut s = Server::new();
-        let init = s.handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"positionEncodings":["utf-8","utf-16"]}}"#).unwrap();
-        assert!(init.contains("\"utf-8\""));
-        s.handle(r#"{"jsonrpc":"2.0","id":2,"method":"openProject","params":{"configFileName":"/p/tsconfig.json","projectHandle":"h","compilerOptions":{}}}"#);
-        let r = s
-            .handle(r#"{"jsonrpc":"2.0","id":3,"method":"transform","params":{"fileName":"/p/src/a.effect","content":"const a = 1\n","projectHandle":"h"}}"#)
-            .unwrap();
-        let v: Value = serde_json::from_str(&r).unwrap();
-        assert_eq!(v["result"]["extension"], ".ts");
-        assert!(
-            v["result"]["text"]
-                .as_str()
-                .unwrap()
-                .contains("const a = 1")
-        );
+    fn package(p: &str) -> Option<String> {
+        (p == "/p/package.json").then(|| r#"{ "name": "app" }"#.to_string())
     }
 
     #[test]
-    fn key_base_is_relative_without_extension() {
-        assert_eq!(
-            key_base(Path::new("/p"), Path::new("/p/src/users.effect")),
-            "src/users"
-        );
+    fn transforms_a_file() {
+        let mut s = Server::new();
+        let init = s.handle(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"positionEncodings":["utf-8","utf-16"]}}"#, &mut package).unwrap();
+        assert!(init.contains("\"utf-8\""));
+        s.handle(r#"{"jsonrpc":"2.0","id":2,"method":"openProject","params":{"configFileName":"/p/src/tsconfig.json","projectHandle":"h","compilerOptions":{}}}"#, &mut package);
+        let source = "service Users {\n  fn find(id: string): string\n}\n";
+        let request = json!({ "jsonrpc": "2.0", "id": 3, "method": "transform", "params": { "fileName": "/p/src/a.effect", "content": source, "projectHandle": "h" } });
+        let r = s.handle(&request.to_string(), &mut package).unwrap();
+        let v: Value = serde_json::from_str(&r).unwrap();
+        assert_eq!(v["result"]["extension"], ".ts");
+        // The key starts from the package, not from the project's tsconfig.json.
+        let text = v["result"]["text"].as_str().unwrap();
+        assert!(text.contains(r#"("app/src/a/Users")"#), "{text}");
     }
 
     #[test]
     fn notifications_get_no_response() {
         let mut s = Server::new();
-        assert!(s.handle(r#"{"jsonrpc":"2.0","method":"exit"}"#).is_none());
+        assert!(
+            s.handle(r#"{"jsonrpc":"2.0","method":"exit"}"#, &mut |_| None)
+                .is_none()
+        );
     }
 }

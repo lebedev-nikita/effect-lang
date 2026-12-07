@@ -196,7 +196,7 @@ fn sources() -> Vec<(String, String)> {
 
 /// The `effect` code blocks of the agent skill shipped with the compiler package.
 fn skill_examples() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/wasm/skills/effect-lang");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/core/skills/effect-lang");
     let mut files = vec![dir.join("SKILL.md")];
     let mut refs: Vec<_> = std::fs::read_dir(dir.join("references"))
         .unwrap()

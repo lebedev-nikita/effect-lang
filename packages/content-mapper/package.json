@@ -2,18 +2,23 @@
   "name": "@effect-lang/content-mapper",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "description": "TypeScript 7.1 content mapper for .effect files, and a formatting language server for editors",
   "files": [
     "bin"
   ],
+  "type": "module",
+  "dependencies": {
+    "@effect-lang/core": "workspace:*"
+  },
   "typescript": {
     "contentMapper": {
-      "exec": ["node", "./bin/+mapper.ts"],
-      "extensions": [".effect"]
+      "exec": [
+        "node",
+        "./bin/+mapper.ts"
+      ],
+      "extensions": [
+        ".effect"
+      ]
     }
-  },
-  "dependencies": {
-    "@effect-lang/wasm": "workspace:*"
   }
 }

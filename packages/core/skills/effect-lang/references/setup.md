@@ -1,15 +1,15 @@
 # Project setup
 
 An Effect Lang project needs TypeScript 7.1 or later for type-checking, Effect 4, and the adapter packages it uses.
-Every adapter runs the compiler from `@effect-lang/wasm`.
+Every adapter runs the compiler from `@effect-lang/core`.
 
-| Package | Role |
-|---|---|
-| `effect` 4.2 or later | The runtime the generated code imports. |
-| `typescript` 7.1 or later | Type-checks `.effect` files through a content mapper. Earlier versions cannot. |
-| `@effect-lang/content-mapper` | Lets `tsc` and the TypeScript language server read `.effect` files. |
-| `@effect-lang/vite-plugin` | Compiles `.effect` modules for Vite, Vite+, Vitest and `vp pack`. |
-| `@effect-lang/cli` | The `effect-lang` command: runs programs like `tsx`, formats files, prints generated code. |
+| Package                       | Role                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `effect` 4.2 or later         | The runtime the generated code imports.                                                    |
+| `typescript` 7.1 or later     | Type-checks `.effect` files through a content mapper. Earlier versions cannot.             |
+| `@effect-lang/content-mapper` | Lets `tsc` and the TypeScript language server read `.effect` files.                        |
+| `@effect-lang/vite-plugin`    | Compiles `.effect` modules for Vite, Vite+, Vitest and `vp pack`.                          |
+| `@effect-lang/cli`            | The `effect-lang` command: runs programs like `tsx`, formats files, prints generated code. |
 
 ## Type-checking
 

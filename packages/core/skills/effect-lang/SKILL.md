@@ -10,14 +10,14 @@ metadata:
     Teaches Effect Lang, so that an agent that has never seen the language can write, check and run .effect code
     from this skill alone.
   type: core
-  library: '@effect-lang/wasm'
-  library_version: '0.1.0'
+  library: "@effect-lang/core"
+  library_version: "0.1.0"
 sources:
-  - 'lebedev-nikita/effect-lang:docs/language.md'
-  - 'lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/parser.rs'
-  - 'lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/lower.rs'
-  - 'lebedev-nikita/effect-lang:tests/fixtures/*.effect'
-  - 'lebedev-nikita/effect-lang:tests/type-errors/cases.effect'
+  - "lebedev-nikita/effect-lang:docs/language.md"
+  - "lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/parser.rs"
+  - "lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/lower.rs"
+  - "lebedev-nikita/effect-lang:tests/fixtures/*.effect"
+  - "lebedev-nikita/effect-lang:tests/type-errors/cases.effect"
 ---
 
 # Effect Lang
@@ -70,12 +70,12 @@ service is collected as a dependency.
 `fn` declares a function that returns an `Effect`. The bodies of `fn` and `layer` are **effectful code**: there, postfix
 `!` runs an effect and gives its result, and its typed failures propagate to the caller.
 
-| The call returns | Write | It fails with |
-|---|---|---|
-| An effect | `call()!` | The effect's typed errors |
-| A `Promise` | `await call()` | `Cause.UnknownError` |
-| A value, and may throw | `try call()` | `Cause.UnknownError` |
-| A value, and does not throw | `call()` | Nothing |
+| The call returns            | Write          | It fails with             |
+| --------------------------- | -------------- | ------------------------- |
+| An effect                   | `call()!`      | The effect's typed errors |
+| A `Promise`                 | `await call()` | `Cause.UnknownError`      |
+| A value, and may throw      | `try call()`   | `Cause.UnknownError`      |
+| A value, and does not throw | `call()`       | Nothing                   |
 
 ```effect
 import { Cause, Effect } from "effect"
@@ -145,20 +145,20 @@ Everything not listed here is TypeScript: expressions, types, `interface`, `type
 functions, `function`, `return`, `if`, loops, `?:`, truthiness, optional semicolons, imports and exports. `export`
 works on every declaration: `export fn`, `export struct`, `export layer` and so on.
 
-| TypeScript | Effect Lang |
-|---|---|
-| `===`, `!==` | `==`, `!=`, with the same strict meaning. They compare references; compare data with `Equal.equals`. |
-| `x!` (non-null) | `!` runs an effect. Use `??` or `?.`. |
-| `x as T`, `<T>x` | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. |
-| `async`, generators | `fn` with `!` and `await`. |
+| TypeScript                                             | Effect Lang                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `===`, `!==`                                           | `==`, `!=`, with the same strict meaning. They compare references; compare data with `Equal.equals`.                                                                                                                                                             |
+| `x!` (non-null)                                        | `!` runs an effect. Use `??` or `?.`.                                                                                                                                                                                                                            |
+| `x as T`, `<T>x`                                       | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays.                                                                                                                                                                       |
+| `async`, generators                                    | `fn` with `!` and `await`.                                                                                                                                                                                                                                       |
 | `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` and `error` have fields and getters (`get label() { … }`): a class with methods or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
-| Labels: `outer: for …`, overload signatures | Removed. |
-| The comma operator | Only in the update of a counting `for`: `i++, j--`. |
-| `switch` | `match` |
-| `var`, `for (k in o)` | `let`/`const`, `for (const k of Object.keys(o))` |
-| `if (x) y()` | Braces are required on every `if` and loop body. |
-| `catch (e: NotFound)` | `catch (e: .NotFound)`: after `:` come tags with a dot, not types. `finally` exists only in plain functions; effectful code uses `defer`. |
-| `import { x } from "./m"` | Another `.effect` module is imported with its extension: `from "./m.effect"`. |
+| Labels: `outer: for …`, overload signatures            | Removed.                                                                                                                                                                                                                                                         |
+| The comma operator                                     | Only in the update of a counting `for`: `i++, j--`.                                                                                                                                                                                                              |
+| `switch`                                               | `match`                                                                                                                                                                                                                                                          |
+| `var`, `for (k in o)`                                  | `let`/`const`, `for (const k of Object.keys(o))`                                                                                                                                                                                                                 |
+| `if (x) y()`                                           | Braces are required on every `if` and loop body.                                                                                                                                                                                                                 |
+| `catch (e: NotFound)`                                  | `catch (e: .NotFound)`: after `:` come tags with a dot, not types. `finally` exists only in plain functions; effectful code uses `defer`.                                                                                                                        |
+| `import { x } from "./m"`                              | Another `.effect` module is imported with its extension: `from "./m.effect"`.                                                                                                                                                                                    |
 
 These words cannot name a variable, parameter, function or import: `fn`, `error`, `struct`, `enum`, `service`,
 `layer`, `match`, `each`, `scope`, `defer`, `release`, `par`, `is`, `not`, `throws`, `uses`, `panic`, and any name
@@ -382,11 +382,12 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
    node <skill directory>/scripts/compile.cjs src/a.effect src/b.effect
    ```
 
-   The skill directory is the one holding this file; `intent load @effect-lang/wasm#effect-lang --path` prints it.
+   The skill directory is the one holding this file; `intent load @effect-lang/core#effect-lang --path` prints it.
    Run the script from the project root. It prints one diagnostic per line and exits with 1 when there are any;
    `--code` also prints the generated TypeScript. Codes: `effect1001` syntax, `1002` a construct in the wrong place,
    `1003` a reserved name, `1004` TypeScript syntax that the language removed, `1005` a field type without a schema,
    `1006` a value that is computed and thrown away.
+
 2. Type-check with the project's TypeScript 7.1: `tsc --noEmit --runExternalCode` (or the project's script). Errors
    point at lines of `.effect` files. While any file has a compiler diagnostic (`effect1001` to `effect1006`), `tsc`
    prints only those and no type errors at all, so fix them first. When a message mentions generated code, such as

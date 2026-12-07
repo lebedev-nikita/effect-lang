@@ -106,4 +106,7 @@ test("emit prints the generated TypeScript", () => {
     'export const greet = $Effect.fn("greet")(function*(who: string) {',
   );
   expect(result.stdout).toContain("return yield* $Effect.fail(new Unknown({ who }))");
+  // --map adds a line for each span: its kind, where it is in the output and in the source.
+  const mapped = effectLang(["emit", "--map", "greet.effect"]);
+  expect(mapped.stdout).toMatch(/^\/\/ Verbatim v\d+\+5 <- o\d+\+5 "greet"$/m);
 });

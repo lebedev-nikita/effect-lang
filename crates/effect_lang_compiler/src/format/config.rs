@@ -444,6 +444,14 @@ fn js_value_at_start(text: &str) -> Result<Value, String> {
     Ok(r.value())
 }
 
+/// The string at `key` of the JSON object in `text`, such as the `name` of a `package.json`.
+pub(crate) fn json_string(text: &str, key: &str) -> Option<String> {
+    match js_value_at_start(text).ok()?.get(key)? {
+        Value::Str(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
 /// The object a module exports by default: `export default {…}`, `export default
 /// defineConfig({…})`, `module.exports = {…}`, or a variable holding one of them.
 fn default_export(text: &str) -> Result<Option<Value>, String> {

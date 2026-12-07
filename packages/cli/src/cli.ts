@@ -13,14 +13,9 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import {
-  CompileError,
-  compile,
-  describe,
-  format,
-  packageRoot,
-  type Diagnostic,
-} from "./compile.ts";
+import type { Diagnostic } from "@effect-lang/core";
+
+import { CompileError, core, packageRoot } from "./compile.ts";
 
 const USAGE = `Usage:
   effect-lang [--check] <file> [arguments...]        Run a .effect or TypeScript file. --check first type-checks
@@ -29,7 +24,8 @@ const USAGE = `Usage:
   effect-lang fmt [--check] <paths...>               Format .effect files, or the .effect files in directories,
                                                      in place. --check only lists the files that would change.
   effect-lang fmt --stdin-filepath <path>            Format standard input as the file at <path> and print it.
-  effect-lang emit <file.effect>                     Print the TypeScript generated for a file.
+  effect-lang emit <file.effect> [--map]             Print the TypeScript generated for a file. --map also
+                                                     prints the span map, one span per line.
 
 fmt takes its options from the nearest Prettier or Oxfmt configuration.`;
 
@@ -173,13 +169,22 @@ const watch = async (args: ReadonlyArray<string>): Promise<number> => {
 };
 
 const emit = (args: ReadonlyArray<string>): number => {
-  const [file] = args;
-  if (file === undefined || args.length > 1) return usage(2);
+  const map = args.includes("--map");
+  const files = args.filter((a) => a !== "--map");
+  const [file] = files;
+  if (file === undefined || files.length > 1 || file.startsWith("-")) return usage(2);
   const source = readSource(file);
   if (source === undefined) return 1;
-  const out = compile(resolve(file), source);
+  const out = core.compile(source, resolve(file), map);
   process.stdout.write(out.code);
-  report(file, out.diagnostics);
+  for (const s of out.spans ?? []) {
+    const [generated, generatedLength] = s.generated;
+    const [start, length] = s.source;
+    console.log(
+      `// ${s.kind} v${generated}+${generatedLength} <- o${start}+${length} ${JSON.stringify(s.text)}`,
+    );
+  }
+  report(out.diagnostics);
   return out.diagnostics.length > 0 ? 1 : 0;
 };
 
@@ -224,34 +229,20 @@ const fmt = async (args: ReadonlyArray<string>): Promise<number> => {
   return status;
 };
 
-/** Formats files, reading each configuration file once and reporting each problem once. */
+/** Formats files, and reports each problem with a configuration file once. */
 class Formatter {
-  private readonly files = new Map<string, string | undefined>();
   private readonly reported = new Set<string>();
 
   format(source: string, file: string): { code?: string } {
-    const out = format(source, resolve(file), (path) => {
-      if (!this.files.has(path)) {
-        this.files.set(path, isFile(path) ? readFileSync(path, "utf8") : undefined);
-      }
-      return this.files.get(path);
-    });
+    const out = core.format(source, resolve(file));
     for (const problem of out.problems) {
       if (!this.reported.has(problem)) console.error(`effect-lang: ${problem}`);
       this.reported.add(problem);
     }
-    report(file, out.diagnostics ?? []);
+    report(out.diagnostics ?? []);
     return out.code === undefined ? {} : { code: out.code };
   }
 }
-
-const isFile = (path: string): boolean => {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
 
 /** The `.effect` files at `path`, a file or a directory searched recursively. */
 const effectFiles = (path: string): string[] => {
@@ -284,6 +275,6 @@ const readSource = (file: string): string | undefined => {
   }
 };
 
-const report = (file: string, diagnostics: ReadonlyArray<Diagnostic>): void => {
-  for (const d of diagnostics) console.error(describe(file, d));
+const report = (diagnostics: ReadonlyArray<Diagnostic>): void => {
+  for (const d of diagnostics) console.error(d.text);
 };

@@ -13,7 +13,7 @@
   "type": "module",
   "exports": "./src/register.ts",
   "dependencies": {
-    "@effect-lang/wasm": "workspace:*"
+    "@effect-lang/core": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"

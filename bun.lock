@@ -55,28 +55,28 @@
         "effect-lang": "./bin/effect-lang.ts",
       },
       "dependencies": {
-        "@effect-lang/wasm": "workspace:*",
+        "@effect-lang/core": "workspace:*",
       },
     },
     "packages/content-mapper": {
       "name": "@effect-lang/content-mapper",
       "version": "0.1.0",
       "dependencies": {
-        "@effect-lang/wasm": "workspace:*",
+        "@effect-lang/core": "workspace:*",
+      },
+    },
+    "packages/core": {
+      "name": "@effect-lang/core",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@tanstack/intent": "0.5.7",
       },
     },
     "packages/vite-plugin": {
       "name": "@effect-lang/vite-plugin",
       "version": "0.1.0",
       "dependencies": {
-        "@effect-lang/wasm": "workspace:*",
-      },
-    },
-    "packages/wasm": {
-      "name": "@effect-lang/wasm",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@tanstack/intent": "0.5.7",
+        "@effect-lang/core": "workspace:*",
       },
     },
   },
@@ -128,9 +128,9 @@
 
     "@effect-lang/content-mapper": ["@effect-lang/content-mapper@workspace:packages/content-mapper"],
 
-    "@effect-lang/vite-plugin": ["@effect-lang/vite-plugin@workspace:packages/vite-plugin"],
+    "@effect-lang/core": ["@effect-lang/core@workspace:packages/core"],
 
-    "@effect-lang/wasm": ["@effect-lang/wasm@workspace:packages/wasm"],
+    "@effect-lang/vite-plugin": ["@effect-lang/vite-plugin@workspace:packages/vite-plugin"],
 
     "@isaacs/fs-minipass": ["@isaacs/fs-minipass@4.0.1", "", { "dependencies": { "minipass": "^7.0.4" } }, "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w=="],
 

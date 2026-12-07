@@ -1,0 +1,24 @@
+{
+  "name": "@effect-lang/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Effect Lang compiler, formatter and content mapper, built to WebAssembly by `just wasm`, and the agent skill",
+  "keywords": [
+    "tanstack-intent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lebedev-nikita/effect-lang.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "type": "commonjs",
+  "main": "./dist/effect_lang_wasm.js",
+  "types": "./dist/effect_lang_wasm.d.ts",
+  "devDependencies": {
+    "@tanstack/intent": "0.5.7"
+  }
+}

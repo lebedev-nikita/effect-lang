@@ -22,8 +22,11 @@ function loadCompiler() {
   const fromProject = createRequire(path.join(process.cwd(), "package.json"));
   const attempts = [
     () => require(path.join(__dirname, "..", "..", "..")),
-    () => fromProject("@effect-lang/wasm"),
-    () => createRequire(fromProject.resolve("@effect-lang/content-mapper/package.json"))("@effect-lang/wasm"),
+    () => fromProject("@effect-lang/core"),
+    () =>
+      createRequire(fromProject.resolve("@effect-lang/content-mapper/package.json"))(
+        "@effect-lang/core",
+      ),
   ];
   for (const attempt of attempts) {
     try {
@@ -34,8 +37,8 @@ function loadCompiler() {
     }
   }
   console.error(
-    "Cannot find the Effect Lang compiler (@effect-lang/wasm). Install @effect-lang/content-mapper or " +
-      "@effect-lang/vite-plugin in the project, or run this script from the project root.",
+    "Cannot find the Effect Lang compiler (@effect-lang/core). Install @effect-lang/content-mapper, " +
+      "@effect-lang/vite-plugin or @effect-lang/cli in the project, or run this script from the project root.",
   );
   process.exit(2);
 }
@@ -50,9 +53,9 @@ for (const file of files) {
     console.error(`${file}: cannot read: ${error.message}`);
     process.exit(2);
   }
-  const result = JSON.parse(compiler.compile(source, file, ""));
+  const result = compiler.compile(source, path.resolve(file));
   for (const d of result.diagnostics) {
-    console.error(`${file}:${d.line}:${d.column + 1}: effect${d.code}: ${d.message}`);
+    console.error(d.text);
     failed = true;
   }
   if (code) {

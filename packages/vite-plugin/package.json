@@ -2,13 +2,13 @@
   "name": "@effect-lang/vite-plugin",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "description": "Vite plugin that compiles .effect files",
-  "exports": "./src/index.ts",
   "files": [
     "src"
   ],
+  "type": "module",
+  "exports": "./src/index.ts",
   "dependencies": {
-    "@effect-lang/wasm": "workspace:*"
+    "@effect-lang/core": "workspace:*"
   }
 }

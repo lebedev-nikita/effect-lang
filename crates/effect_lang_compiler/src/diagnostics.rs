@@ -31,6 +31,29 @@ impl Diagnostic {
             code,
         }
     }
+
+    /// `file:line:column: effectN: message` with a 1-based column, the one form every tool
+    /// prints a diagnostic in.
+    pub fn render(&self, file: &str, src: &str) -> String {
+        let (line, column) = line_column(src, self.start);
+        format!(
+            "{file}:{line}:{}: effect{}: {}",
+            column + 1,
+            self.code,
+            self.message
+        )
+    }
+}
+
+/// The 1-based line and the 0-based column, in UTF-16 code units, of the byte offset `offset`.
+pub fn line_column(src: &str, offset: u32) -> (u32, u32) {
+    let before = &src[..(offset as usize).min(src.len())];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .map_or(0, |l| l.encode_utf16().count());
+    (line as u32, column as u32)
 }
 
 pub type PResult<T> = Result<T, Diagnostic>;

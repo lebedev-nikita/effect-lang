@@ -9,17 +9,17 @@ TypeScript integration targets TypeScript 7.1 content mappers only. Earlier Type
 
 ```
 crates/
-  effect_lang_compiler/    the language: scanner, parser, lowering to TypeScript, span map, formatter
+  effect_lang_compiler/    the language: scanner, parser, lowering to TypeScript, span map, formatter, and the
+                           rules every host shares: service keys, the text of a diagnostic
   effect_lang_mapper/      the content mapper protocol, and the formatting language server: one JSON-RPC message in,
                            at most one response out
-  effect_lang_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers,
-                           `format` and `handleFormat` for editors
-  effect_lang_cli/         `effect-lang emit --map` and `effect-lang fmt` for work on the compiler, without a
-                           WebAssembly build; users get the commands from `packages/cli`
+  effect_lang_wasm/        the WebAssembly exports that make `@effect-lang/core`: `compile`, `format`, `handle` for
+                           the mapper, `handleFormat` for editors; typed results, and files read through Node's `fs`
 packages/
-  wasm/            the compiler built by `just wasm` (generated, not committed), and the agent skill in `skills/`
+  core/            `@effect-lang/core`: the compiler built by `just wasm` (generated, not committed), and the agent
+                   skill in `skills/`
   content-mapper/  the process TypeScript starts, and the formatting server editors start; both only frame
-                   messages for the WebAssembly module
+                   messages for core
   vite-plugin/     compiles `.effect` modules for Vite, `vp pack` and Vitest
   cli/             the `effect-lang` command: runs programs like tsx in Node, Deno and Bun, formats, prints the
                    generated code
@@ -80,8 +80,8 @@ gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.
 - **`watch`** runs the command in Node's `--watch`, which follows every file the program loads. Bun and Deno do not
   watch files that a plugin or a hook loads, so for them the command restarts the program when a source file of its
   package changes.
-- **Service keys** start with the file's path from the nearest `package.json`. The Vite plugin uses Vite's root and the
-  content mapper the project's root; keys only need to agree within one process.
+- **Service keys** come from `project::key_base` in the compiler, so every host gives a file the same keys: the
+  `name` of the nearest `package.json`, then the file's path from it, as in `@acme/users/src/users/Users`.
 
 ## Compiler
 
@@ -187,7 +187,7 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   answered with output cached from an older one.
 - **Grammar.** `just grammar-test` parses every fixture with the tree-sitter grammar and fails on any error node.
 - **Agent skill.** `tests/format.rs` compiles every `effect` code block of the skill and fails on any diagnostic;
-  `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/wasm` because Intent finds
+  `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/core` because Intent finds
   skills in dependencies of dependencies, and every adapter depends on that package.
 - **Library output.** `just example` builds `examples/library` and imports it as a consumer would.
 - **CLI.** `tests/cli.test.ts` runs `effect-lang` on the programs in `tests/cli` under Node, and under Bun and Deno
@@ -204,7 +204,7 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   repository is private, use a `file://` URL for local development.
 - **The formatter is checked against Oxfmt only on samples.** On TypeScript-compatible code it matched Oxfmt at widths
   from 30 to 100; other code may differ. It does not remove parentheses or quotes around property names.
-- **Editors format with the project's compiler.** The VS Code extension loads `@effect-lang/wasm` through the
+- **Editors format with the project's compiler.** The VS Code extension loads `@effect-lang/core` through the
   workspace's `@effect-lang/content-mapper` and calls `format`. Zed has no formatting API for extensions, so its
   extension starts `bin/+format-server.ts` of the same package, a language server that only formats, and lists it
   before TypeScript's, which does not format `.effect` files.

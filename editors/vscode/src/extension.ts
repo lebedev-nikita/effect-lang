@@ -1,7 +1,6 @@
 // Registers .effect files with the TypeScript 7 language server, which type-checks them
 // through the content mapper configured in the project's tsconfig.json, and formats them with
 // the compiler from the project's dependencies.
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -31,19 +30,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 export function deactivate(): void {}
 
-type Format = (
-  source: string,
-  path: string,
-  readFile: (path: string) => string | undefined,
-) => string;
-
-const readFile = (path: string): string | undefined => {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return undefined;
-  }
-};
+/** `format` of @effect-lang/core, which reads the project's Prettier or Oxfmt configuration. */
+type Format = (source: string, path: string) => { readonly code?: string };
 
 /** The formatter of the compiler that the workspace folder depends on, through the content mapper. */
 const formatterFor = (folder: string): Format | undefined => {
@@ -52,7 +40,7 @@ const formatterFor = (folder: string): Format | undefined => {
     const fromMapper = createRequire(
       fromFolder.resolve("@effect-lang/content-mapper/package.json"),
     );
-    return (fromMapper("@effect-lang/wasm") as { format?: Format }).format;
+    return (fromMapper("@effect-lang/core") as { format?: Format }).format;
   } catch {
     return undefined;
   }
@@ -78,7 +66,7 @@ function provideDocumentFormattingEdits(document: vscode.TextDocument): vscode.T
     return [];
   }
   const source = document.getText();
-  const result = JSON.parse(format(source, document.uri.fsPath, readFile)) as { code?: string };
+  const result = format(source, document.uri.fsPath);
   // A file with a syntax error stays as it is; the error is reported by type checking.
   if (result.code === undefined || result.code === source) return [];
   const all = new vscode.Range(document.positionAt(0), document.positionAt(source.length));

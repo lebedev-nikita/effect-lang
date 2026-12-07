@@ -8,14 +8,14 @@ default:
 install:
     vp install
 
-# Build the compiler to WebAssembly for the content mapper and the Vite plugin.
+# Build the compiler to WebAssembly: @effect-lang/core, which every package loads.
 wasm:
     cargo build -p effect_lang_wasm --target wasm32-unknown-unknown --release
-    mise x -- wasm-bindgen --target nodejs --out-dir packages/wasm/dist target/wasm32-unknown-unknown/release/effect_lang_wasm.wasm
+    mise x -- wasm-bindgen --target nodejs --out-dir packages/core/dist target/wasm32-unknown-unknown/release/effect_lang_wasm.wasm
 
-# Print the TypeScript generated for a .effect file.
-emit file *args:
-    cargo run -q -p effect_lang_cli -- emit {{ file }} {{ args }}
+# Print the TypeScript generated for a .effect file; --map also prints the span map.
+emit file *args: wasm install
+    vp exec effect-lang emit {{ file }} {{ args }}
 
 # Type-check the test fixtures through the content mapper.
 typecheck: install wasm
@@ -56,13 +56,13 @@ example: install wasm
     cd examples/library && vp run build && node +check.ts
 
 # Format .effect files in place.
-fmt:
-    cargo run -q -p effect_lang_cli -- fmt tests examples
+fmt: install wasm
+    vp exec effect-lang fmt tests examples
     cargo fmt --all
 
 # Check formatting, lints and types.
-check: install
-    cargo run -q -p effect_lang_cli -- fmt --check tests examples
+check: install wasm
+    vp exec effect-lang fmt --check tests examples
     cargo fmt --all --check
     cargo clippy --workspace -- -D warnings
-    cd packages/wasm && vp exec intent maintainer validate
+    cd packages/core && vp exec intent maintainer validate
