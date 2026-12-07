@@ -95,6 +95,10 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   type and onto `throws` or `uses`. A `fn` that returns a value on some paths and can run off its end gets a final
   `return` mapped onto its closing brace, so that `noImplicitReturns` has nothing to report on the generated function,
   which has no place in the source.
+- **`!` checks its operand.** `yield*` accepts any iterable, so `!` on an `Option` or a `Result` would only fail as a
+  mismatch of the whole generator, which has no place in the source. `x!` becomes `yield* $run(x)`: `$run` returns
+  its argument, and its result type turns anything but an effect into an object that `yield*` rejects at the `!`. A
+  `satisfies` check would change how TypeScript infers the operand, so it is not used.
 - **Nothing is mapped twice.** A copy of source text that already has a mapping is either unmapped or mapped onto a
   different span, because TypeScript ignores overlapping originals. The real keyword is emitted unmapped when a check
   uses it as an anchor.

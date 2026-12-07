@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 
 enum Payment {
   Card { last4: string }
@@ -69,4 +69,8 @@ layer CounterPartial: Counter {
   fn count() {
     return 1
   }
+}
+
+fn runsAnOption(xs: number[]) {
+  return Option.fromNullishOr(xs[0])!
 }

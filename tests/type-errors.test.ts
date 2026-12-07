@@ -24,7 +24,7 @@ test("errors point at the source", () => {
     .map((l) => l.replace(/^tests\/type-errors\/cases\.effect/, "").replace(/: error (TS\d+): .*/, " $1"));
   expect(lines).toEqual([
     "(18,9) TS2322",
-    "(23,10) TS2488",
+    "(23,28) TS2488",
     "(27,10) TS2769",
     "(30,36) TS2345",
     "(34,38) TS1360",
@@ -34,5 +34,6 @@ test("errors point at the source", () => {
     "(58,3) TS2304",
     "(61,33) TS2322",
     "(72,1) TS2741",
+    "(75,37) TS2488",
   ]);
 });

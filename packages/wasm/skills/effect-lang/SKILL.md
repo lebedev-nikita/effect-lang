@@ -257,6 +257,11 @@ const b = Payment.Cash()
   a missing case is a `tsc` error at `match`.
 - `x is .Name` and `x is not .Name` test a tag and narrow the type, for enums and errors alike. Compare variants with
   `is`, never `==`.
+- Patterns and `is` work on any value with a `_tag`, including Effect's `Option` (`.Some({ value })`, `.None`) and
+  `Result` (`.Success({ success })`, `.Failure({ failure })`). Create those with `Option.some(x)`, `Option.none()`,
+  `Result.succeed(x)` and `Result.fail(e)`, not with `.Some(…)`: the short form builds a plain object. In effectful code,
+  `Effect.fromOption(o)!` and `Effect.fromResult(r)!` unwrap them and fail otherwise, and `Effect.result(e)!` turns a
+  failure into a `Result` value.
 
 ## Loops and concurrency
 
@@ -328,6 +333,9 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   `Log.info("x")!`.
 - **`!` on a promise, or `await` on an effect**, is a `tsc` error. Match the call to the table in
   [effectful code](#effectful-code).
+- **`!` on an `Option` or a `Result`** is a `tsc` error too: they are values, not effects. Write
+  `Effect.fromOption(o)!`, which fails with `NoSuchElementError`, or `Effect.fromResult(r)!`; or test them with `match`
+  and `is` (`.Some`/`.None`, `.Success`/`.Failure`).
 - **A forgotten `return`.** The last expression of a function is not its result; the function returns `undefined`.
 - **An effect inside a plain callback.** `items.map((x) => load(x)!)` is a compile error; write
   `each (const x of items) { load(x)! }`.

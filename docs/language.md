@@ -361,7 +361,9 @@ operand cannot contain `!`, `await` or another `try` marker; bind such a value t
 
 An exception from an unmarked call is a defect, unless it happens inside a `try` block with a `catch e` arm.
 
-`!` on a value that is not an effect and `await` on a value that is not a promise are `tsc` errors. The `try` marker on
+`!` on a value that is not an effect and `await` on a value that is not a promise are `tsc` errors. `Option` and `Result`
+values from Effect are not effects: turn them into one with `Effect.fromOption(o)!` and `Effect.fromResult(r)!`, which
+fail with `NoSuchElementError` and with the `Result`'s error. The `try` marker on
 a call that returns a promise or an effect is not detected at the call; the unexpected value fails where it is used.
 
 Inside the operand of `await`, `await.signal` is the cancellation signal of the running computation. Pass it to APIs
@@ -652,7 +654,7 @@ classes and schemas.
 |---|---|
 | `fn f(a) { … }` | `const f = Effect.fn("f")(function*(a) { … })` |
 | `fn (a) { … }` | `Effect.fnUntraced(function*(a) { … })` |
-| `e!` | `yield* e` |
+| `e!` | `yield* $run(e)`, where `$run` returns its argument and only checks its type |
 | `await p` | `yield* Effect.tryPromise((signal) => p)` |
 | `try call()` | `yield* Effect.try(() => call())` |
 | `throw e` | `return yield* Effect.fail(e)` |
@@ -697,6 +699,7 @@ import * as $Effect from "effect/Effect"
 import * as $Layer from "effect/Layer"
 import * as $Predicate from "effect/Predicate"
 import * as $Schema from "effect/Schema"
+const $run = <A,>(a: A): [A] extends [$Effect.Effect<any, any, any>] ? A : { "'!' expects an effect, but got": A } => a as never
 
 class NotFound extends $Schema.TaggedError<NotFound>()("NotFound", { id: $Schema.String }) {
   static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(NotFound))(input)
@@ -727,7 +730,7 @@ const UsersMemory = $Layer.effect(Users, $Effect.gen(function*() {
 }))
 
 const greeting = $Effect.fn("greeting")(function*(id: string) {
-  const $1 = yield* $Effect.gen(function*() { return { $v: yield* Users.find(id) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+  const $1 = yield* $Effect.gen(function*() { return { $v: yield* $run(Users.find(id)) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
     if ($Predicate.isTagged($e, "NotFound")) {
       return { $r: "hello, stranger" }
     } else {

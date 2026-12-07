@@ -27,6 +27,7 @@ struct Used {
     ret: bool,
     read: bool,
     none: bool,
+    run: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -472,7 +473,7 @@ impl<'a> Lowerer<'a> {
         let modules = [
             (self.used.context, "Context"),
             (self.used.cause, "Cause"),
-            (self.used.effect || self.used.ret, "Effect"),
+            (self.used.effect || self.used.ret || self.used.run, "Effect"),
             (self.used.function, "Function"),
             (self.used.layer, "Layer"),
             (self.used.predicate, "Predicate"),
@@ -486,6 +487,12 @@ impl<'a> Lowerer<'a> {
         }
         if self.used.ret {
             c.push_text("const $ret = <A,>(a: NoInfer<A>): A => a\n");
+        }
+        if self.used.run {
+            // `yield*` accepts any iterable, so `!` on an `Option` or a `Result` would only fail as a
+            // mismatch of the whole generator. Passing the operand through `$run` keeps its type when
+            // it is an effect and makes `yield*` fail at the `!` when it is not.
+            c.push_text("const $run = <A,>(a: A): [A] extends [$Effect.Effect<any, any, any>] ? A : { \"'!' expects an effect, but got\": A } => a as never\n");
         }
         if self.used.read {
             // Assignments inside a nested generator are invisible to definite assignment and
@@ -1852,14 +1859,20 @@ impl<'a> Lowerer<'a> {
         match &e.kind {
             ExprKind::Run(inner) if self.in_gen() => {
                 let i = self.expr(inner);
-                let mut c = Code::new();
-                c.push_atom("yield*", Span::new(e.span.end - 1, e.span.end));
-                c.push_text(" ");
-                c.push(i);
-                c
+                self.run_effect(i, e.span)
             }
             _ => self.expr(e),
         }
+    }
+
+    /// `yield* $run(operand)` for `operand!`, mapped onto the `!`.
+    fn run_effect(&mut self, operand: Code, span: Span) -> Code {
+        self.used.run = true;
+        let mut c = Code::new();
+        c.push_atom("yield* $run(", Span::new(span.end - 1, span.end));
+        c.push(operand);
+        c.push_text(")");
+        c
     }
 
     fn is_plain(&self, e: &Expr) -> bool {
@@ -2042,12 +2055,9 @@ impl<'a> Lowerer<'a> {
                 if !self.require_gen("'!'", Span::new(e.span.end - 1, e.span.end)) {
                     return i;
                 }
-                let mut c = Code::text("(");
-                c.push_atom("yield*", Span::new(e.span.end - 1, e.span.end));
-                c.push_text(" ");
-                c.push(i);
-                c.push_text(")");
-                c
+                Code::text("(")
+                    .with(self.run_effect(i, e.span))
+                    .with_text(")")
             }
             ExprKind::Await { kw, arg } => {
                 if !self.require_gen("'await'", *kw) {

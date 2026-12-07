@@ -6,7 +6,7 @@
 
 | Message | Where | Cause and fix |
 |---|---|---|
-| `TS2488: Type 'Promise<number>' must have a '[Symbol.iterator]()' method` | at `x!` | `!` runs only effects. For a promise write `await x`; for a plain value drop the `!`. |
+| `TS2488: Type '{ "'!' expects an effect, but got": Promise<number>; }' must have a '[Symbol.iterator]()' method` | at the `!` | `!` runs only effects. For a promise write `await x`; for an `Option` or a `Result` write `Effect.fromOption(x)!` or `Effect.fromResult(x)!`; for a plain value drop the `!`. |
 | `TS2769: No overload matches this call` | at `await x` | `await` takes only promises. For an effect write `x!`. |
 | `TS2345: Argument of type '{ readonly _tag: "Cash"; }' is not assignable to parameter of type 'never'` | at `match` | A variant has no arm. Add it, or add `_ =>`. |
 | `TS1360: Type '(…) => Effect<…, Timeout, never>' does not satisfy the expected type '(...args: never) => Effect<unknown, NotFound, unknown>'` | at the `throws` or `uses` type | The body fails with or uses something the signature does not list. Add it, or handle it with `catch`. |
@@ -29,7 +29,7 @@ Knowing the output helps to read an error that mentions it.
 |---|---|
 | `fn f(a) { … }` | `const f = Effect.fn("f")(function*(a) { … })` |
 | `fn (a) { … }` | `Effect.fnUntraced(function*(a) { … })` |
-| `e!` | `yield* e` |
+| `e!` | `yield* $run(e)`; `$run` returns `e` and only checks that it is an effect |
 | `await p` | `yield* Effect.tryPromise((signal) => p)` |
 | `try call()` | `yield* Effect.try(() => call())` |
 | `throw e` | `return yield* Effect.fail(e)` |
