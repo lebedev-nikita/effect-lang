@@ -19,5 +19,11 @@
     "noUnusedParameters": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["vite.config.ts", "packages/*/src", "packages/*/test", "packages/*/vite.config.ts"]
+  "include": [
+    "vite.config.ts",
+    "packages/*/bin",
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/vite.config.ts"
+  ]
 }

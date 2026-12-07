@@ -68,11 +68,25 @@ The packages are not published, so this works inside the repository's workspace,
    export default defineConfig({ plugins: [effectLang()] });
    ```
 
-3. Edit: in VS Code, install the `.vsix` that `just vscode` builds, next to the TypeScript 7 extension. In Zed,
+3. Run: `effect-lang app.effect` from `@effect-lang/cli` runs a program the way `tsx` runs TypeScript: each `.effect`
+   file is compiled in memory when it loads. It runs under the runtime that runs the command, Node 22.18 or later,
+   Deno or Bun.
+
+   ```sh
+   effect-lang app.effect [arguments]       # without type checking
+   effect-lang --check app.effect           # tsc first, through the content mapper
+   effect-lang watch app.effect             # again after each change
+   node --import @effect-lang/cli app.ts    # a TypeScript entry point that imports .effect files
+   ```
+
+   Under Bun, stack traces show lines of the generated code, because Bun ignores the source maps of plugins
+   ([oven-sh/bun#6173](https://github.com/oven-sh/bun/issues/6173)).
+
+4. Edit: in VS Code, install the `.vsix` that `just vscode` builds, next to the TypeScript 7 extension. In Zed,
    install `editors/zed` as a dev extension. Both run the project's TypeScript 7 language server.
 
-4. Format: `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier. Build the binary
-   with `cargo install --path crates/effect_lang_cli`. Both editor extensions format with the compiler of the project's
+5. Format: `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier. Both editor
+   extensions format with the compiler of the project's
    `@effect-lang/content-mapper`. To turn that off, set `effectLang.format.enable` to `false` in VS Code, or add
    `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed.
 
@@ -81,7 +95,7 @@ The packages are not published, so this works inside the repository's workspace,
    for `*.effect`. An option the configuration does not set keeps its default: no semicolons, double quotes, trailing
    commas everywhere, and a width of 80 with Prettier or 100 otherwise.
 
-5. Teach your coding agent: `@effect-lang/wasm`, which both adapters depend on, ships an Agent Skill for
+6. Teach your coding agent: `@effect-lang/wasm`, which every package depends on, ships an Agent Skill for
    [TanStack Intent](https://tanstack.com/intent). `npx @tanstack/intent install` adds loading guidance to
    `AGENTS.md`, and `npx @tanstack/intent load @effect-lang/wasm#effect-lang` prints the skill. The skill teaches the
    language from scratch and bundles a script that compiles `.effect` files.

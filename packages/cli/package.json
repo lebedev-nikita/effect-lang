@@ -1,0 +1,21 @@
+{
+  "name": "@effect-lang/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The effect-lang command: runs .effect programs like tsx, and formats and prints .effect files",
+  "bin": {
+    "effect-lang": "./bin/effect-lang.ts"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "type": "module",
+  "exports": "./src/register.ts",
+  "dependencies": {
+    "@effect-lang/wasm": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

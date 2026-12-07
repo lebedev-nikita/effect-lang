@@ -1,0 +1,16 @@
+// Run by tests/cli.test.ts: greets each argument.
+import { Effect } from "effect"
+import { greet } from "./greet.effect"
+
+fn main(names: string[]) {
+  for (const name of names) {
+    const line = try {
+      greet(name)!
+    } catch (e: .Unknown) {
+      `who is ${e.who}?`
+    }
+    console.log(line)
+  }
+}
+
+Effect.runPromise(main(process.argv.slice(2)))

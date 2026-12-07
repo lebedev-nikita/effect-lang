@@ -23,15 +23,19 @@ extern "C" {
 }
 
 /// Formats a file with the options of the nearest Prettier or Oxfmt configuration, which
-/// `read_file` reads. Returns JSON: `{ code }`, or `{ diagnostics }` when the file has a syntax
-/// error, as in `compile`.
+/// `read_file` reads. Returns JSON: `{ code, problems }`, or `{ diagnostics, problems }` when the
+/// file has a syntax error, as in `compile`. `problems` has a message for each configuration file
+/// that could not be read. `path` is absolute.
 #[wasm_bindgen]
 pub fn format(source: &str, path: &str, read_file: &ReadFile) -> String {
     let mut read = |p: &str| read_file.call(&JsValue::NULL, p);
-    let (options, _) = effect_lang_compiler::format::config::options_for_file(path, &mut read);
+    let (options, problems) =
+        effect_lang_compiler::format::config::options_for_file(path, &mut read);
     match effect_lang_compiler::format::format(source, &options) {
-        Ok(code) => json!({ "code": code }).to_string(),
-        Err(diags) => json!({ "diagnostics": diagnostics(source, &diags) }).to_string(),
+        Ok(code) => json!({ "code": code, "problems": problems }).to_string(),
+        Err(diags) => {
+            json!({ "diagnostics": diagnostics(source, &diags), "problems": problems }).to_string()
+        }
     }
 }
 

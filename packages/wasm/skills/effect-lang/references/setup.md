@@ -1,7 +1,7 @@
 # Project setup
 
-An Effect Lang project needs TypeScript 7.1 or later for type-checking, Effect 4, and the two adapter packages. Both
-adapters run the compiler from `@effect-lang/wasm`.
+An Effect Lang project needs TypeScript 7.1 or later for type-checking, Effect 4, and the adapter packages it uses.
+Every adapter runs the compiler from `@effect-lang/wasm`.
 
 | Package | Role |
 |---|---|
@@ -9,6 +9,7 @@ adapters run the compiler from `@effect-lang/wasm`.
 | `typescript` 7.1 or later | Type-checks `.effect` files through a content mapper. Earlier versions cannot. |
 | `@effect-lang/content-mapper` | Lets `tsc` and the TypeScript language server read `.effect` files. |
 | `@effect-lang/vite-plugin` | Compiles `.effect` modules for Vite, Vite+, Vitest and `vp pack`. |
+| `@effect-lang/cli` | The `effect-lang` command: runs programs like `tsx`, formats files, prints generated code. |
 
 ## Type-checking
 
@@ -47,6 +48,22 @@ export default defineConfig({
 
 TypeScript and test files import `.effect` modules with the extension: `import { greet } from "./greet.effect"`.
 
+## Running programs
+
+`effect-lang` runs a `.effect` or TypeScript file the way `tsx` runs TypeScript: every `.effect` file is compiled in
+memory when it loads. It does not type-check unless asked.
+
+```sh
+effect-lang scripts/seed.effect --dry-run   # arguments after the file go to the program
+effect-lang --check src/server.effect       # tsc for the nearest tsconfig.json first; stops on any error
+effect-lang watch src/server.effect         # runs again after a change
+node --import @effect-lang/cli src/main.ts  # Node's own flags, with a TypeScript entry point
+```
+
+The program runs under the runtime that runs the command: `node`, `deno run --allow-all` or `bun`. A compile error
+stops it before anything runs, with the line and column. Node and Deno report runtime errors at `.effect` lines;
+Bun reports lines of the generated code.
+
 ## Building a library
 
 A library builds its JavaScript with `vp pack` and its declarations with `tsc`. For `tsc` to name the declarations
@@ -75,8 +92,7 @@ A library builds its JavaScript with `vp pack` and its declarations with `tsc`. 
 
 `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier, with the options of the
 project's Oxfmt or Prettier configuration. `effect-lang fmt --stdin-filepath <file>` formats standard input for an
-editor. The CLI is built from the Effect Lang repository with `cargo install --path crates/effect_lang_cli`. The VS
-Code and Zed extensions format with the compiler of the project's `@effect-lang/content-mapper`, with the same options.
+editor. Both come from `@effect-lang/cli`. The VS Code and Zed extensions format with the compiler of the project's `@effect-lang/content-mapper`, with the same options.
 
 ## When tooling fails
 

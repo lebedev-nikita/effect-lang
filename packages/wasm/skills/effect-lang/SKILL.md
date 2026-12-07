@@ -394,7 +394,8 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
 3. Run the project's tests; Vitest and Vite compile `.effect` imports through `@effect-lang/vite-plugin`. A test in
    TypeScript imports the module (`import { greeting } from "./greet.effect"`) and runs an effect with
    `Effect.runPromise(greeting("1").pipe(Effect.provide(UsersMemory)))`. For code that waits, use `TestClock` from
-   `effect/testing` and advance it.
+   `effect/testing` and advance it. A script runs with `effect-lang script.effect` from `@effect-lang/cli`, which
+   compiles in memory and does not type-check; `effect-lang --check script.effect` runs `tsc` first.
 
 The work is done when the compiler reports no diagnostics, `tsc` reports no errors in `.effect` files, and the tests
 pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, read

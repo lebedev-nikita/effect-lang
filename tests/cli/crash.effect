@@ -1,0 +1,13 @@
+// Run by tests/cli.test.ts: fails on line 10, which is further down in the generated code.
+import { Effect } from "effect"
+
+fn parse(text: string) {
+  const amount = try {
+    JSON.parse(text)
+  } catch (e) {
+    null
+  }
+  return amount.toFixed(2)
+}
+
+Effect.runPromise(parse("null"))

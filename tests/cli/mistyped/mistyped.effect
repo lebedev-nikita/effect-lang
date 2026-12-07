@@ -1,0 +1,14 @@
+// Run by tests/cli.test.ts with --check: the misspelled tag stops it before it runs.
+import { Effect } from "effect"
+import { greet } from "../greet.effect"
+
+fn main() {
+  const line = try {
+    greet("Ann")!
+  } catch (e: .Unkown) {
+    "?"
+  }
+  console.log(line)
+}
+
+Effect.runPromise(main())

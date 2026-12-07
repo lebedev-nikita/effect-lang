@@ -14,12 +14,15 @@ crates/
                            at most one response out
   effect_lang_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers,
                            `format` and `handleFormat` for editors
-  effect_lang_cli/         `effect-lang emit` and `effect-lang fmt`
+  effect_lang_cli/         `effect-lang emit --map` and `effect-lang fmt` for work on the compiler, without a
+                           WebAssembly build; users get the commands from `packages/cli`
 packages/
   wasm/            the compiler built by `just wasm` (generated, not committed), and the agent skill in `skills/`
   content-mapper/  the process TypeScript starts, and the formatting server editors start; both only frame
                    messages for the WebAssembly module
   vite-plugin/     compiles `.effect` modules for Vite, `vp pack` and Vitest
+  cli/             the `effect-lang` command: runs programs like tsx in Node, Deno and Bun, formats, prints the
+                   generated code
 editors/
   vscode/          language id, TextMate grammar, content mapper registration
   zed/             language definition and the TypeScript 7 language server
@@ -58,6 +61,27 @@ Checked against `typescript@7.1.1-rc`:
 Taken from the pull request description and not checked: one mapper process serves many projects; a build is up to
 date by the mapper's package name and version, so editing the mapper needs a version bump or `--force`; after five
 failures TypeScript stops using the mapper; edits such as rename are written back only through verbatim spans.
+
+## Running programs
+
+`@effect-lang/cli` compiles each `.effect` file in memory when a runtime loads it, and hands the runtime the generated
+TypeScript with an inline source map, as if the file were a `.ts` file. Type checking stays with `tsc`: a content mapper
+gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.ts` installs the loader, for
+`effect-lang` and for `node --import @effect-lang/cli`.
+
+- **Node 22.18 or later.** A `module.registerHooks` load hook returns the code as `module-typescript`, and Node strips
+  its types as it does for a `.ts` file. The hook turns source maps on, so stack traces show `.effect` lines.
+- **Deno** runs the same hook but takes only JavaScript from it, so the hook strips the types with
+  `module.stripTypeScriptTypes`, which keeps every position. Deno passes an error thrown by a hook on as a
+  `TypeError` that has the error's text.
+- **Bun** has no `registerHooks`; a runtime plugin returns the code with the `ts` loader.
+- **`--check`** runs the project's `tsc --noEmit --runExternalCode` for the nearest `tsconfig.json` before anything
+  loads. It runs `tsc` on Node in every runtime, because the content mapper does.
+- **`watch`** runs the command in Node's `--watch`, which follows every file the program loads. Bun and Deno do not
+  watch files that a plugin or a hook loads, so for them the command restarts the program when a source file of its
+  package changes.
+- **Service keys** start with the file's path from the nearest `package.json`. The Vite plugin uses Vite's root and the
+  content mapper the project's root; keys only need to agree within one process.
 
 ## Compiler
 
@@ -164,8 +188,10 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 - **Grammar.** `just grammar-test` parses every fixture with the tree-sitter grammar and fails on any error node.
 - **Agent skill.** `tests/format.rs` compiles every `effect` code block of the skill and fails on any diagnostic;
   `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/wasm` because Intent finds
-  skills in dependencies of dependencies, and both adapters depend on that package.
+  skills in dependencies of dependencies, and every adapter depends on that package.
 - **Library output.** `just example` builds `examples/library` and imports it as a consumer would.
+- **CLI.** `tests/cli.test.ts` runs `effect-lang` on the programs in `tests/cli` under Node, and under Bun and Deno
+  when they are installed. CI installs Bun.
 
 ## Limitations
 
@@ -183,3 +209,6 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   extension starts `bin/+format-server.ts` of the same package, a language server that only formats, and lists it
   before TypeScript's, which does not format `.effect` files.
 - **Generated code is readable but not pretty.** `effect-lang emit` shows it as is.
+- **Bun reports lines of the generated code.** Bun ignores the source map that a plugin returns
+  ([oven-sh/bun#6173](https://github.com/oven-sh/bun/issues/6173)), so its stack traces under `effect-lang` show lines
+  of the generated TypeScript. Node and Deno show `.effect` lines.
