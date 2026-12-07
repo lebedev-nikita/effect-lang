@@ -332,6 +332,30 @@ fn hugged_functions_keep_their_code() {
 }
 
 #[test]
+fn invoked_fn_hugs_like_a_function() {
+    // `fn () { … }()` gets an effect from a block. As the only or the last argument it stays on
+    // the line of the call as an `fn` does, also with a `.pipe(…)` or `!` after it, although
+    // Prettier does not hug a call.
+    assert_eq!(
+        fmt("const layer = Layer.unwrap(fn () { return makeLayer(Config.load()!) }())"),
+        "const layer = Layer.unwrap(fn () {\n  return makeLayer(Config.load()!)\n}())\n"
+    );
+    assert_eq!(
+        fmt("store.write(path, fn () { return render(path)! }().pipe(Effect.orDie))!"),
+        "store.write(path, fn () {\n  return render(path)!\n}().pipe(Effect.orDie))!\n"
+    );
+    assert_eq!(
+        fmt("console.log(fn () { return 1 }.pipe(Effect.orDie)()!)"),
+        "console.log(fn () {\n  return 1\n}.pipe(Effect.orDie)()!)\n"
+    );
+    // Two of them in a row break the call, as two functions do.
+    assert_eq!(
+        fmt("f(fn () { return 1 }(), fn () { return 2 }())"),
+        "f(\n  fn () {\n    return 1\n  }(),\n  fn () {\n    return 2\n  }(),\n)\n"
+    );
+}
+
+#[test]
 fn getters_and_catch() {
     assert_eq!(
         fmt("error E { id: string, get message() { return this.id } }"),
@@ -569,6 +593,9 @@ it.effect("pipe", fn () {
 }.pipe(Effect.provide(live)))
 run(fn <A>(a: A): A { return a }.pipe(Effect.retry({ times: 2 })), 1)
 const hugged = list.map(function <T>(x: T): T { return x })
+const unwrapped = Layer.unwrap(fn () { return makeLayer(Config.load()!) }().pipe(Effect.orDie))
+store.write(path, fn () { const text = render(path)!
+  return text }())!
 
 export default chains
 // The end.

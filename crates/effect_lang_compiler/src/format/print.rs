@@ -1224,7 +1224,7 @@ impl<'a> Printer<'a> {
             ExprKind::Member { .. }
             | ExprKind::Index { .. }
             | ExprKind::Call { .. }
-            | ExprKind::Run(_) => self.chain(e),
+            | ExprKind::Run(_) => self.chain(e, false),
             ExprKind::New {
                 callee,
                 type_args,
@@ -1521,6 +1521,7 @@ impl<'a> Printer<'a> {
             }
             ExprKind::Fn(f) => self.fn_def(f, true),
             ExprKind::Function(f) => self.function(f, true),
+            _ if is_invoked_fn(e) => self.chain(e, true),
             _ => doc,
         }
     }
@@ -1718,11 +1719,16 @@ impl<'a> Printer<'a> {
     }
 
     /// A chain of member accesses, calls, index accesses and `!`, as Prettier prints them: on
-    /// one line when it fits, otherwise one `.call()` per line.
-    fn chain(&mut self, e: &Expr) -> Doc {
+    /// one line when it fits, otherwise one `.call()` per line. `hugged` prints a function at its
+    /// head as a hugged argument.
+    fn chain(&mut self, e: &Expr, hugged: bool) -> Doc {
         let mut segs: Vec<&Expr> = Vec::new();
         let head = flatten_chain(e, &mut segs);
-        let head_doc = self.expr(head);
+        let head_doc = if hugged {
+            self.hugged(head, NIL, false)
+        } else {
+            self.expr(head)
+        };
         let docs: Vec<Doc> = segs.iter().map(|s| self.segment(s)).collect();
         let calls: Vec<&Expr> = segs
             .iter()
@@ -2015,8 +2021,11 @@ fn should_group_last(args: &[Arg]) -> bool {
         return false;
     }
     if let Some(prev) = args.len().checked_sub(2).map(|i| &args[i]) {
-        let same =
-            std::mem::discriminant(&prev.expr.kind) == std::mem::discriminant(&last.expr.kind);
+        let same = if is_invoked_fn(&last.expr) {
+            is_invoked_fn(&prev.expr)
+        } else {
+            std::mem::discriminant(&prev.expr.kind) == std::mem::discriminant(&last.expr.kind)
+        };
         if same {
             return false;
         }
@@ -2043,11 +2052,33 @@ fn should_group_first(args: &[Arg]) -> bool {
         && is_simple_arg(&second.expr, 0)
 }
 
+/// `fn () { … }()`, maybe followed by more of a chain such as `.pipe(…)`: the language's way to
+/// get an effect from a block. Unlike Prettier, which does not hug a call, it is hugged as an `fn`
+/// is.
+fn is_invoked_fn(e: &Expr) -> bool {
+    if !matches!(
+        e.kind,
+        ExprKind::Call { .. } | ExprKind::Member { .. } | ExprKind::Index { .. } | ExprKind::Run(_)
+    ) {
+        return false;
+    }
+    let mut segs = Vec::new();
+    let head = flatten_chain(e, &mut segs);
+    matches!(head.kind, ExprKind::Fn(_))
+        && segs
+            .first()
+            .is_some_and(|s| matches!(s.kind, ExprKind::Call { .. }))
+}
+
 fn could_expand(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Object(p) => !p.is_empty(),
         ExprKind::Array(a) => !a.is_empty(),
         ExprKind::Fn(_) | ExprKind::Function(_) => true,
+        ExprKind::Call { .. }
+        | ExprKind::Member { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::Run(_) => is_invoked_fn(e),
         ExprKind::Arrow(f) => match &f.body {
             Body::Block(_) => true,
             Body::Expr(b) => {

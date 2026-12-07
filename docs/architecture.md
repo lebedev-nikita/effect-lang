@@ -149,6 +149,8 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   `where` list before another field always breaks the declaration, because the commas would run together.
 - **Parentheses are kept as written.** The printer adds them only where Prettier does, around a broken `return` value
   and around a conditional body of an arrow function.
+- **The language's own forms get layouts of their own.** `fn () { … }()`, the way to get an effect from a block, stays
+  on the line of the call as the only or the last argument, as a function does; Prettier does not hug a call.
 - **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement
   with a comment anywhere else is printed as written, with its lines re-indented.
 - **`format()` checks its own result** (`format/verify.rs`) and returns an error instead of text that would change
