@@ -454,7 +454,7 @@ impl<'a> Printer<'a> {
                 None => Doc::from("return"),
             },
             StmtKind::Throw { arg, .. } => self.keyword_arg("throw", arg),
-            StmtKind::Try(t) => self.try_node(t),
+            StmtKind::Try(t) => self.try_node(t, false),
             StmtKind::Match(m) => self.match_node(m),
             StmtKind::Scope { body, .. } => cat!["scope ", self.block(body)],
             StmtKind::Defer { body, .. } => {
@@ -640,8 +640,11 @@ impl<'a> Printer<'a> {
         ]
     }
 
-    fn try_node(&mut self, t: &TryNode) -> Doc {
-        let mut d = cat!["try ", self.block(&t.body)];
+    /// A `try`. One used as a value stays on one line as the author wrote it; see
+    /// [`Printer::one_line_try`].
+    fn try_node(&mut self, t: &TryNode, value: bool) -> Doc {
+        let one_line = value && self.one_line_try(t);
+        let mut d = cat!["try ", self.try_block(&t.body, one_line)];
         let mut prev = t.body.span.end;
         for c in &t.catches {
             let lead = self.take_comments(prev, c.kw.start);
@@ -661,7 +664,11 @@ impl<'a> Printer<'a> {
                     }
                 }
             };
-            let body = self.block_after_comments(&c.body, lead);
+            let body = if one_line {
+                self.try_block(&c.body, true)
+            } else {
+                self.block_after_comments(&c.body, lead)
+            };
             d = cat![d, " ", head, " ", body];
         }
         if let Some((kw, b)) = &t.finally {
@@ -669,7 +676,31 @@ impl<'a> Printer<'a> {
             let body = self.block_after_comments(b, lead);
             d = cat![d, " finally ", body];
         }
-        d
+        if one_line { group(d) } else { d }
+    }
+
+    /// Whether a `try` used as a value may stay on one line: each of its blocks holds one
+    /// expression, it has no `finally` and no comments, and, as with an object in Prettier, the
+    /// author wrote its first expression on the line of `try {`. It stays there when it fits;
+    /// otherwise every block breaks, and the line break after `try {` keeps it broken.
+    fn one_line_try(&self, t: &TryNode) -> bool {
+        let single =
+            |b: &Block| matches!(b.stmts.as_slice(), [s] if matches!(s.kind, StmtKind::Expr(_)));
+        t.finally.is_none()
+            && single(&t.body)
+            && t.catches.iter().all(|c| single(&c.body))
+            && !self.has_unused(t.span)
+            && !self.newline_between(t.body.span.start, t.body.stmts[0].span.start)
+    }
+
+    /// A block of a `try`: `{ a }` in the group of a one-line `try`, which breaks it with the
+    /// others.
+    fn try_block(&mut self, b: &Block, one_line: bool) -> Doc {
+        if !one_line {
+            return self.block(b);
+        }
+        let s = self.stmt(&b.stmts[0]);
+        cat!["{", indent(cat![line(), s]), line(), "}"]
     }
 
     fn match_node(&mut self, m: &MatchNode) -> Doc {
@@ -1300,7 +1331,7 @@ impl<'a> Printer<'a> {
                 test, then, els, ..
             } => group(self.cond_chain(test, then, els)),
             ExprKind::Match(m) => self.match_node(m),
-            ExprKind::Try(t) => self.try_node(t),
+            ExprKind::Try(t) => self.try_node(t, true),
             ExprKind::Scope { body, .. } => cat!["scope ", self.block(body)],
             ExprKind::Each(f) => self.for_of(f, "each"),
             ExprKind::Par { args, parens, .. } => cat!["par", self.args(args, *parens)],

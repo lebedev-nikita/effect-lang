@@ -363,9 +363,54 @@ fn getters_and_catch() {
     );
     assert_eq!(
         fmt(
-            "fn f() {\n  return try { g()! } catch (e:.A|.B) { e._tag } catch .C { 0 } catch (e) { 1 }\n}"
+            "fn f() {\n  return try {\n g()! } catch (e:.A|.B) { e._tag } catch .C { 0 } catch (e) { 1 }\n}"
         ),
         "fn f() {\n  return try {\n    g()!\n  } catch (e: .A | .B) {\n    e._tag\n  } catch .C {\n    0\n  } catch (e) {\n    1\n  }\n}\n"
+    );
+}
+
+#[test]
+fn one_line_try() {
+    // A `try` used as a value stays on one line when each block holds one expression, it fits,
+    // and, as with an object in Prettier, the author wrote it so: no line break after `try {`.
+    let one = "const a = try { load(s)! } catch .A { 0 } catch (e) { panic(e) }\n";
+    assert_eq!(fmt(one), one);
+    assert_eq!(
+        fmt("return try { load(s)! }\ncatch (e) {\n  0\n}"),
+        "return try { load(s)! } catch (e) { 0 }\n"
+    );
+    let broken = "const a = try {\n  load(s)!\n} catch (e) {\n  0\n}\n";
+    assert_eq!(fmt(broken), broken);
+    // Otherwise every block breaks: when it does not fit, for a statement, for a `throw`, and
+    // for a comment.
+    let narrow = FormatOptions {
+        print_width: 30,
+        ..FormatOptions::default()
+    };
+    assert_eq!(
+        fmt_with("const a = try { load(s)! } catch (e) { 0 }", narrow),
+        broken
+    );
+    assert_eq!(
+        fmt("try { log(s)! } catch (e) { 0 }"),
+        "try {\n  log(s)!\n} catch (e) {\n  0\n}\n"
+    );
+    assert_eq!(
+        fmt("const a = try { load(s)! } catch (e) { throw e }"),
+        "const a = try {\n  load(s)!\n} catch (e) {\n  throw e\n}\n"
+    );
+    assert_eq!(
+        fmt("const a = try { load(s)! /* c */ } catch (e) { 0 }"),
+        "const a = try {\n  load(s)! /* c */\n} catch (e) {\n  0\n}\n"
+    );
+    // With semicolons, each statement keeps its own.
+    let semi = FormatOptions {
+        semi: true,
+        ..FormatOptions::default()
+    };
+    assert_eq!(
+        fmt_with("const a = try { load(s)! } catch (e) { 0 }", semi),
+        "const a = try { load(s)!; } catch (e) { 0; };\n"
     );
 }
 
@@ -596,6 +641,7 @@ const hugged = list.map(function <T>(x: T): T { return x })
 const unwrapped = Layer.unwrap(fn () { return makeLayer(Config.load()!) }().pipe(Effect.orDie))
 store.write(path, fn () { const text = render(path)!
   return text }())!
+const recovered = try { load(s)! } catch .NotFound { 0 } catch (e) { panic(e) }
 
 export default chains
 // The end.
