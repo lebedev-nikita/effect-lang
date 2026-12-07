@@ -253,3 +253,47 @@ export fn positiveOrDie(n: number) {
 
 export const positiveOrDieGivesNumber: [Effect.Success<ReturnType<typeof positiveOrDie>>] extends [number] ? true : false =
   true
+
+// `catch { … }` is `catch (e)` without the binding: after tags, alone, and in a plain function.
+export fn lookupOrDefault(id: string) {
+  return try {
+    find(id)!
+  } catch .NotFound {
+    "guest"
+  } catch {
+    "unavailable"
+  }
+}
+
+export fn parseOrNull(text: string) {
+  const value: unknown = try {
+    JSON.parse(text)
+  } catch {
+    null
+  }
+  return value
+}
+
+export fn positiveOrNone(n: number) {
+  return try {
+    positive(n)
+  } catch {
+    "none"
+  }
+}
+
+export const lengthOrZero = (text: string) => {
+  try {
+    return nonEmpty(text).length
+  } catch {
+    return 0
+  }
+}
+
+export const positiveOrMinus = (n: number) => {
+  try {
+    return positive(n)
+  } catch {
+    return -1
+  }
+}

@@ -233,7 +233,8 @@ fn lookup(id: string) {
   share an arm and one binding: in `catch (e: .NotFound | .Timeout)`, `e` is a `NotFound | Timeout`. Without a
   binding: `catch .NotFound | .Timeout { … }`.
 - `catch (e)` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
-  `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it.
+  `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it. Without a use for `e`, write
+  `catch { … }`: `try { load()! } catch { 0 }`. Both forms work in a plain function too.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
 - The blocks of `try` and `catch`, like those of `scope`, `defer`, `release` and `par`, cannot assign a variable
   declared outside them. Give the `try` a value and assign that, `count += try { send()!; 0 } catch .Timeout { 1 }`;

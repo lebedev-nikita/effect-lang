@@ -81,6 +81,27 @@ fn removed_typescript_syntax() {
     check("const f = async () => 1", REMOVED, "async");
 }
 
+// spec: try
+#[test]
+fn catch_without_a_binding() {
+    valid("fn f() {\n  return try { g()! } catch { null }\n}");
+    valid("error A {}\nfn f() {\n  return try { g()! } catch .A { 1 } catch { 2 }\n}");
+    valid("fn f() {\n  try { g()! } catch {}\n}");
+    valid("const f = () => {\n  try { return g() } catch { return null }\n}");
+    valid("const f = () => {\n  try { g() } catch {} finally { h() }\n}");
+    check(
+        "error A {}\nfn f() {\n  return try { g()! } catch { 1 } catch .A { 2 }\n}",
+        effect_lang_compiler::diagnostics::SYNTAX,
+        "catch { 1 }",
+    );
+    // Used as a value, it needs a value like any other arm.
+    check(
+        "fn f() {\n  return try { g()! } catch {}\n}",
+        MISPLACED,
+        "}\n}",
+    );
+}
+
 // spec: typescript
 #[test]
 fn type_assertions() {

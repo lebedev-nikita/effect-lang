@@ -417,8 +417,8 @@ pub enum CatchKind {
         tags: Vec<VariantRef>,
         bind: Option<Pattern>,
     },
-    /// `catch (e) { … }`.
-    All(Span),
+    /// `catch (e) { … }`, or `catch { … }` without a binding.
+    All(Option<Span>),
 }
 
 #[derive(Debug, Clone)]

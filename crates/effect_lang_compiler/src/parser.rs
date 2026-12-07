@@ -2275,10 +2275,15 @@ impl<'a> Parser<'a> {
         while self.is("catch") {
             let ckw = self.bump();
             if let Some(last) = catches.last()
-                && matches!(last.kind, CatchKind::All(_))
+                && let CatchKind::All(bind) = last.kind
             {
+                let form = if bind.is_some() {
+                    "'catch (e)'"
+                } else {
+                    "'catch' without tags"
+                };
                 return Err(syntax(
-                    "'catch (e)' catches every error and must come last",
+                    format!("{form} catches every error and must come last"),
                     last.span,
                 ));
             }
@@ -2302,7 +2307,7 @@ impl<'a> Parser<'a> {
                     }
                 } else {
                     match bind {
-                        Pattern::Ident(s) => CatchKind::All(s),
+                        Pattern::Ident(s) => CatchKind::All(Some(s)),
                         other => {
                             return Err(syntax(
                                 "A catch without tags binds a name, as in catch (e); fields are \
@@ -2319,6 +2324,8 @@ impl<'a> Parser<'a> {
                     tags: self.catch_tags()?,
                     bind: None,
                 }
+            } else if self.is("{") {
+                CatchKind::All(None)
             } else if self.tok().kind == TokenKind::Ident && self.peek_is(1, "{") {
                 let t = self.tok();
                 return Err(Diagnostic::new(
@@ -2331,8 +2338,9 @@ impl<'a> Parser<'a> {
                     t.end,
                 ));
             } else {
-                return Err(self
-                    .unexpected("tags such as .NotFound, or a binding in parentheses: catch (e)"));
+                return Err(self.unexpected(
+                    "tags such as .NotFound, a binding in parentheses such as (e), or a block",
+                ));
             };
             let cbody = self.block()?;
             end = cbody.span.end;

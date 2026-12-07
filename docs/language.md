@@ -377,15 +377,17 @@ const user = try { Users.find(id)! }
   catch (e) { null }                                                // everything else
 ```
 
+Without a use for the error, `catch { … }` handles everything else as `catch (e)` does: `try { load()! } catch { 0 }`.
+
 - A tagged `catch` removes that error from the function's type. Unhandled errors stay in it.
 - A tag must be one that the `try` block can fail with; `tsc` reports a misspelled or impossible tag at the tag.
 - The binding goes in parentheses before the tags. With several tags it covers all of them: in
   `catch (e: .Offline | .Overloaded)`, `e` is an `Offline | Overloaded`. Without a binding, the tags follow `catch`
   directly: `catch .Offline | .Overloaded { … }`.
 - The tags after `:` are tags, not types: `catch (e: NotFound)` without the dot is an error.
-- `catch (e)` must come last and must name its binding. It also catches exceptions thrown by code written inside the
+- `catch (e)` must come last, and its binding is a name. It also catches exceptions thrown by code written inside the
   `try` block, except a [`panic`](#throw-and-panic). They arrive as `UnknownError`, with the original exception in
-  `e.cause`. Tagged arms never catch exceptions.
+  `e.cause`. Tagged arms never catch exceptions. `catch { … }` is the same without the binding.
 - `return` inside either block leaves the function.
 
 ### `await` and the `try` marker

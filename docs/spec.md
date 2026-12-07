@@ -151,7 +151,7 @@ Helpers are defined in the generated module only when it uses them.
 | `$ret` | `<A>(a: NoInfer<A>) => A` | a result type in a partial signature |
 | `$is` | a type guard over several tags | `is .A \| .B` |
 | `$none`, `$some` | a marker and a filter | `continue` in `each … par` |
-| `$panicKey`, `$panic`, `$isPanic`, `$rethrow`, `$unpanic` | a marked exception and the code that passes it on | `panic` in a plain function; `catch (e)`; `await`; `try call()` |
+| `$panicKey`, `$panic`, `$isPanic`, `$rethrow`, `$unpanic` | a marked exception and the code that passes it on | `panic` in a plain function; `catch (e)` and `catch { … }`; `await`; `try call()` |
 | `$Enum_X`, `$Type_X` | schema constants | `enum`, schema-backed `type` |
 | `$Encoded_X` | the encoded type of a recursive declaration | a field type in a cycle |
 
@@ -402,8 +402,8 @@ fn load(id: string) {
 **Guarantees.**
 
 - `throw` puts the error in the function's type.
-- `panic` is a defect everywhere. No `catch` handles it, and `catch (e)` and a plain `catch` rethrow the marked
-  exception.
+- `panic` is a defect everywhere. No `catch` handles it: `catch (e)`, `catch { … }` and a `catch` in a plain function
+  rethrow the marked exception.
 - A `throw` in a plain function is a JavaScript exception, which an enclosing `catch (e)` catches as an
   `UnknownError`.
 
@@ -417,6 +417,7 @@ try { … }
   catch ({ after }: .Timeout) { … }        // destructured fields
   catch (e: .Offline | .Overloaded) { … }  // several tags, one binding of their union
   catch (e) { … }                          // every other error; must come last
+  catch { … }                              // the same without a binding
 ```
 
 **Compiles to.** The `try` block and the `catch` arms become two generators. The arms test the tag of the error in
@@ -481,6 +482,22 @@ fn parse(text: string) {
     }
 ```
 
+`catch { … }` is `catch (e)` without the binding: it handles every error and exception the same way.
+
+```ts effect
+fn parse(text: string) {
+  return try { JSON.parse(text) } catch { null }
+}
+```
+
+```ts output
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    {
+      return null
+    }
+  })))
+```
+
 How the generators complete depends on how the `try` is used; see [Blocks](#blocks).
 
 **Rules.**
@@ -488,7 +505,19 @@ How the generators complete depends on how the `try` is used; see [Blocks](#bloc
 - A `try` needs a `catch`, and `finally` is not available in effectful code.
 - `catch e` and `catch .A(e)`, the old forms, are errors that show the new form.
 - `catch (e: NotFound)` without the dot is an error, as is `catch ({ x })` without tags.
-- In a plain function, `try`, `catch (e)` and `finally` are JavaScript's, and `catch (e)` rethrows a panic.
+- `catch (e)` and `catch { … }` come last.
+- In a plain function, `try`, `catch (e)`, `catch { … }` and `finally` are JavaScript's, and the `catch` rethrows a
+  panic. Without a binding, it gets one to do that:
+
+```ts effect
+const parse = (text: string) => {
+  try { return JSON.parse(text) } catch { return null }
+}
+```
+
+```ts output
+  try { return JSON.parse(text) } catch ($x) { $rethrow($x); { return null } }
+```
 
 ```ts effect body
 try { Mail.send(user)! }

@@ -647,7 +647,8 @@ impl<'a> Printer<'a> {
             let lead = self.take_comments(prev, c.kw.start);
             prev = c.body.span.end;
             let head = match &c.kind {
-                CatchKind::All(name) => cat!["catch (", self.src_doc(*name), ")"],
+                CatchKind::All(Some(name)) => cat!["catch (", self.src_doc(*name), ")"],
+                CatchKind::All(None) => Doc::from("catch"),
                 CatchKind::Tags { tags, bind } => {
                     let ts: Vec<Doc> = tags
                         .iter()
