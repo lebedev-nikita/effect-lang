@@ -16,6 +16,11 @@ pub const RESERVED_WORDS: &[&str] = &[
 const ASSERTION: &str = "Type assertions are not part of the language; annotate a declaration \
      (const x: T = …), check with 'satisfies', or decode the value with a schema";
 
+/// Members of every `error` that a getter cannot replace; `message` can.
+const ERROR_MEMBERS: &[&str] = &[
+    "_tag", "name", "stack", "cause", "pipe", "toJSON", "toString", "asEffect",
+];
+
 const ASSIGN_OPS: &[&str] = &[
     "=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=",
     "??=",
@@ -704,24 +709,53 @@ impl<'a> Parser<'a> {
         Ok(checks)
     }
 
-    fn fields(&mut self) -> PResult<(Vec<Field>, Span)> {
+    /// The fields of a `struct`, `error` or variant, and the getters of the first two.
+    fn fields(&mut self, allow_getters: bool) -> PResult<(Vec<Field>, Vec<Getter>, Span)> {
         let open = self.expect("{")?;
         let mut fields = Vec::new();
+        let mut getters = Vec::new();
         self.with_nl(true, |p| {
             while !p.is("}") {
                 let name = p.ident()?;
+                if name.text(p.src) == "get"
+                    && allow_getters
+                    && p.tok().kind == TokenKind::Ident
+                    && p.peek_is(1, "(")
+                {
+                    let gname = p.ident()?;
+                    p.expect("(")?;
+                    if !p.is(")") {
+                        let t = p.tok();
+                        return Err(syntax("A getter takes no parameters", span_of(&t)));
+                    }
+                    p.expect(")")?;
+                    let ret = if p.eat(":").is_some() {
+                        Some(p.ty(TypeCtx::Normal)?)
+                    } else {
+                        None
+                    };
+                    let body = p.block()?;
+                    getters.push(Getter {
+                        span: name.to(body.span),
+                        name: gname,
+                        ret,
+                        body,
+                    });
+                    p.eat(",");
+                    continue;
+                }
                 if p.is("(")
                     || (matches!(p.text_of(p.tok()), "get" | "set") && p.peek_is(1, "("))
                     || (matches!(name.text(p.src), "get" | "set")
                         && p.tok().kind == TokenKind::Ident)
                 {
-                    return Err(Diagnostic::new(
-                        SYNTAX,
-                        "A struct or error has only fields; write a function that takes the value, \
-                         or put a class in a .ts module",
-                        name.start,
-                        p.tok().end,
-                    ));
+                    let msg = if allow_getters {
+                        "A struct or error has fields and getters (get label() { … }); write a \
+                         function that takes the value, or put a class in a .ts module"
+                    } else {
+                        "A variant has only fields; write a function that takes the value"
+                    };
+                    return Err(Diagnostic::new(SYNTAX, msg, name.start, p.tok().end));
                 }
                 let optional = p.eat("?").is_some();
                 p.expect(":")?;
@@ -768,7 +802,31 @@ impl<'a> Parser<'a> {
             Ok(())
         })?;
         let close = self.expect("}")?;
-        Ok((fields, open.to(close)))
+        Ok((fields, getters, open.to(close)))
+    }
+
+    /// A getter needs a name of its own, and an `error` keeps the members every error has.
+    fn check_getters(&mut self, fields: &[Field], getters: &[Getter], is_error: bool) {
+        for g in getters {
+            let name = g.name.text(self.src);
+            if fields.iter().any(|f| f.name.text(self.src) == name) {
+                self.diags.push(Diagnostic::new(
+                    MISPLACED,
+                    format!("'{name}' is already a field; a getter needs a name of its own"),
+                    g.name.start,
+                    g.name.end,
+                ));
+            } else if is_error && ERROR_MEMBERS.contains(&name) {
+                self.diags.push(Diagnostic::new(
+                    RESERVED,
+                    format!(
+                        "'{name}' is a member of every error; only 'message' can be replaced by a getter"
+                    ),
+                    g.name.start,
+                    g.name.end,
+                ));
+            }
+        }
     }
 
     // ---------------------------------------------------------------- patterns and parameters
@@ -2130,6 +2188,36 @@ impl<'a> Parser<'a> {
         Ok(VariantRef { dot, name })
     }
 
+    /// The tags of a `catch`: `.A | .B`.
+    fn catch_tags(&mut self) -> PResult<Vec<VariantRef>> {
+        let mut tags = Vec::new();
+        loop {
+            let dot = self.expect(".")?;
+            let name = self.ident()?;
+            tags.push(VariantRef { dot, name });
+            if self.is("(") && !self.tok().nl {
+                let group = self.skip_group("(", ")")?;
+                let inner = self.src[group.start as usize + 1..group.end as usize - 1].trim();
+                let names: Vec<String> = tags
+                    .iter()
+                    .map(|t| format!(".{}", t.name.text(self.src)))
+                    .collect();
+                return Err(Diagnostic::new(
+                    REMOVED,
+                    format!(
+                        "Write the binding in parentheses before the tags: catch ({inner}: {}) {{ … }}",
+                        names.join(" | ")
+                    ),
+                    group.start,
+                    group.end,
+                ));
+            }
+            if self.eat("|").is_none() {
+                return Ok(tags);
+            }
+        }
+    }
+
     /// Checks that only the last of several patterns binds: `.A | .B(e)` binds `e` for both.
     fn check_alternatives(&self, pats: &[Pat]) -> PResult<()> {
         let n = pats.len();
@@ -2156,26 +2244,61 @@ impl<'a> Parser<'a> {
                 && matches!(last.kind, CatchKind::All(_))
             {
                 return Err(syntax(
-                    "'catch e' catches everything and must come last",
+                    "'catch (e)' catches every error and must come last",
                     last.span,
                 ));
             }
             let kind = if self.is("(") {
+                self.bump();
+                let bind = self.with_nl(false, |p| p.pattern())?;
+                let kind = if self.eat(":").is_some() {
+                    if !self.is(".") {
+                        let t = self.tok();
+                        return Err(Diagnostic::new(
+                            SYNTAX,
+                            "After ':' a catch lists the tags it handles, such as \
+                             catch (e: .NotFound | .Timeout); catch (e) handles every error",
+                            t.start,
+                            t.end,
+                        ));
+                    }
+                    CatchKind::Tags {
+                        tags: self.catch_tags()?,
+                        bind: Some(bind),
+                    }
+                } else {
+                    match bind {
+                        Pattern::Ident(s) => CatchKind::All(s),
+                        other => {
+                            return Err(syntax(
+                                "A catch without tags binds a name, as in catch (e); fields are \
+                                 destructured after tags: catch ({ id }: .NotFound)",
+                                other.span(),
+                            ));
+                        }
+                    }
+                };
+                self.expect(")")?;
+                kind
+            } else if self.is(".") {
+                CatchKind::Tags {
+                    tags: self.catch_tags()?,
+                    bind: None,
+                }
+            } else if self.tok().kind == TokenKind::Ident && self.peek_is(1, "{") {
+                let t = self.tok();
                 return Err(Diagnostic::new(
                     REMOVED,
-                    "Write the binding without parentheses: catch e { … }",
-                    ckw.start,
-                    self.tok().end,
+                    format!(
+                        "Write the binding in parentheses: catch ({}) {{ … }}",
+                        self.text_of(t)
+                    ),
+                    t.start,
+                    t.end,
                 ));
-            } else if self.is(".") {
-                let mut pats = vec![self.variant_pat()?];
-                while self.eat("|").is_some() {
-                    pats.push(self.variant_pat()?);
-                }
-                self.check_alternatives(&pats)?;
-                CatchKind::Tags(pats)
             } else {
-                CatchKind::All(self.binding_ident()?)
+                return Err(self
+                    .unexpected("tags such as .NotFound, or a binding in parentheses: catch (e)"));
             };
             let cbody = self.block()?;
             end = cbody.span.end;
@@ -2407,12 +2530,14 @@ impl<'a> Parser<'a> {
             {
                 let kw = self.bump();
                 let name = self.binding_ident()?;
-                let (fields, braces) = self.fields()?;
+                let (fields, getters, braces) = self.fields(true)?;
+                self.check_getters(&fields, &getters, text == "error");
                 let d = DataDecl {
                     span: kw.to(braces),
                     kw,
                     name,
                     fields,
+                    getters,
                 };
                 if text == "struct" {
                     StmtKind::Struct(d)
@@ -2801,7 +2926,8 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 let (fields, end) = if p.is("{") {
-                    p.fields()?
+                    let (fields, _, end) = p.fields(false)?;
+                    (fields, end)
                 } else {
                     (vec![], vname)
                 };

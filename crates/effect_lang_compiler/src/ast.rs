@@ -412,7 +412,12 @@ pub struct MatchNode {
 
 #[derive(Debug, Clone)]
 pub enum CatchKind {
-    Tags(Vec<Pat>),
+    /// `catch .A | .B { … }`, or with a binding `catch (e: .A | .B) { … }`.
+    Tags {
+        tags: Vec<VariantRef>,
+        bind: Option<Pattern>,
+    },
+    /// `catch (e) { … }`.
     All(Span),
 }
 
@@ -515,6 +520,16 @@ pub struct DataDecl {
     pub kw: Span,
     pub name: Span,
     pub fields: Vec<Field>,
+    pub getters: Vec<Getter>,
+}
+
+/// `get name(): T { … }` in a `struct` or `error`.
+#[derive(Debug, Clone)]
+pub struct Getter {
+    pub span: Span,
+    pub name: Span,
+    pub ret: Option<Span>,
+    pub body: Block,
 }
 
 #[derive(Debug, Clone)]

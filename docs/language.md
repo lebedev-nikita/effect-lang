@@ -339,8 +339,8 @@ fn depth(t: Tree): number throws never uses never {
 no type and is not caught by `catch`.
 
 In a plain function, including an arrow function inside an `fn`, `throw` throws a JavaScript exception, which a
-`catch e` around the code that calls it catches. `panic` stays a defect there too: it throws an exception that
-`catch e`, a `catch` in a plain function, `try call()` and `await` pass on, so the effect that called the function
+`catch (e)` around the code that calls it catches. `panic` stays a defect there too: it throws an exception that
+`catch (e)`, a `catch` in a plain function, `try call()` and `await` pass on, so the effect that called the function
 dies. Called from TypeScript, such a function throws the value when it is an `Error`, and otherwise an `Error` with
 the value as its message and `cause`.
 
@@ -357,23 +357,25 @@ const address = server.address() ?? panic("server is not listening")
 
 ```ts
 const user = try { Users.find(id)! }
-  catch .NotFound { guest }                                       // by tag
-  catch .Banned(e) { throw new Refused({ reason: e.reason }) }    // bind the error
-  catch .Timeout({ after }) {                                     // destructure its fields
+  catch .NotFound { guest }                                         // by tag
+  catch (e: .Banned) { throw new Refused({ reason: e.reason }) }    // bind the error
+  catch ({ after }: .Timeout) {                                     // destructure its fields
     Log.warn(`timed out after ${after}`)!
     cached
   }
-  catch e { null }                                                // everything else
+  catch (e: .Offline | .Overloaded) { fallback(e._tag) }           // several tags, one binding
+  catch (e) { null }                                                // everything else
 ```
 
 - A tagged `catch` removes that error from the function's type. Unhandled errors stay in it.
 - A tag must be one that the `try` block can fail with; `tsc` reports a misspelled or impossible tag at the tag.
-- Several tags can share an arm, as in `match`: `catch .NotFound | .Timeout(e) { … }`. The binding after the last
-  tag covers all of them, so `e` is a `NotFound | Timeout`.
-- `catch e` must come last and must name its binding. It also catches exceptions thrown by code written inside the
+- The binding goes in parentheses before the tags. With several tags it covers all of them: in
+  `catch (e: .Offline | .Overloaded)`, `e` is an `Offline | Overloaded`. Without a binding, the tags follow `catch`
+  directly: `catch .Offline | .Overloaded { … }`.
+- The tags after `:` are tags, not types: `catch (e: NotFound)` without the dot is an error.
+- `catch (e)` must come last and must name its binding. It also catches exceptions thrown by code written inside the
   `try` block, except a [`panic`](#throw-and-panic). They arrive as `UnknownError`, with the original exception in
-  `e.cause`. Tagged arms never catch
-  exceptions.
+  `e.cause`. Tagged arms never catch exceptions.
 - `return` inside either block leaves the function.
 
 ### `await` and the `try` marker
@@ -398,7 +400,7 @@ fn loadConfig(path: string) {
 `await` and the `try` marker apply to the expression that follows, with the precedence of `await` in JavaScript. Their
 operand cannot contain `!`, `await` or another `try` marker; bind such a value to a `const` first.
 
-An exception from an unmarked call is a defect, unless it happens inside a `try` block with a `catch e` arm.
+An exception from an unmarked call is a defect, unless it happens inside a `try` block with a `catch (e)` arm.
 
 `!` on a value that is not an effect and `await` on a value that is not a promise are `tsc` errors. `Option` and `Result`
 values from Effect are not effects: turn them into one with `Effect.fromOption(o)!` and `Effect.fromResult(r)!`, which
@@ -530,6 +532,32 @@ const order = new Order({ id: "o1", total: 10, payment: .Cash(), tags: [] })
 throw new Declined({ order, reason: "limit", cause: undefined })
 ```
 
+A `struct` or `error` can have getters, which compute a value from the fields with `this`. A getter is plain code,
+takes no parameters and is not part of the schema: `new` and the JSON form have only the fields. A `message` getter
+replaces the message of an error, which logs and `Cause` show. Methods, setters and `static` members are not part of
+the language; write a function that takes the value. A getter cannot share its name with a field, and on an `error`
+it cannot replace `name`, `stack`, `cause` or another member that every error has. Variants of an `enum` have only
+fields.
+
+```ts
+struct Money {
+  amount: number
+  currency: "EUR" | "USD"
+
+  get label(): string {
+    return `${this.amount.toFixed(2)} ${this.currency}`
+  }
+}
+
+error NotFound {
+  id: string
+
+  get message() {
+    return `user ${this.id} not found`
+  }
+}
+```
+
 ### Constraints
 
 `where` after a field type adds checks from Effect's `Schema` module, separated by commas. A value that fails a check is
@@ -586,7 +614,8 @@ constructor function, and the short form is a compile error.
 
 Patterns use the short form without an empty call, so the parentheses show which is which: `.Cash()` creates a value,
 `.Cash` tests for one. A pattern can test the tag alone (`.Card`), bind the whole value (`.Card(c)`) or destructure its
-fields (`.Card({ last4 })`). Patterns appear after `is`, in `match` arms and in `catch`.
+fields (`.Card({ last4 })`) in a `match` arm. After `is` and in `catch` a tag stands alone; `catch` binds the error
+in parentheses, as in `catch (e: .Declined)`.
 
 `is` and `is not` test a variant, or several separated by `|`, and `tsc` narrows the type afterwards. They work on
 any tagged value, including errors. After optional chaining, `order?.payment is .Cash` is `false` when `order` or
@@ -694,8 +723,8 @@ const runtime = ManagedRuntime.make(AppLive)
 const server = createServer((req, res) => { runtime.runFork(onRequest(req, res)) })
 ```
 
-In plain functions, `throw`, `try`, `catch e` and `finally` are JavaScript exceptions as in TypeScript, except that the
-`catch` binding is written without parentheses. Callback-style APIs are wrapped with `Effect.callback`. The comma
+In plain functions, `throw`, `try`, `catch (e)` and `finally` are JavaScript exceptions as in TypeScript.
+Callback-style APIs are wrapped with `Effect.callback`. The comma
 operator exists only in the update clause of a counting `for`: `for (let i = 0, j = n; i < j; i++, j--)`.
 
 From TypeScript, an exported `fn` is an ordinary function returning `Effect`, and exported data declarations are
@@ -712,7 +741,7 @@ classes and schemas.
 | `try call()` | `yield* Effect.try(() => call())` |
 | `throw e` | `return yield* Effect.fail(e)` |
 | `panic(x)` | `yield* Effect.die(x)`; in a plain function, `$panic(x)`, which throws a marked exception |
-| `try { … } catch .A { … } catch e { … }` | A nested `Effect.gen` piped through `Effect.catchTags` and `Effect.catch` |
+| `try { … } catch .A { … } catch (e) { … }` | A nested `Effect.gen` piped through `Effect.catchTags` and `Effect.catch` |
 | `defer s` | `Effect.scopedWith` around the enclosing block and `Scope.addFinalizer` |
 | `const x = a release r` | `yield* Effect.acquireRelease(a, (x) => Effect.orDie(r))` |
 | `scope { … }` | `yield* Effect.scoped(Effect.gen(…))` |
@@ -727,6 +756,7 @@ classes and schemas.
 | `struct` | `Schema.Class` |
 | `enum` | `Schema.TaggedUnion` plus constructors |
 | `error` | `Schema.TaggedError` |
+| A getter in a `struct` or `error` | The same getter in the class; `override get message()` for an error |
 | A field that refers back to its own declaration | `Schema.suspend(() => T)` with a generated type for the encoded form |
 | Schema-backed `type T` | A schema constant `T` and `type T = typeof T.Type` |
 | `service` | `Context.Service` plus static accessor methods |

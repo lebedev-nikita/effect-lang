@@ -93,7 +93,7 @@ fn loadConfig(path: string): Config throws InvalidConfig | Cause.UnknownError us
   const text = await readFile(path, "utf8")
   const json: unknown = try {
     try JSON.parse(text)
-  } catch e {
+  } catch (e) {
     throw new InvalidConfig({ path })
   }
   const config = try {
@@ -125,7 +125,7 @@ fn loadName(id: string) {
   cancellation signal: `await fetch(url, { signal: await.signal })`.
 - **`throw x`** fails with a typed error that appears in the function's type. **`panic(x)`** stops with a defect,
   which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`. Inside a plain arrow
-  function, even one in an `fn`, `throw` throws a JavaScript exception, which `catch e` catches; `panic` stays a
+  function, even one in an `fn`, `throw` throws a JavaScript exception, which `catch (e)` catches; `panic` stays a
   defect there too.
 - **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
   and inferred when omitted; each part written is checked against the body. A declared result type is checked at
@@ -151,13 +151,13 @@ works on every declaration: `export fn`, `export struct`, `export layer` and so 
 | `x!` (non-null) | `!` runs an effect. Use `??` or `?.`. |
 | `x as T`, `<T>x` | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. |
 | `async`, generators | `fn` with `!` and `await`. |
-| `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` has fields only: a class with methods, getters or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
+| `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` and `error` have fields and getters (`get label() { … }`): a class with methods or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
 | Labels: `outer: for …`, overload signatures | Removed. |
 | The comma operator | Only in the update of a counting `for`: `i++, j--`. |
 | `switch` | `match` |
 | `var`, `for (k in o)` | `let`/`const`, `for (const k of Object.keys(o))` |
 | `if (x) y()` | Braces are required on every `if` and loop body. |
-| `catch (e)` | `catch e`, without parentheses. `finally` exists only in plain functions; effectful code uses `defer`. |
+| `catch (e: NotFound)` | `catch (e: .NotFound)`: after `:` come tags with a dot, not types. `finally` exists only in plain functions; effectful code uses `defer`. |
 | `import { x } from "./m"` | Another `.effect` module is imported with its extension: `from "./m.effect"`. |
 
 These words cannot name a variable, parameter, function or import: `fn`, `error`, `struct`, `enum`, `service`,
@@ -214,12 +214,12 @@ fn lookup(id: string) {
     Users.find(id)!
   } catch .NotFound {
     guest
-  } catch .Banned(e) {
+  } catch (e: .Banned) {
     throw new Refused({ reason: e.reason })
-  } catch .Timeout({ after }) {
+  } catch ({ after }: .Timeout) {
     Log.warn(`timed out after ${after}`)!
     cached
-  } catch e {
+  } catch (e) {
     null
   }
 }
@@ -229,9 +229,10 @@ fn lookup(id: string) {
   any tagged error, including a library's: `.SchemaError` from `decode`, `.TimeoutError` from `Effect.timeout`,
   `.NoSuchElementError` from `Effect.fromOption`. The tag must be one the `try` block can fail with; `tsc` reports a
   misspelled or impossible tag at the tag.
-- Several tags share an arm: `catch .NotFound | .Timeout(e) { … }`. Only the last tag binds, and the binding covers
-  all of them: `e` is a `NotFound | Timeout`.
-- `catch e` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
+- The binding goes in parentheses before the tags: `catch (e: .Banned)`, `catch ({ after }: .Timeout)`. Several tags
+  share an arm and one binding: in `catch (e: .NotFound | .Timeout)`, `e` is a `NotFound | Timeout`. Without a
+  binding: `catch .NotFound | .Timeout { … }`.
+- `catch (e)` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
   `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
 
@@ -363,7 +364,8 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   a variant.
 - **A statement that continues on a line starting with `(` or `[`.** Such a line is a new statement; keep the bracket
   on the line above.
-- **TypeScript syntax that is gone**: `===`, `x as T`, `catch (e)`, `class`, `switch`, braceless `if`. See
+- **TypeScript syntax that is gone**: `===`, `x as T`, `catch (e: NotFound)` without the dot, `class`, `switch`,
+  braceless `if`. See
   [differences from TypeScript](#differences-from-typescript).
 - **A helper in a layer body declared as `fn helper()`** becomes a service method. Write
   `const helper = fn (…) { … }`.

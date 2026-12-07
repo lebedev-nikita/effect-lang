@@ -17,7 +17,7 @@ export const safeParse = (text: string) => {
   const value = try {
     const parsed: unknown = JSON.parse(text)
     parsed
-  } catch e {
+  } catch (e) {
     log.push(String(e))
     null
   }

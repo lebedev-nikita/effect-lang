@@ -34,9 +34,9 @@ export fn lookup(id: string) {
     find(id)!
   } catch .NotFound {
     "guest"
-  } catch .Banned(e) {
+  } catch (e: .Banned) {
     throw new Refused({ reason: e.reason })
-  } catch .Timeout({ after }) {
+  } catch ({ after }: .Timeout) {
     const note = `timed out after ${after}`
     note
   }
@@ -45,7 +45,7 @@ export fn lookup(id: string) {
 export fn lookupOrNull(id: string) {
   const user = try {
     find(id)!
-  } catch e {
+  } catch (e) {
     null
   }
   return user
@@ -63,9 +63,9 @@ export fn either(id: string) {
 export fn failure(id: string) {
   return try {
     find(id)!
-  } catch .NotFound | .Timeout(e) {
+  } catch (e: .NotFound | .Timeout) {
     e._tag
-  } catch .Banned({ reason }) {
+  } catch ({ reason }: .Banned) {
     reason
   }
 }
@@ -133,7 +133,7 @@ export fn parseOrDefault(text: string) {
   return try {
     const value: { n: number } = JSON.parse(text)
     value.n
-  } catch e {
+  } catch (e) {
     e._tag
   }
 }
@@ -194,7 +194,7 @@ export const positive = (n: number) => (n > 0 ? n : panic("not positive"))
 export fn positiveOrZero(n: number) {
   return try {
     positive(n)
-  } catch e {
+  } catch (e) {
     0
   }
 }
@@ -207,7 +207,7 @@ export fn positiveMarked(n: number) {
 export const positiveOrNull = (n: number) => {
   try {
     return positive(n)
-  } catch e {
+  } catch (e) {
     return null
   }
 }

@@ -127,7 +127,16 @@ module.exports = grammar(TypeScript, {
 
     error_declaration: $ => seq('error', field('name', typeName($)), field('body', $.field_block)),
 
-    field_block: $ => seq('{', repeat(seq($.field_definition, optional(','))), '}'),
+    field_block: $ => seq('{', repeat(seq(choice($.field_definition, $.getter_definition), optional(','))), '}'),
+
+    getter_definition: $ => seq(
+      'get',
+      field('name', propertyName($)),
+      '(',
+      ')',
+      optional(field('return_type', $.type_annotation)),
+      field('body', $.statement_block),
+    ),
 
     field_definition: $ => seq(
       field('name', propertyName($)),
@@ -262,9 +271,13 @@ module.exports = grammar(TypeScript, {
     catch_clause: $ => seq(
       'catch',
       optional(choice(
-        seq('(', field('parameter', choice($.identifier, $._destructuring_pattern)), optional(field('type', $.type_annotation)), ')'),
+        seq(
+          '(',
+          field('parameter', choice($.identifier, $._destructuring_pattern)),
+          optional(seq(':', field('tags', seq($.variant_pattern, repeat(seq('|', $.variant_pattern)))))),
+          ')',
+        ),
         field('tags', seq($.variant_pattern, repeat(seq('|', $.variant_pattern)))),
-        field('parameter', $.identifier),
       )),
       field('body', $.statement_block),
     ),

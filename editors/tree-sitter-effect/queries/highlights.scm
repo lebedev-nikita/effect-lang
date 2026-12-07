@@ -96,6 +96,8 @@
   name: (identifier) @function)
 (method_definition
   name: (property_identifier) @function.method)
+(getter_definition
+  name: (property_identifier) @function.method)
 
 (pair
   key: (property_identifier) @function.method

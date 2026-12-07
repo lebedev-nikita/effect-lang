@@ -83,12 +83,41 @@ fn roundTrip(json: unknown) {
 - `new Order({ … })` creates a `struct` or `error` value and checks its fields. Both are classes, so
   `x instanceof Order` works.
 - Every `struct`, `enum`, `error` and schema-backed `type` has `decode(json)` and `encode(value)`, effects that fail
-  with `SchemaError`; handle it with `catch .SchemaError(e)`. In the JSON form, `Date` is an ISO string, `bigint`
+  with `SchemaError`; handle it with `catch (e: .SchemaError)`. In the JSON form, `Date` is an ISO string, `bigint`
   and `URL` are strings, and an optional field that holds `undefined` is `null`; `decode` accepts a missing key or
   `null` for it.
 - An `error` value is thrown with `throw new Declined({ … })` and caught with `catch .Declined`.
 - Variants are created with a call: `Payment.Cash()`, or `.Cash()` where the type is known. Each variant is a plain
   object with a `_tag`.
+
+## Getters
+
+A `struct` or `error` can have getters: plain code that computes a value from the fields with `this`. They take no
+parameters and are not part of the schema, so `new`, `decode` and `encode` see only the fields. A `message` getter
+replaces an error's message, which logs and `Cause` show.
+
+```effect
+struct Money {
+  amount: number
+  currency: "EUR" | "USD"
+
+  get label(): string {
+    return `${this.amount.toFixed(2)} ${this.currency}`
+  }
+}
+
+error NotFound {
+  id: string
+
+  get message() {
+    return `user ${this.id} not found`
+  }
+}
+```
+
+There are no methods, setters or `static` members: write a function that takes the value. A getter cannot share its
+name with a field or replace another member of every error (`name`, `stack`, `cause`). Variants of an `enum` have only
+fields.
 
 ## `type`
 

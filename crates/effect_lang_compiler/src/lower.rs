@@ -2001,28 +2001,27 @@ impl<'a> Lowerer<'a> {
                 a
             });
             match &c.kind {
-                CatchKind::Tags(pats) => {
+                CatchKind::Tags { tags, bind } => {
                     self.used.predicate = true;
                     handler.push_text(if first {
                         format!("\n{inner}if (")
                     } else {
                         " else if (".to_string()
                     });
-                    for (j, p) in pats.iter().enumerate() {
-                        if let Pat::Variant { var, .. } = p {
-                            if j > 0 {
-                                handler.push_text(" || ");
-                            }
-                            self.used.tag = true;
-                            let name = self.t(var.name).to_string();
-                            handler.push_text("$Predicate.isTagged($e, ");
-                            handler.push_text(format!("\"{name}\" "));
-                            handler.push_atom("satisfies $Tag<typeof $e>", var.name);
-                            handler.push_text(")");
+                    for (j, var) in tags.iter().enumerate() {
+                        if j > 0 {
+                            handler.push_text(" || ");
                         }
+                        self.used.tag = true;
+                        let name = self.t(var.name).to_string();
+                        handler.push_text("$Predicate.isTagged($e, ");
+                        handler.push_text(format!("\"{name}\" "));
+                        handler.push_atom("satisfies $Tag<typeof $e>", var.name);
+                        handler.push_text(")");
                     }
                     handler.push_text(") {");
-                    if let Some(Pat::Variant { bind: Some(b), .. }) = pats.last() {
+                    // The binding covers every tag of the arm.
+                    if let Some(b) = bind {
                         handler.push_text(format!("\n{inner}  const "));
                         handler.push(Code::src(b.span()));
                         handler.push_text(" = $e;");
@@ -2079,7 +2078,7 @@ impl<'a> Lowerer<'a> {
                     c.push(self.block(&ct.body, bt.clone()));
                     c.push_text(" }");
                 }
-                CatchKind::Tags(_) => {
+                CatchKind::Tags { .. } => {
                     self.err(MISPLACED, "Tagged 'catch' handles typed errors and is only allowed in fn and layer bodies", ct.span);
                 }
             }
@@ -2970,10 +2969,21 @@ impl<'a> Lowerer<'a> {
             c.push_text(format!(" extends {class}<{name}>({key})("));
         }
         c.push(fields);
+        let i = self.indent.clone();
         c.push_text(format!(
-            ") {{\n{i}  static decode = (input: unknown) => {decode}({json}({name}))(input)\n{i}  static encode = (value: {name}) => {encode}({json}({name}))(value)\n{i}}}",
-            i = self.indent
+            ") {{\n{i}  static decode = (input: unknown) => {decode}({json}({name}))(input)\n{i}  static encode = (value: {name}) => {encode}({json}({name}))(value)"
         ));
+        for g in &d.getters {
+            c.push_text(format!("\n{i}  "));
+            // Every error has a `message`, which the getter replaces.
+            if is_error && self.t(g.name) == "message" {
+                c.push_text("override ");
+            }
+            c.push_src(Span::new(g.span.start, g.body.span.start));
+            let body = self.function_body(&g.body);
+            c.push(body);
+        }
+        c.push_text(format!("\n{i}}}"));
         c.push(self.encoded_type(&name, ex));
         c
     }
@@ -3736,7 +3746,11 @@ impl Assigned<'_> {
         for c in &t.catches {
             match &c.kind {
                 CatchKind::All(name) => self.declare_span(*name),
-                CatchKind::Tags(pats) => self.pats(pats),
+                CatchKind::Tags { bind, .. } => {
+                    if let Some(b) = bind {
+                        self.declare(b);
+                    }
+                }
             }
             self.stmts(&c.body.stmts);
         }

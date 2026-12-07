@@ -40,9 +40,14 @@ fn removed_typescript_syntax() {
     check("if (x) y()", REMOVED, "y");
     check("for (k in o) {}", REMOVED, "in");
     check(
-        "fn f() {\n  try { g()! } catch (e) { return 1 }\n}",
+        "fn f() {\n  try { g()! } catch e { return 1 }\n}",
         REMOVED,
-        "catch",
+        "e {",
+    );
+    check(
+        "error E {}\nfn f() {\n  try { g()! } catch .E(e) { return 1 }\n}",
+        REMOVED,
+        "(e)",
     );
     check("const f = async () => 1", REMOVED, "async");
 }
@@ -109,7 +114,7 @@ fn unused_values() {
 #[test]
 fn blocks_used_as_values() {
     check(
-        "fn f(a: boolean) {\n  const x = try { if (a) { 1 } else { 2 } } catch e { 3 }\n  return x\n}",
+        "fn f(a: boolean) {\n  const x = try { if (a) { 1 } else { 2 } } catch (e) { 3 }\n  return x\n}",
         MISPLACED,
         "if (a)",
     );
@@ -238,9 +243,14 @@ fn messages_for_near_misses() {
         "a) |",
     );
     check(
-        "error E { x: number }\nerror F { x: number }\nfn f(g: () => Effect.Effect<number, E | F>) {\n  return try { g()! } catch .E(e) | .F { 0 }\n}",
+        "fn f() {\n  return try { g()! } catch (e: unknown) { 0 }\n}",
         SYNTAX,
-        "e) |",
+        "unknown",
+    );
+    check(
+        "fn f() {\n  return try { g()! } catch ({ x }) { 0 }\n}",
+        SYNTAX,
+        "{ x }",
     );
     check(
         "fn f(xs: number[], n: number) {\n  for (const x of xs) par n + 1 { g(x)! }\n}",
@@ -268,7 +278,7 @@ fn several_patterns_and_jumps_in_arms() {
         "enum P { A { x: number }, B { x: number }, C }\nconst f = (p: P) => match (p) {\n  .A | .B(v) => v.x,\n  .C => 0,\n}",
     );
     valid(
-        "error E { x: number }\nerror F { x: number }\nfn f(g: () => Effect.Effect<number, E | F>) {\n  return try { g()! } catch .E | .F({ x }) { x }\n}",
+        "error E { x: number }\nerror F { x: number }\nfn f(g: () => Effect.Effect<number, E | F>) {\n  return try { g()! } catch ({ x }: .E | .F) { x }\n}",
     );
     valid(
         "error Missing {}\nfn f(o: Option.Option<number>) {\n  const v = match (o) {\n    .Some({ value }) => value,\n    .None => throw new Missing(),\n  }\n  return v\n}",
@@ -312,9 +322,46 @@ fn fields() {
     check(src, SCHEMA, "Record");
     check(src, SCHEMA, "(a: number)");
     check(
-        "struct B {\n  name: string\n  get label() { return this.name }\n}",
+        "struct B {\n  name: string\n  label() { return this.name }\n}",
         effect_lang_compiler::diagnostics::SYNTAX,
-        "get label",
+        "label()",
+    );
+    check(
+        "struct B {\n  name: string\n  set label(v: string) {}\n}",
+        effect_lang_compiler::diagnostics::SYNTAX,
+        "set label",
+    );
+    check(
+        "enum V { A { x: number, get y() { return 1 } } }",
+        effect_lang_compiler::diagnostics::SYNTAX,
+        "get y",
+    );
+}
+
+#[test]
+fn getters() {
+    valid(
+        "struct B {\n  name: string\n  get label(): string { return this.name }\n}\nerror E {\n  id: string\n  get message() { return this.id }\n}",
+    );
+    check(
+        "struct B {\n  name: string\n  get name() { return 1 }\n}",
+        MISPLACED,
+        "name() {",
+    );
+    check(
+        "error E {\n  get stack() { return \"\" }\n}",
+        RESERVED,
+        "stack",
+    );
+    check(
+        "struct B {\n  get y(n: number) { return n }\n}",
+        effect_lang_compiler::diagnostics::SYNTAX,
+        "n: number",
+    );
+    check(
+        "struct B {\n  get y() { return Effect.succeed(1)! }\n}",
+        MISPLACED,
+        "!",
     );
 }
 

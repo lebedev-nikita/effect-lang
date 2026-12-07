@@ -21,6 +21,7 @@
 | `TS2367: This comparison appears to be unintentional because the types '"Csh"' and '"Cash"' have no overlap` | at a `match` pattern | The pattern names a variant or literal that the value cannot have. |
 | `TS2322: Type '"Cahs"' is not assignable to type '"Card" \| "Cash"'` | at a short variant | The variant name is misspelled. |
 | `TS2820: Type '"Csh"' is not assignable to type '"Card" \| "Cash"'. Did you mean '"Cash"'?` | at a variant after `is` with `\|` | The value cannot have that tag. |
+| `TS2416: Property 'message' in type 'Declined' is not assignable to the same property in base type …` | at a `message` getter | The getter must return a `string`. |
 | `TS2339: Property 'id' does not exist on type 'NotFound \| Timeout'` | at a field of a binding shared by several tags | The binding covers every tag of the arm; use only what all of them have, or give the tags arms of their own. |
 | `TS7022: 'f' implicitly has type 'any' …`, with `TS7024` at `fn` | at a recursive `fn` | Give the `fn` the full signature: `: A throws E uses R`, with `never` for none. |
 | `TS2339: Property 'extra' does not exist on type …` | at a layer method's `fn` | The service has no such method; a helper is `const helper = fn (…) { … }`. |

@@ -621,10 +621,17 @@ impl<'a> Printer<'a> {
         let mut d = cat!["try ", self.block(&t.body)];
         for c in &t.catches {
             let head = match &c.kind {
-                CatchKind::All(name) => cat!["catch ", self.src_doc(*name)],
-                CatchKind::Tags(pats) => {
-                    let ps: Vec<Doc> = pats.iter().map(|p| self.pat(p)).collect();
-                    cat!["catch ", join(Doc::from(" | "), ps)]
+                CatchKind::All(name) => cat!["catch (", self.src_doc(*name), ")"],
+                CatchKind::Tags { tags, bind } => {
+                    let ts: Vec<Doc> = tags
+                        .iter()
+                        .map(|t| cat![".", self.src_doc(t.name)])
+                        .collect();
+                    let tags = join(Doc::from(" | "), ts);
+                    match bind {
+                        Some(b) => cat!["catch (", self.pattern(b), ": ", tags, ")"],
+                        None => cat!["catch ", tags],
+                    }
                 }
             };
             d = cat![d, " ", head, " ", self.block(&c.body)];
@@ -778,12 +785,36 @@ impl<'a> Printer<'a> {
             .find_token(d.name.end, "{")
             .map(|t| t.end)
             .unwrap_or(close);
-        cat![head, self.fields_block(&d.fields, Span::new(open, close))]
+        cat![
+            head,
+            self.fields_block(&d.fields, &d.getters, Span::new(open, close))
+        ]
+    }
+
+    fn getter(&mut self, g: &Getter) -> Doc {
+        let mut d = cat!["get ", self.src_doc(g.name), "()"];
+        if let Some(r) = g.ret {
+            d = cat![d, ": ", self.ty(r)];
+        }
+        cat![d, " ", self.block(&g.body)]
     }
 
     /// Fields on one line with commas, or one per line. As with objects in Prettier, fields
     /// written with a line break after `{` stay one per line.
-    fn fields_block(&mut self, fields: &[Field], inner: Span) -> Doc {
+    fn fields_block(&mut self, fields: &[Field], getters: &[Getter], inner: Span) -> Doc {
+        if !getters.is_empty() {
+            // Getters have blocks, so a declaration with them has one member per line.
+            let mut items: Vec<(Span, Doc)> =
+                fields.iter().map(|f| (f.span, self.field(f))).collect();
+            for g in getters {
+                let d = self.getter(g);
+                items.push((g.span, d));
+            }
+            items.sort_by_key(|(s, _)| s.start);
+            let (items, dangling) = self.attach_with_blanks(items, inner);
+            let body = self.join_all_lines(items, dangling);
+            return cat!["{", indent(cat![hardline(), body]), hardline(), "}"];
+        }
         if fields.is_empty() {
             return self.empty_braces(inner);
         }
@@ -848,7 +879,7 @@ impl<'a> Printer<'a> {
                 d = cat![
                     d,
                     " ",
-                    self.fields_block(&v.fields, Span::new(vopen, vclose))
+                    self.fields_block(&v.fields, &[], Span::new(vopen, vclose))
                 ];
             }
             items.push((v.span, d));

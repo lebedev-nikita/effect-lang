@@ -120,7 +120,15 @@ fn sharedBinding(slow: boolean) {
       throw new Timeout({})
     }
     Users.find("1")!
-  } catch .NotFound | .Timeout(e) {
+  } catch (e: .NotFound | .Timeout) {
     e.id
+  }
+}
+
+error WrongMessage {
+  id: string
+
+  get message() {
+    return 1
   }
 }

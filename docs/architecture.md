@@ -123,9 +123,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   variable, so it would report a `let` assigned in every `catch` as unassigned. After a nested generator, each outer
   variable it assigns is reassigned as `x = $read(() => x)`.
 - **A panic stays a defect in plain code.** There `panic` throws an exception marked with
-  `Symbol.for("effect-lang/panic")`. The JavaScript handler of `catch e` and a `catch` in a plain function rethrow it,
+  `Symbol.for("effect-lang/panic")`. The JavaScript handler of `catch (e)` and a `catch` in a plain function rethrow it,
   and `try call()` and `await` turn it back into a defect, so that moving code into a helper function does not let
-  `catch e` handle a panic.
+  `catch (e)` handle a panic.
 - **A statement never continues the previous line.** Generated code that starts a statement with `(`, `[`, a template
   or an operator gets a leading `;`, because TypeScript would read it as part of the line before.
 - **Data declarations stay where they are.** A reference to a declaration further down the file becomes

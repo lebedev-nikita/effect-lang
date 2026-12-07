@@ -166,3 +166,22 @@ export const evaluate = (e: Expr): number => match (e) {
   .Num({ n }) => n,
   .Neg({ e }) => -evaluate(e),
 }
+
+// A getter computes a value from the fields; it is not part of the schema or the JSON form.
+export struct Money {
+  amount: number
+  currency: "EUR" | "USD"
+
+  get label(): string {
+    return `${this.amount.toFixed(2)} ${this.currency}`
+  }
+}
+
+// A `message` getter replaces the message of an error.
+export error Missing {
+  id: string
+
+  get message() {
+    return `${this.id} is missing`
+  }
+}

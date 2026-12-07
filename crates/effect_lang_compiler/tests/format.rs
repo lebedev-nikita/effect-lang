@@ -345,6 +345,20 @@ fn fields_follow_the_object_rule() {
 }
 
 #[test]
+fn getters_and_catch() {
+    assert_eq!(
+        fmt("error E { id: string, get message() { return this.id } }"),
+        "error E {\n  id: string\n  get message() {\n    return this.id\n  }\n}\n"
+    );
+    assert_eq!(
+        fmt(
+            "fn f() {\n  return try { g()! } catch (e:.A|.B) { e._tag } catch .C { 0 } catch (e) { 1 }\n}"
+        ),
+        "fn f() {\n  return try {\n    g()!\n  } catch (e: .A | .B) {\n    e._tag\n  } catch .C {\n    0\n  } catch (e) {\n    1\n  }\n}\n"
+    );
+}
+
+#[test]
 fn arms_and_alternatives() {
     assert_eq!(
         fmt("const f = (o: O) => match (o) { .Some(s) => s.value, .None => throw new Missing() }"),
@@ -519,8 +533,11 @@ layer StoreMemory: Store {
   fn set(key, value) { map.set(key, value) }
 }
 
-error Gone { id: string }
-struct Pair { left: number, right: number }
+error Gone { id: string
+  get message() { return `gone: ${this.id}` } }
+struct Pair { left: number, right: number,
+
+  get sum(): number { return this.left + this.right } }
 enum Shape { Dot, Line { length: number }, Box {
   w: number
   h: number
@@ -535,7 +552,7 @@ fn sizes(xs: Shape[]) {
     const n = match (s) { .Dot => continue, .Line(l) => l.length, .Box => break }
     if (n == 0) { return }
   }
-  return try { find()! } catch .Gone | .Missing({ id }) { id }
+  return try { find()! } catch ({ id }: .Gone | .Missing) { id } catch .Other | .Late { 0 } catch (e) { 1 }
 }
 
 export default chains

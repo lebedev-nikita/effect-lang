@@ -80,3 +80,15 @@ test("several variants after is, and one binding for several patterns", () => {
   expect(D.tagOf(D.Payment.Transfer({ iban: "DE1" }))).toBe("Transfer");
   expect(D.tagOf(D.Payment.Cash())).toBe("Cash");
 });
+
+test("getters on a struct and an error", async () => {
+  const m = new D.Money({ amount: 5, currency: "EUR" });
+  expect(m.label).toBe("5.00 EUR");
+  const decoded = await Effect.runPromise(D.Money.decode({ amount: 1, currency: "USD" }));
+  expect(decoded.label).toBe("1.00 USD");
+  expect(await Effect.runPromise(D.Money.encode(m))).toEqual({ amount: 5, currency: "EUR" });
+  const missing = new D.Missing({ id: "o1" });
+  expect(missing.message).toBe("o1 is missing");
+  const failed = await Effect.runPromiseExit(Effect.fail(missing));
+  expect(String(failed)).toContain("o1 is missing");
+});
