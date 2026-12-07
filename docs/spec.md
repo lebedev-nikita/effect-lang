@@ -239,6 +239,21 @@ parameters, defaults and rest parameters as they are written.
 **Rules.** A generic `fn` writes all of its signature or none of it. A named `fn` directly in a `layer` body is a method
 of the service.
 
+The name of an `fn` is the name of its tracing span; a method of a layer runs in a span named `Service.method`. A
+named `fn` is an expression too, wherever an expression stands: `export const program = fn main() { … }()` becomes
+`export const program = $Effect.fn("main")(function*() { … })()`. A statement that starts with `fn name` is a
+declaration, so a call right after its body is an error:
+
+```ts effect
+fn main() {
+  return Config.load()!
+}().pipe(Effect.runFork)
+```
+
+```text diagnostics
+3:3: effect1001: Expected an expression but found ')'
+```
+
 ## Signatures
 
 **Syntax.** `fn f(…): A throws E uses R { … }`. Each part is optional and in this order; `never` declares none.
@@ -287,6 +302,19 @@ fn greet(id: string) {
 ```ts output
   const user = yield* $run(Users.find(id))
   return `hello, ${(yield* $run(Users.find(id))).name}`
+```
+
+The `yield*` stays in its operand, so on the right of `&&`, `||` and `??` and in a branch of `? :`, the effect runs
+only when the operator evaluates it:
+
+```ts effect body
+const name = cached ?? Users.find(id)!.name
+verbose && Log.info(name)!
+```
+
+```ts output
+const name = cached ?? (yield* $run(Users.find(id))).name
+verbose && (yield* $run(Log.info(name)))
 ```
 
 **Rules.**

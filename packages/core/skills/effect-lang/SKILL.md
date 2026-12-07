@@ -120,6 +120,16 @@ fn loadName(id: string) {
 - **An `fn` call without `!` is a value**: an effect that has not run. `!` goes where the effect is complete:
   `Users.find(id).pipe(Effect.timeout("5 seconds"))!`.
 - **`!` stays on the line of its operand**, and comparing a result needs a space: `load()! == x`.
+- **`!` keeps short circuits**: on the right of `&&`, `||` and `??`, and in a branch of `? :`, the effect runs only
+  when the operator evaluates it, as in TypeScript: `verbose && Log.info(text)!`, `cached ?? load(id)!`.
+- **An effect value from a block** is an `fn` called where it stands, `fn () { … }()`. It replaces `Effect.gen` and a
+  helper used once: `Layer.effect(Users, fn () { … }())`. A named one works there too:
+  `BunRuntime.runMain(fn main() { … }())`, `export const program = fn main() { … }()`. A statement that starts with
+  `fn name` is a declaration, so `fn main() { … }().pipe(…)` alone on a line is a syntax error: declare `main`, then
+  write `main().pipe(…)`.
+- **A named `fn` is traced.** `fn load()` runs in a span named `load`, and a layer method in one named
+  `Users.find`; an anonymous `fn ()` has no span. The span's name is the identifier; for any other name, write
+  `fn (…) { … }.pipe(Effect.withSpan("load user"))`.
 - **`await` and the `try` marker** take the expression that follows, with the precedence of `await`. Their operand
   cannot run effects; bind such a value to a `const` first. Inside the operand of `await`, `await.signal` is the
   cancellation signal: `await fetch(url, { signal: await.signal })`.
@@ -376,7 +386,8 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   braceless `if`. See
   [differences from TypeScript](#differences-from-typescript).
 - **A helper in a layer body declared as `fn helper()`** is taken for a service method and rejected. Write
-  `const helper = fn (…) { … }`.
+  `const helper = fn (…) { … }`, or `const helper = fn helper(…) { … }` for a span.
+
 - **A call that always fails, used as a statement**, does not narrow types after it: write `return fail(…)!` or
   `throw`.
 - **A `struct`, `enum`, `error` or schema-backed `type` named like a JavaScript global** (`SyntaxError`, `Map`) hides

@@ -543,6 +543,18 @@ fn generic_fn_signatures() {
     valid("fn first<A>(xs: readonly A[]): A throws never uses never {\n  return xs[0]\n}");
 }
 
+// spec: fn
+#[test]
+fn a_statement_that_starts_with_fn_name_is_a_declaration() {
+    check(
+        "fn main() {\n  return 1\n}().pipe(Effect.runFork)",
+        effect_lang_compiler::diagnostics::SYNTAX,
+        ").pipe",
+    );
+    valid("export const program = fn main() {\n  return 1\n}()");
+    valid("Effect.runFork(fn main() {\n  return 1\n}())");
+}
+
 // spec: fn, resources, match
 #[test]
 fn newer_valid_forms() {

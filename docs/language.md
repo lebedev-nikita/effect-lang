@@ -317,7 +317,13 @@ const user = Users.find(id).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 s
 ```
 
 In effectful code, a call used as a statement that returns an effect is a `tsc` error: the effect would never run.
-`!` on a value that is not an effect is a `tsc` error at the `!`.
+`!` on a value that is not an effect is a `tsc` error at the `!`. On the right of `&&`, `||` and `??`, and in a branch
+of `? :`, an effect runs only when the operator evaluates it, as any operand would.
+
+A named `fn` runs in a tracing span of its name, and a layer method in one named `Service.method`; an anonymous `fn`
+has none. An `fn` called where it is written is an effect made from a block, `Layer.effect(Users, fn () { … }())`, and
+a named one works in any expression: `export const program = fn main() { … }()`. A statement that starts with
+`fn name` declares the function, so it cannot be called on the spot.
 
 ### Signatures
 
