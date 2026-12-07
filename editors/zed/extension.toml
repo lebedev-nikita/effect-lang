@@ -9,7 +9,7 @@ repository = "https://github.com/lebedev-nikita/effect-lang"
 # For local development, point `repository` at this checkout: "file:///absolute/path/to/effect-lang".
 [grammars.effect]
 repository = "https://github.com/lebedev-nikita/effect-lang"
-rev = "2b66e51e9cd8bc83a3f4adb434e35c4389461ee6"
+rev = "2378abbb1f6b4513251e99357705c218b2dcea90"
 path = "editors/tree-sitter-effect"
 
 [language_servers.effect-lang-typescript]
