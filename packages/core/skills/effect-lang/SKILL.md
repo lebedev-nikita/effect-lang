@@ -11,7 +11,7 @@ metadata:
     from this skill alone.
   type: core
   library: "@effect-lang/core"
-  library_version: "0.1.0"
+  library_version: "0.2.0"
 sources:
   - "lebedev-nikita/effect-lang:docs/language.md"
   - "lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/parser.rs"

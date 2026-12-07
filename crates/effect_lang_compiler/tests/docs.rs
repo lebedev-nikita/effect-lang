@@ -223,3 +223,21 @@ fn every_section_has_the_tests_it_needs() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The skill names the version of the package that ships it, so that a release updates both.
+#[test]
+fn the_skill_names_the_version_of_its_package() {
+    let root = common::root();
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let manifest = read("packages/core/package.json");
+    let version = manifest
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("\"version\": \""))
+        .and_then(|rest| rest.split('"').next())
+        .expect("packages/core/package.json has a version");
+    let skill = read("packages/core/skills/effect-lang/SKILL.md");
+    assert!(
+        skill.contains(&format!("library_version: \"{version}\"")),
+        "the frontmatter of the skill should say library_version: \"{version}\", the version of @effect-lang/core"
+    );
+}
