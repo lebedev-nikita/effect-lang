@@ -1,5 +1,5 @@
 // Data declarations, variants, `match` on them and `is`.
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { expect, test } from "vite-plus/test";
 
 import * as D from "./fixtures/data.effect";
@@ -124,4 +124,53 @@ test("getters on a struct and an error", async () => {
   expect(missing.message).toBe("o1 is missing");
   const failed = await Effect.runPromiseExit(Effect.fail(missing));
   expect(String(failed)).toContain("o1 is missing");
+});
+
+// spec: match, variants
+test("is on errors, a short form as an argument, and a constructor as a function", () => {
+  expect(D.isMissing(new D.Missing({ id: "1" }))).toBe(true);
+  expect(D.viaArgument()).toBe("Cash");
+  expect(D.cards.map((c) => c._tag)).toEqual(["Card", "Card"]);
+});
+
+// spec: data
+test("the JSON form of dates, bigints, URLs and missing optional values", async () => {
+  const event = new D.Event({
+    at: new Date(0),
+    id: 12n,
+    url: new URL("https://x.test/a"),
+    note: undefined,
+  });
+  const json = await run(D.Event.encode(event));
+  expect(json).toEqual({
+    at: "1970-01-01T00:00:00.000Z",
+    id: "12",
+    url: "https://x.test/a",
+    note: null,
+  });
+  const back = await run(
+    D.Event.decode({
+      at: "1970-01-01T00:00:00.000Z",
+      id: "12",
+      url: "https://x.test/a",
+      note: null,
+    }),
+  );
+  expect(back.id).toBe(12n);
+  expect(back.at.getTime()).toBe(0);
+  expect(back.note).toBeUndefined();
+  const failed = await exit(D.Event.decode({}));
+  expect(Exit.isFailure(failed) && Cause.squash(failed.cause)).toMatchObject({
+    _tag: "SchemaError",
+  });
+});
+
+// spec: data
+test("a constraint on an array field, and boolean, unknown and error fields", async () => {
+  const problem = new D.Missing({ id: "x" });
+  const basket = new D.Basket({ items: ["a"], paid: true, extra: { any: 1 }, problem });
+  expect(basket.problem?.message).toBe("x is missing");
+  expect(() => new D.Basket({ items: [], paid: false, extra: null })).toThrow();
+  const empty = await exit(D.Basket.decode({ items: [], paid: false, extra: null }));
+  expect(Exit.isFailure(empty)).toBe(true);
 });

@@ -101,8 +101,10 @@ export fn deferUsesAService(items: string[]) {
   return items.length
 }
 
+// A line too long for one line keeps `release` at the start of the next one, with a statement.
 export fn releaseOnTheNextLine(log: string[]) {
-  const handle = await openRaw("long-name.txt", log) release handle.log.push(`close ${handle.path}`)
+  const handle = await openRaw("a-file-name-long-enough-to-move-the-release.txt", log)
+    release handle.log.push(`close ${handle.path}`)
   return handle.path
 }
 
@@ -126,4 +128,21 @@ export fn measuredInScope(log: string[]) {
     log.length
   }
   return `${size.toFixed(0)} ${Ref.get(closed)!}`
+}
+
+// A failure in `defer` or `release` is a defect.
+export fn failingDefer() {
+  defer Effect.fail("cleanup failed")!
+  return "done"
+}
+
+export fn failingRelease() {
+  const handle = Effect.succeed("handle")! release Effect.fail("release failed")!
+  return handle
+}
+
+// A `release` body can run an effect.
+export fn releaseWithEffect(log: string[]) {
+  const handle = Effect.succeed("handle")! release Effect.sync(() => log.push("released"))!
+  return handle
 }

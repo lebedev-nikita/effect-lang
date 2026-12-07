@@ -74,3 +74,25 @@ export fn conditional(paid: boolean) {
   const ready = paid ? add(1, 1)! : 0
   return ready
 }
+
+// The arguments of `.pipe` after the body see the parameters.
+export fn retriedUpTo(times: number, attempts: { count: number }) {
+  attempts.count += 1
+  if (attempts.count < 3) {
+    Effect.fail("again")!
+  }
+  return attempts.count
+}.pipe(Effect.retry({ times }))
+
+// Recursion, and a cycle of fns, with full signatures.
+export fn factorial(n: number): number throws never uses never {
+  return n <= 1 ? 1 : n * factorial(n - 1)!
+}
+
+export fn isEven(n: number): boolean throws never uses never {
+  return n == 0 ? true : isOdd(n - 1)!
+}
+
+export fn isOdd(n: number): boolean throws never uses never {
+  return n == 0 ? false : isEven(n - 1)!
+}

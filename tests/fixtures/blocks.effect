@@ -123,3 +123,86 @@ export fn nested(id: string) {
   }
   return `${user.toUpperCase()} ${step}`
 }
+
+// A block on the right of a short circuit runs only when the operator evaluates it.
+export fn shortCircuits(log: string[], ok: boolean, cached: string | null) {
+  const step = (name: string) => {
+    log.push(name)
+    return name
+  }
+  const and =
+    ok &&
+    match (1) {
+      _ => step("and"),
+    }
+  const or =
+    ok ||
+    match (1) {
+      _ => step("or"),
+    }
+  const nullish =
+    cached ??
+    match (1) {
+      _ => step("nullish"),
+    }
+  const branch = ok
+    ? match (1) {
+        _ => step("then"),
+      }
+    : match (1) {
+        _ => step("else"),
+      }
+  let a: string | boolean = ok
+  a &&= match (1) {
+    _ => step("andAssign"),
+  }
+  let o: string | boolean = ok
+  o ||= match (1) {
+    _ => step("orAssign"),
+  }
+  return [and, or, nullish, branch, a, o]
+}
+
+// An argument before a block runs before it.
+export fn argumentOrder(log: string[]) {
+  const step = (name: string) => {
+    log.push(name)
+    return name
+  }
+  const pair = (a: string, b: string) => [a, b]
+  return pair(
+    step("first"),
+    match (1) {
+      _ => step("second"),
+    },
+  )
+}
+
+// The last line of a block used as a value can be `break`, `continue` or `panic(…)`.
+export const untilZero = (xs: number[]) => {
+  const out: number[] = []
+  for (const x of xs) {
+    const v = match (x) {
+      0 => {
+        out.push(-1)
+        break
+      },
+      1 => {
+        continue
+      },
+      _ => x * 10,
+    }
+    out.push(v)
+  }
+  return out
+}
+
+export fn orPanic(x: number) {
+  const v = match (x) {
+    0 => {
+      panic("zero")
+    },
+    _ => x,
+  }
+  return v
+}

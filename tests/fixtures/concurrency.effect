@@ -58,3 +58,33 @@ export fn both() {
   const [a, b] = par(delay(5, "a"), delay(1, "b"))!
   return `${a}${b}`
 }
+
+// `par N` runs at most N bodies at once. The bodies share state through an object.
+export fn limited(ids: number[], n: number) {
+  const state = { running: 0, peak: 0 }
+  for (const id of ids) par (n) {
+    state.running += 1
+    state.peak = Math.max(state.peak, state.running)
+    Effect.sleep(`${id} millis`)!
+    state.running -= 1
+  }
+  return state.peak
+}
+
+// `each … par` keeps the order of its input when the bodies finish in another order.
+export fn inOrder(delays: number[]) {
+  return each (const ms of delays) par Infinity {
+    Effect.sleep(`${ms} millis`)!
+    ms
+  }
+}
+
+// `par()` starts both effects before either ends.
+export fn together(log: string[]) {
+  const task = fn (name: string) {
+    log.push(`start ${name}`)
+    Effect.sleep("5 millis")!
+    log.push(`end ${name}`)
+  }
+  par(task("a"), task("b"))!
+}

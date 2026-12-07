@@ -1,5 +1,5 @@
 // `defer`, `release` and `scope`.
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { expect, test } from "vite-plus/test";
 
 import * as R from "./fixtures/resources.effect";
@@ -45,8 +45,9 @@ test("defer and release with a service, and release on the next line", async () 
   expect(await run(program)).toBe(2);
   expect(log).toEqual(["done a", "done b", "scope done", "outer done"]);
   const log2: string[] = [];
-  expect(await run(Effect.scoped(R.releaseOnTheNextLine(log2)))).toBe("long-name.txt");
-  expect(log2).toEqual(["open long-name.txt", "close long-name.txt"]);
+  const name = "a-file-name-long-enough-to-move-the-release.txt";
+  expect(await run(Effect.scoped(R.releaseOnTheNextLine(log2)))).toBe(name);
+  expect(log2).toEqual([`open ${name}`, `close ${name}`]);
 });
 
 // spec: resources
@@ -59,4 +60,15 @@ test("defer and release in one scope run in reverse order", async () => {
 // spec: resources, blocks
 test("a scope gives a value, and a defer reports through a Ref", async () => {
   expect(await run(R.measuredInScope([]))).toBe("1 true");
+});
+
+// spec: resources
+test("a failing defer or release is a defect, and a release body runs an effect", async () => {
+  const deferred = await Effect.runPromiseExit(R.failingDefer());
+  expect(Exit.isFailure(deferred) && Cause.hasDies(deferred.cause)).toBe(true);
+  const released = await Effect.runPromiseExit(Effect.scoped(R.failingRelease()));
+  expect(Exit.isFailure(released) && Cause.hasDies(released.cause)).toBe(true);
+  const log: string[] = [];
+  expect(await run(Effect.scoped(R.releaseWithEffect(log)))).toBe("handle");
+  expect(log).toEqual(["released"]);
 });

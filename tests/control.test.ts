@@ -22,3 +22,11 @@ test("a do … while condition that is a block", () => {
   expect(C.countSkipping(4)).toEqual([4, 3]);
   expect(C.countSkipping(1)).toEqual([1, 1]);
 });
+
+// spec: loops
+test("a while condition that is a block, and else if", () => {
+  expect(C.drain(["a", "b", "stop", "c"])).toEqual(["a", "b"]);
+  expect(C.sign(2)).toBe("positive");
+  expect(C.sign(-2)).toBe("negative");
+  expect(C.sign(0)).toBe("zero");
+});

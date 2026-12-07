@@ -20,3 +20,13 @@ test("each, each … par, for … par and par()", async () => {
   expect(await run(P.reserveAll(["a", "x", "b"], log))).toBe(2);
   expect(await run(P.both())).toBe("ab");
 });
+
+// spec: par
+test("par N limits the bodies at once, each … par keeps order, and par() is concurrent", async () => {
+  expect(await run(P.limited([5, 5, 5, 5, 5, 5], 2))).toBe(2);
+  expect(await run(P.limited([5, 5, 5, 5], 3))).toBe(3);
+  expect(await run(P.inOrder([20, 1, 10]))).toEqual([20, 1, 10]);
+  const log: string[] = [];
+  await run(P.together(log));
+  expect(log.slice(0, 2).sort()).toEqual(["start a", "start b"]);
+});

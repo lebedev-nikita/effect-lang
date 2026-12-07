@@ -80,3 +80,47 @@ export fn program() {
 export fn logLines() {
   return Log.lines()!
 }
+
+export service Counter {
+  fn next(): number
+}
+
+// How many times a layer of Counter was built.
+export const builds = { count: 0 }
+
+// A layer without parameters is a value; one with parameters is a function that makes a layer.
+export layer CounterOnce: Counter {
+  builds.count += 1
+  const state = Ref.make(0)!
+
+  fn next() {
+    return Ref.updateAndGet(state, (n) => n + 1)!
+  }
+}
+
+export layer CounterFrom(start: number): Counter {
+  builds.count += 1
+  const state = Ref.make(start)!
+
+  fn next() {
+    return Ref.updateAndGet(state, (n) => n + 1)!
+  }
+}
+
+export fn twoNext() {
+  return [Counter.next()!, Counter.next()!]
+}
+
+// A layer body can take a service as a value and use it in its methods.
+export service Greeter {
+  fn greet(name: string): string
+}
+
+export layer GreeterWithLog: Greeter {
+  const log = Log!
+
+  fn greet(name) {
+    log.info(`greeted ${name}`)!
+    return `hello, ${name}`
+  }
+}

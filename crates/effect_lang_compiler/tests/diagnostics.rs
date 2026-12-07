@@ -577,3 +577,120 @@ fn defer_stands_directly_in_a_body() {
         "service S {\n  fn m()\n}\nlayer L: S {\n  defer log(1)\n  fn m() {\n    defer log(2)\n  }\n}",
     );
 }
+
+// spec: typescript
+#[test]
+fn more_removed_typescript() {
+    check("const a = b !== c", REMOVED, "!==");
+    check("function* g() { yield 1 }", REMOVED, "function*");
+    check("namespace N { const x = 1 }", REMOVED, "namespace");
+    check("declare const x: number", REMOVED, "declare");
+    check("@dec\nfunction f() {}", REMOVED, "@dec");
+    check("for (const x of xs) f(x)", REMOVED, "f(x)");
+    check("while (x) f()", REMOVED, "f()");
+}
+
+// spec: typescript
+#[test]
+fn newline_rules() {
+    use effect_lang_compiler::parser::parse_module;
+    let statements = |src: &str| {
+        let (module, diags) = parse_module(src);
+        assert!(diags.is_empty(), "{src}: {diags:#?}");
+        module.stmts.len()
+    };
+    // A line that starts with `(`, `[`, `++` or `--` starts a statement.
+    assert_eq!(statements("const a = b\n[1, 2].forEach(f)"), 2);
+    assert_eq!(statements("let a = 1\n++a"), 2);
+    assert_eq!(statements("let a = 1\n--a"), 2);
+    check("const a = 1\n(b)", UNUSED, "(b)");
+    // A line that starts with `?.`, `instanceof` or `else` continues the one before.
+    assert_eq!(statements("const a = b\n?.c"), 1);
+    assert_eq!(statements("const a = b\ninstanceof C"), 1);
+    assert_eq!(statements("if (a) { b() }\nelse { c() }"), 1);
+    // `while` on the line after `do { … }`, an object in parentheses after `=>`, and reserved
+    // words as property names.
+    valid("fn f(x: boolean) {\n  do {\n    g()\n  }\n  while (x)\n}");
+    let out = compile("const f = () => ({ a: 1 })", &Options::default());
+    assert!(
+        out.code.contains("const f = () => ({ a: 1 })"),
+        "{}",
+        out.code
+    );
+    valid("const o = { if: 1, for: 2, match: 3 }\nconst p = o.if + o.match");
+}
+
+// spec: await
+#[test]
+fn operands_of_await_and_try() {
+    let msg = "fn f() {\n  return await (await g())\n}";
+    check(msg, MISPLACED, "await g()");
+    check("fn f() {\n  return await try g()\n}", MISPLACED, "try g()");
+}
+
+// spec: try
+#[test]
+fn catch_forms() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check("fn f() {\n  try { g()! }\n}", SYNTAX, "try");
+    check(
+        "fn f() {\n  return try { g()! } catch (e) { 0 } catch .E { 1 }\n}",
+        SYNTAX,
+        "catch (e)",
+    );
+    check(
+        "fn f() {\n  return try { g()! } catch (e: NotFound) { 0 }\n}",
+        SYNTAX,
+        "NotFound",
+    );
+}
+
+// spec: loops
+#[test]
+fn comma_expressions() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check("const a = (b, c)", SYNTAX, ", c");
+    check("f(), g()", SYNTAX, ", g");
+    valid("for (let i = 0, j = 2; i < j; i++, j--) {}");
+}
+
+// spec: resources, par, services
+#[test]
+fn misplaced_release_and_return() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check(
+        "fn f() {\n  let h = g()! release close(h)!\n}",
+        SYNTAX,
+        "release",
+    );
+    check(
+        "fn f() {\n  const h = g()! release { return 1 }\n}",
+        MISPLACED,
+        "return",
+    );
+    check(
+        "fn f(xs: string[]) {\n  for (const x of xs) par 2 { return x }\n}",
+        MISPLACED,
+        "return",
+    );
+    check(
+        "service S {\n  fn m()\n}\nlayer L: S {\n  return 1\n  fn m() {}\n}",
+        MISPLACED,
+        "return",
+    );
+}
+
+// spec: match, data
+#[test]
+fn variant_names_and_comparisons() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check(
+        "enum P { Cash }\nconst f = (p: P) => p != .Cash()",
+        MISPLACED,
+        "!=",
+    );
+    check("enum P { card }", SYNTAX, "card");
+    check("enum P { Encoded }", RESERVED, "Encoded");
+    check("enum P { Type }", RESERVED, "Type");
+    check("type A = B\nstruct B { a: A }", SCHEMA, "A = B");
+}

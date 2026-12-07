@@ -69,3 +69,27 @@ export const countSkipping = (limit: number) => {
   )
   return [i, seen]
 }
+
+// A `while` condition can be a block: it runs before every iteration.
+export const drain = (queue: string[]) => {
+  const taken: string[] = []
+  while (
+    match (queue[0] ?? "stop") {
+      "stop" => false,
+      _ => true,
+    }
+  ) {
+    taken.push(queue.shift() ?? "")
+  }
+  return taken
+}
+
+export const sign = (n: number) => {
+  if (n > 0) {
+    return "positive"
+  } else if (n < 0) {
+    return "negative"
+  } else {
+    return "zero"
+  }
+}

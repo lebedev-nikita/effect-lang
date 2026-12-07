@@ -46,3 +46,17 @@ test("generic fn", async () => {
   const p: readonly [string, number] = await Effect.runPromise(F.pair("a", 1));
   expect(p).toEqual(["a", 1]);
 });
+
+// spec: fn
+test("the arguments of .pipe see the parameters", async () => {
+  expect(await run(F.retriedUpTo(5, { count: 0 }))).toBe(3);
+  const once = await Effect.runPromiseExit(F.retriedUpTo(1, { count: 0 }));
+  expect(once._tag).toBe("Failure");
+});
+
+// spec: signatures
+test("recursion and a cycle of fns with full signatures", async () => {
+  expect(await run(F.factorial(5))).toBe(120);
+  expect(await run(F.isEven(10))).toBe(true);
+  expect(await run(F.isOdd(7))).toBe(true);
+});

@@ -165,3 +165,50 @@ error WrongMessage {
     return 1
   }
 }
+
+service Log {
+  fn info(message: string)
+}
+
+// spec: signatures
+fn usesTheWrongService(id: string) uses Log {
+  // error ^ TS1360 at 41
+  return Users.find(id)!
+}
+
+// spec: signatures
+fn ping(n: number) {
+  // error ^ TS7022 at 4, TS7024 at 1
+  return n <= 0 ? 0 : pong(n - 1)!
+}
+
+fn pong(n: number) {
+  // error ^ TS7022 at 4, TS7024 at 1
+  return ping(n)!
+}
+
+// spec: try
+fn impossibleTag(id: string) {
+  return try {
+    Users.find(id)!
+  } catch .Timeout {
+    // error ^ TS1360 at 12
+    ""
+  }
+}
+
+// spec: match
+const misspelledIs = (p: Payment) => p is .Csh // error TS2367 at 38
+
+service Lookup {
+  fn find(id: string): string
+}
+
+// spec: services
+layer LookupLogged: Lookup {
+  fn find(id) {
+    // error ^ TS2322 at 6
+    Log.info(id)!
+    return id
+  }
+}

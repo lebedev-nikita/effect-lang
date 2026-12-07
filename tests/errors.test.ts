@@ -52,6 +52,7 @@ test("await, await.signal and interruption", async () => {
   expect(Exit.isFailure(failing)).toBe(true);
   const timedOut = await exit(E.withTimeout());
   expect(Exit.isFailure(timedOut)).toBe(true);
+  expect(E.aborted).toEqual(["slow"]);
   expect(await run(E.deadline("1"))).toBe("user 1");
 });
 
@@ -77,4 +78,35 @@ test("panic in a plain function is a defect that no catch handles", async () => 
   const later = await exit(E.positiveLater(-1));
   expect(Exit.isFailure(later) && Cause.squash(later.cause)).toBeInstanceOf(RangeError);
   expect(await run(E.positiveLater(4))).toBe(4);
+});
+
+// spec: await
+test("an exception arrives as an UnknownError with the exception in cause", async () => {
+  const bad = await exit(E.parse("{"));
+  const error = Exit.isFailure(bad) ? Cause.squash(bad.cause) : undefined;
+  expect(error).toBeInstanceOf(Cause.UnknownError);
+  expect((error as Cause.UnknownError).cause).toBeInstanceOf(SyntaxError);
+});
+
+// spec: throw
+test("a plain function's throw is caught by catch (e), and panic throws the marked Error", async () => {
+  expect(await run(E.caughtFromPlain(""))).toBe("UnknownError");
+  expect(await run(E.caughtFromPlain("a"))).toBe("a");
+  let thrown: unknown;
+  try {
+    E.checkedPositive(-1);
+  } catch (e) {
+    thrown = e;
+  }
+  expect(thrown).toBeInstanceOf(RangeError);
+  expect(Symbol.for("effect-lang/panic") in (thrown as object)).toBe(true);
+  expect(E.checkedPositive(2)).toBe(2);
+});
+
+// spec: try
+test("a try with tagged arms only leaves an exception a defect", async () => {
+  expect(await run(E.tagsOnly("missing", "{}"))).toBeNull();
+  const thrown = await exit(E.tagsOnly("1", "{"));
+  expect(Exit.isFailure(thrown) && Cause.hasDies(thrown.cause)).toBe(true);
+  expect(E.lookupFailsOnlyWithRefused).toBe(true);
 });

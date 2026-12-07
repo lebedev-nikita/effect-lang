@@ -54,7 +54,7 @@ zed:
 
 # Build the example library from .effect files and import it as a consumer would.
 example: install wasm
-    cd examples/library && vp run build && node +check.ts
+    cd examples/library && vp run build && vp exec tsc -p tsconfig.check.json && node +check.ts
 
 # Format .effect files in place.
 fmt: install wasm

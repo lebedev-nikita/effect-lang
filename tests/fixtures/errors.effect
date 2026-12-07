@@ -118,16 +118,18 @@ export fn parseOrDefault(text: string) {
   }
 }
 
+// The values whose wait was aborted through `await.signal`.
+export const aborted: string[] = []
+
 const delayed = (value: string, signal?: AbortSignal) =>
   new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => resolve(value), 20)
     signal?.addEventListener("abort", () => {
+      aborted.push(value)
       clearTimeout(timer)
       reject(new Error("aborted"))
     })
   })
-
-export const aborted: string[] = []
 
 export fn fetchValue(value: string) {
   const result = await delayed(value, await.signal)
@@ -138,9 +140,8 @@ export fn fetchFailing() {
   await Promise.reject(new Error("nope"))
 }
 
+// The timeout interrupts `fetchValue`, which aborts the promise through `await.signal`.
 export fn withTimeout() {
-  const signal = new AbortController().signal
-  signal.addEventListener("abort", () => aborted.push("never"))
   return fetchValue("slow").pipe(Effect.timeout("5 millis"))!
 }
 
@@ -182,3 +183,36 @@ const later = (n: number): Promise<number> =>
 export fn positiveLater(n: number) {
   return await later(n)
 }
+
+// `lookup` handles NotFound, Banned and Timeout, so it fails only with Refused; tsc checks this.
+export const lookupFailsOnlyWithRefused: [Effect.Error<ReturnType<typeof lookup>>] extends [Refused] ? [Refused] extends [Effect.Error<ReturnType<typeof lookup>>] ? true : false : false =
+  true
+
+// A plain function's `throw` is a JavaScript exception, which `catch (e)` catches.
+const nonEmpty = (text: string) => {
+  if (text == "") {
+    throw new Error("empty")
+  }
+  return text
+}
+
+export fn caughtFromPlain(text: string) {
+  return try {
+    nonEmpty(text)
+  } catch (e) {
+    e._tag
+  }
+}
+
+// A `try` with tagged arms only does not catch an exception: it stays a defect.
+export fn tagsOnly(id: string, text: string) {
+  return try {
+    find(id)!
+    JSON.parse(text)
+  } catch .NotFound {
+    null
+  }
+}
+
+// `panic` of an Error throws that Error, marked as a panic.
+export const checkedPositive = (n: number) => (n > 0 ? n : panic(new RangeError("not positive")))

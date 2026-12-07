@@ -1,7 +1,6 @@
 # Effect Lang specification
 
-Status: **agreed**. Sections marked **Change** describe how the compiler should differ from what it does today; the
-[order of work](#order-of-work) says when each of them lands.
+Status: **agreed and implemented**. A change to the language starts here.
 
 This document fixes, for every construct of the language:
 
@@ -9,7 +8,7 @@ This document fixes, for every construct of the language:
 - **Compiles to**: the TypeScript the compiler generates.
 - **Rules**: what the compiler rejects, and with which message.
 - **Guarantees**: what `tsc` reports for it, and where.
-- **Tests to add**: the tests it still lacks. The tests it has name it, as [Sections](#sections) describes.
+- **Tests**: the tests name the sections they pin, as [Sections](#sections) describes.
 
 [The language reference](language.md) explains the language to its users and [the architecture](architecture.md) explains how
 the compiler is built. This document is the contract between the two: a change to a construct changes its section here
@@ -196,12 +195,8 @@ export const same = (a: number, b: number) => a == b && a != 0
 export const same = (a: number, b: number) => a === b && a !== 0
 ```
 
-**Tests to add.** D for `!==`, generators,
-`namespace`, `declare`, decorators, and a braceless loop body.
-
 Newline rules, reserved names and the other lexical rules are syntax only; [the reference](language.md#lexical-rules)
-states them. Tests to add: U or D for a line that starts with `(`, `[`, `++`, `--`, `?.`, `instanceof` or `else`; `do {}`
-with `while` on the next line; `({ … })` after `=>`; reserved words as property names.
+states them.
 
 ---
 
@@ -241,8 +236,6 @@ const retried = $Effect.fn("retried")(function*(url: string) {
 **Rules.** A generic `fn` writes all of its signature or none of it. A named `fn` directly in a `layer` body is a method
 of the service.
 
-**Tests to add.** R for `.pipe` that uses a parameter.
-
 ## Signatures
 
 **Syntax.** `fn f(…): A throws E uses R { … }`. Each part is optional and in this order; `never` declares none.
@@ -274,9 +267,6 @@ const name = $Effect.fn("name")(function*(id: string) {
 `uses`. A wrong return value is `TS2345` at the value. A path that ends without `return` is `TS1360` at the result
 type. A recursive `fn`, or a cycle of `fn`s, needs a full signature: without one, `tsc` reports `TS7022` at the name
 and `TS7024` at `fn`.
-
-**Tests to add.** E for
-a mismatch in `uses`; R for a recursive `fn` with a full signature and for mutual recursion; E `TS7022` for a cycle.
 
 ## `!`
 
@@ -357,12 +347,6 @@ const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 **Guarantees.** They fail with `Cause.UnknownError`, which has the exception in `cause`; a `panic` stays a defect.
 `await` on an effect is `TS2769` at `await`.
 
-**Tests to add.**
-
-- R that the failure is an `UnknownError` with the exception in `cause`;
-- R that `await.signal` aborts when the effect is interrupted (the current test does not check this);
-- D for an operand that contains `await` or `try`.
-
 ## `throw` and `panic`
 
 **Syntax.** `throw new NotFound({ id })`, `panic(value)`, `x ?? panic("…")`.
@@ -400,11 +384,6 @@ function positive(n: number) {
   exception.
 - A `throw` in a plain function is a JavaScript exception, which an enclosing `catch (e)` catches as an
   `UnknownError`.
-
-**Tests to add.**
-
-- R that a plain arrow's `throw` is caught by an enclosing `catch (e)`;
-- R for a plain `panic` of an `Error` value called from TypeScript.
 
 ## `try` and `catch`
 
@@ -502,13 +481,6 @@ try { Mail.send(user)! }
 - A tagged `catch` removes its tags from the error type.
 - A misspelled tag, or one the block cannot fail with, is `TS1360` at the tag.
 - A field that not every tag of a shared binding has is `TS2339` at the field.
-
-**Tests to add.**
-
-- D for `try` without `catch`, for `catch (e)` that is not last, and for `catch (e: NotFound)`;
-- E for a correctly spelled tag the block cannot fail with;
-- R that a tagged-only `try` does not catch an exception;
-- a type-level check that a handled tag leaves the function's error type.
 
 ## Blocks
 
@@ -661,13 +633,6 @@ return $2
 
 A value block whose last line is an `if`, a loop, a declaration or nothing is an error.
 
-**Tests to add.**
-
-- R for a block on the right of `&&`, `||` and `??`, in a branch of `? :`, and on the right of `&&=` and `||=`. The
-  test must show that the block does not run when the operator skips it.
-- R for a block as an argument after an operand with a side effect, to check the order.
-- R for a value block whose last line is `break`, `continue` or `panic(…)`.
-
 ## `if` and loops
 
 **Compiles to.** `if`, `for … of`, the counting `for`, `while` and `do … while` are copied, except when the condition
@@ -699,9 +664,6 @@ while (true) {
 ```
 
 **Rules.** `if` and `for` cannot be used as values. A comma expression is allowed only in a counting `for`'s update.
-
-**Tests to add.** R for `while` with a block
-condition; R for `else if`; D for a comma expression outside a `for` update.
 
 ## `defer`, `release` and `scope`
 
@@ -777,12 +739,6 @@ for (const path of paths) {
 }
 ```
 
-**Tests to add.**
-
-- R that a failing `defer` or `release` becomes a defect;
-- R for a `release` body that runs an effect;
-- D for `release` after `let` and for `return` in `release`.
-
 ## `each`, `for … par`, `each … par` and `par`
 
 **Compiles to.** A sequential `each` is a loop in the same generator that collects its values. `each … par` and
@@ -819,13 +775,6 @@ fn names(ids: string[]) {
 - The list `each` makes must be used.
 - A `par` body cannot `break` or `return`.
 - `par` needs a limit: a number, an expression in parentheses, or `Infinity`.
-
-**Tests to add.**
-
-- R that `par N` with a finite `N` never runs more than `N` bodies at once;
-- R that `each … par` keeps input order when bodies finish out of order;
-- R that `par()` runs concurrently;
-- D for `return` in `for … par`.
 
 ## `match`, patterns and `is`
 
@@ -897,12 +846,6 @@ const isOther = (p?: Payment) => !$is(p?.method, ["Card", "Transfer"])
 - A misspelled tag after `is … |` is `TS2820` at the tag.
 - `is` narrows as `_tag ===` does.
 
-**Tests to add.**
-
-- R for `is` on errors;
-- E for a single misspelled `is .X`;
-- D for `!=` next to a short variant.
-
 ## Variants
 
 **Compiles to.** The short form is an object literal with its tag; the full form calls the constructor that the `enum`
@@ -923,9 +866,6 @@ const c = Payment.Card({ last4: "4242" })
 **Rules.** A bare `.Cash` as a value and `.Cash()` as a pattern are errors.
 
 **Guarantees.** A misspelled short form is `TS2322` at the name where a type is expected.
-
-**Tests to add.** R for a short form as an argument and for
-`Payment.Card` as a function value.
 
 ## Data
 
@@ -1007,14 +947,6 @@ struct Shape { corners: Map<string, number> }
 - A wrong field value in `new` is `TS2322` at the field.
 - A `message` getter that does not return a string is `TS2416` at `message`.
 
-**Tests to add.**
-
-- R for the JSON form: a `Date` as an ISO string, `bigint` and `URL` as strings, an optional `undefined` as `null`,
-  and `decode` accepting `null`;
-- R that a failed `decode` is a `SchemaError`;
-- R for `where` on an array, and for `boolean`, `unknown` and an error as field types;
-- D for a cycle through a `type`, for a lowercase variant name, and for the other reserved variant names.
-
 ## Services and layers
 
 **Syntax.**
@@ -1075,13 +1007,6 @@ file has the same keys in `tsc`, in a bundle and under `effect-lang`.
 - A wrong method type is `TS2322` at the method.
 - An extra method of an imported service is `TS2339` at its `fn`.
 
-**Tests to add.**
-
-- R that a layer without parameters is built once, and that a layer with parameters builds a service per call;
-- R for `const log = Log!` in a layer body;
-- D for `return` in a layer body;
-- E for a layer method that uses a service its signature does not list.
-
 ---
 
 ## Differences from TypeScript
@@ -1095,6 +1020,8 @@ What `tsc` reports differs from the corresponding TypeScript in these cases, and
    exception that a caller's `try` would see.
 
 ## Decisions
+
+These were agreed before the document was written into the compiler.
 
 - **D1. The block rule** as written in [Blocks](#blocks). In particular:
   - functions written inside a block are not restricted;
@@ -1110,9 +1037,9 @@ What `tsc` reports differs from the corresponding TypeScript in these cases, and
   - every Effect Lang example in this document, the reference and the skill parses without errors both in the
     compiler and in the tree-sitter grammar, and an example of an error gives the message written next to it;
   - every other test names the section it pins, and a check lists the sections that lack a kind of test they need.
-- **D4.** Once this document is agreed, the "What the compiler emits" table of the reference becomes a link to it.
+- **D4. The reference links here for the generated code.** It no longer has its own table of what the compiler emits.
 
-## Test plan
+## Tests
 
 ### Kinds of tests
 
@@ -1152,23 +1079,3 @@ when `tsc` reports its **Guarantees**.
 | [Variants](#variants) | `variants` | R, D, E |
 | [Data](#data) | `data` | R, D, E |
 | [Services and layers](#services-and-layers) | `services` | R, D, E |
-
-### Fixes found by the coverage audit
-
-1. The reference's emit table names `Effect.catchTags`; the compiler uses `Effect.catch` with `Predicate.isTagged`.
-2. `examples/library/+check.ts` checks the error type with a condition that is always false.
-3. The reference's examples are checked only for an unchanged diagnostic count; they should have none, as the skill's
-   do.
-4. The fixture `releaseOnTheNextLine` is formatted onto one line, so it no longer tests its name.
-5. `e:withTimeout` creates an unrelated `AbortController`, so cancellation is not tested.
-6. The reference's list of field types leaves out `null` and `undefined`.
-
-### Order of work
-
-1. Agree on this document.
-2. Make the examples of this document tests (D3), and give each "Compiles to" block a concrete example.
-3. Make the fixes above.
-4. Implement the block rule (D1) and D2, remove `$read`, `$carry` and the assignment analysis, and rewrite the affected
-   fixtures.
-5. Fill in the "Add" entries of each section.
-6. Update the reference and the skill, and point the reference's emit table at this document.

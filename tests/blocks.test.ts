@@ -1,5 +1,5 @@
 // Blocks: their completions, and blocks used as values.
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { expect, test } from "vite-plus/test";
 
 import * as B from "./fixtures/blocks.effect";
@@ -67,4 +67,39 @@ test("a try gives the value that code after it assigns", async () => {
   expect(await run(B.nested("1"))).toBe("USER 1 1");
   expect(await run(B.nested("missing"))).toBe("GUEST 2");
   expect(await run(B.nested("slow"))).toBe("SLOW 3");
+});
+
+// spec: values
+test("a block on the right of a short circuit runs only when the operator evaluates it", async () => {
+  const log: string[] = [];
+  expect(await Effect.runPromise(B.shortCircuits(log, true, "c"))).toEqual([
+    "and",
+    true,
+    "c",
+    "then",
+    "andAssign",
+    true,
+  ]);
+  expect(log).toEqual(["and", "then", "andAssign"]);
+  const skipped: string[] = [];
+  expect(await Effect.runPromise(B.shortCircuits(skipped, false, null))).toEqual([
+    false,
+    "or",
+    "nullish",
+    "else",
+    false,
+    "orAssign",
+  ]);
+  expect(skipped).toEqual(["or", "nullish", "else", "orAssign"]);
+});
+
+// spec: values
+test("an argument before a block runs first, and a block can end in break, continue or panic", async () => {
+  const log: string[] = [];
+  expect(await Effect.runPromise(B.argumentOrder(log))).toEqual(["first", "second"]);
+  expect(log).toEqual(["first", "second"]);
+  expect(B.untilZero([2, 1, 3, 0, 5])).toEqual([20, 30, -1]);
+  expect(await Effect.runPromise(B.orPanic(2))).toBe(2);
+  const died = await Effect.runPromiseExit(B.orPanic(0));
+  expect(Exit.isFailure(died) && Cause.hasDies(died.cause)).toBe(true);
 });

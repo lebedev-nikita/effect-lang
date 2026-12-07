@@ -189,3 +189,28 @@ export error Missing {
 export struct Symbol {
   ticker: string
 }
+
+// `is` works on errors, which are tagged values too.
+export const isMissing = (e: Missing | Declined) => e is .Missing
+
+// A short form as an argument takes its type from the parameter; the full form without a call
+// is the constructor function.
+const tagOfPayment = (p: Payment) => p._tag
+export const viaArgument = () => tagOfPayment(.Cash())
+export const cards = ["1", "2"].map((last4) => ({ last4 })).map(Payment.Card)
+
+// The JSON form of dates, bigints, URLs and missing optional values.
+export struct Event {
+  at: Date
+  id: bigint
+  url: URL
+  note?: string
+}
+
+// A constraint on an array field, and fields of type boolean, unknown and an error.
+export struct Basket {
+  items: string[] where Schema.isMinLength(1)
+  paid: boolean
+  extra: unknown
+  problem?: Missing
+}

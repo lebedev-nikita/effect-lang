@@ -526,9 +526,9 @@ error Declined {
 }
 ```
 
-Fields are separated by newlines or commas. A field type can be `string`, `number`, `boolean`, `bigint`, `Date`,
-`URL`, a literal, a union, an array, an optional field, `unknown`, or the name of another `struct`, `enum`, `error` or
-schema-backed `type`. Functions and other library classes are not allowed as field types; describe such data with an
+Fields are separated by newlines or commas. A field type can be `string`, `number`, `boolean`, `bigint`, `unknown`,
+`null`, `undefined`, `Date`, `URL`, a literal, a union, an array, an optional field, or the name of another `struct`,
+`enum`, `error` or schema-backed `type`. Functions and other library classes are not allowed as field types; describe such data with an
 `interface`.
 
 A `struct` or `error` value is created with `new`. Every `struct`, `enum`, `error` and schema-backed `type` has

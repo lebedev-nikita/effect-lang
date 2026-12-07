@@ -300,6 +300,22 @@ fn fields_follow_the_object_rule() {
 }
 
 #[test]
+fn hugged_argument_whose_body_breaks() {
+    // An arrow whose object body has to break is not hugged with its parameters broken; the
+    // arguments break out instead, the first time and every time after, as in Prettier.
+    let narrow = FormatOptions {
+        print_width: 15,
+        ..FormatOptions::default()
+    };
+    let once = fmt_with("g(f((abcd) => ({ abcd })))", narrow.clone());
+    assert_eq!(
+        once,
+        "g(\n  f(\n    (\n      abcd,\n    ) => ({\n      abcd,\n    }),\n  ),\n)\n"
+    );
+    assert_eq!(fmt_with(&once, narrow), once);
+}
+
+#[test]
 fn getters_and_catch() {
     assert_eq!(
         fmt("error E { id: string, get message() { return this.id } }"),

@@ -1709,27 +1709,34 @@ impl<'a> Printer<'a> {
             if docs[..n - 1].iter().any(will_break) {
                 return broken_out(true);
             }
-            let mut hugged = docs.clone();
-            let last = hugged.pop().unwrap();
+            // As in Prettier, the one-line layout also prints the last argument as it is hugged,
+            // with its parameters on one line. With its plain layout, an argument whose body has to
+            // break would fit up to its parameters and then break them.
+            let mut expanded = docs.clone();
+            let last = expanded.pop().unwrap();
             let last = self.hugged(&args[n - 1].expr, last, true);
-            hugged.push(group_broken(last, true));
+            expanded.push(last.clone());
+            let mut hugged = docs.clone();
+            hugged[n - 1] = group_broken(last, true);
             let any_breaks = docs.iter().any(will_break);
             return cat![
                 if any_breaks { Doc::BreakParent } else { NIL },
-                conditional_group(vec![flat(&docs), flat(&hugged), broken_out(true)])
+                conditional_group(vec![flat(&expanded), flat(&hugged), broken_out(true)])
             ];
         }
         if !has_comments && should_group_first(args) {
             if docs[1..].iter().any(will_break) {
                 return broken_out(true);
             }
+            let first = self.hugged(&args[0].expr, docs[0].clone(), false);
+            let mut expanded = docs.clone();
+            expanded[0] = first.clone();
             let mut hugged = docs.clone();
-            let first = self.hugged(&args[0].expr, hugged[0].clone(), false);
             hugged[0] = group_broken(first, true);
             let any_breaks = docs.iter().any(will_break);
             return cat![
                 if any_breaks { Doc::BreakParent } else { NIL },
-                conditional_group(vec![flat(&docs), flat(&hugged), broken_out(true)])
+                conditional_group(vec![flat(&expanded), flat(&hugged), broken_out(true)])
             ];
         }
         broken_out(false)
