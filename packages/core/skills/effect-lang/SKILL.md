@@ -326,8 +326,9 @@ fn firstLine(path: string) {
 }
 ```
 
-- `defer s` runs the statement or block `s`, with or without effects, when the enclosing block exits, however it
-  exits; in a loop body, on every iteration; in a `layer` body, when the layer shuts down.
+- `defer s` runs the statement or block `s`, with or without effects, when the body that holds it exits, however it
+  exits. It stands directly in an `fn`, `layer` or `scope` body; for a cleanup on every iteration of a loop, put
+  `scope { … }` in the loop body. In a `layer` body it runs when the layer shuts down.
 - `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes, after the
   function's own `defer`s. The clause follows a single `const`, on the same line or at the start of the next, and
   takes a statement or a block. Directly in a `scope` body, `defer` and `release` share the scope and run in reverse

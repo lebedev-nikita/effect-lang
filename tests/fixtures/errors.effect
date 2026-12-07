@@ -79,15 +79,14 @@ export fn required(o: Option.Option<string>) {
   return v.toUpperCase()
 }
 
-// A statement `try` has no value; its blocks assign a variable declared before it.
-export fn assigned(id: string) {
-  let user: string
+// A statement `try` has no value: its blocks run for what they do.
+export fn notify(id: string, log: string[]) {
   try {
-    user = find(id)!
+    log.push(find(id)!)
   } catch .NotFound {
-    user = "guest"
+    log.push("nobody")
   }
-  return user.toUpperCase()
+  return log
 }
 
 // Inside a block used as a value, statements are allowed before the last line.
@@ -219,52 +218,39 @@ export fn positiveLater(n: number) {
   return await later(n)
 }
 
-// A variable assigned in every block of a `try` has the assigned type after it.
-export fn assignedEverywhere(id: string) {
-  let user: string | undefined
-  try {
-    user = find(id)!
-  } catch .NotFound | .Timeout {
-    user = "guest"
-  }
-  return user.toUpperCase()
-}
-
-// `break` and `continue` keep what the block assigned.
+// `continue` and `break` leave the loop from inside a `try`, whose value the loop keeps.
 export fn lastFound(ids: string[]) {
   let last: string | undefined
   let seen = 0
   for (const id of ids) {
-    try {
-      last = find(id)!
-      seen += 1
-      if (id == "stop") {
-        break
-      }
+    last = try {
+      find(id)!
     } catch .NotFound {
       continue
     } catch .Timeout {
-      last = "timeout"
+      "timeout"
+    }
+    if (last == "timeout") {
+      break
+    }
+    seen += 1
+    if (id == "stop") {
       break
     }
   }
   return `${last} ${seen}`
 }
 
-// The inner `try` is the value of the outer one; both assign the variable.
-export fn nestedAssign(id: string) {
-  let user: string | undefined
-  const step = try {
+// The inner `try` is the value of the outer one.
+export fn nested(id: string) {
+  const [user, step] = try {
     try {
-      user = find(id)!
-      1
+      [find(id)!, 1] as const
     } catch .NotFound {
-      user = "guest"
-      2
+      ["guest", 2] as const
     }
   } catch .Timeout {
-    user = "slow"
-    3
+    ["slow", 3] as const
   }
   return `${user.toUpperCase()} ${step}`
 }

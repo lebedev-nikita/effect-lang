@@ -25,14 +25,12 @@ struct Used {
     function: bool,
     predicate: bool,
     ret: bool,
-    read: bool,
     none: bool,
     run: bool,
     tag: bool,
     drop: bool,
     is: bool,
     panic: bool,
-    carry: bool,
     rethrow: bool,
     unpanic: bool,
 }
@@ -66,9 +64,6 @@ struct Frame {
     /// Loops whose `continue` leaves a labeled block instead, because their condition runs at
     /// the end of the body: the loop depth, the label, and whether it was used.
     continue_labels: Vec<(u32, String, bool)>,
-    /// Outer variables that this nested generator assigns. Its completions carry their values,
-    /// so that TypeScript knows their types after the block.
-    carry: Vec<String>,
 }
 
 impl Frame {
@@ -79,7 +74,6 @@ impl Frame {
             result_ty: None,
             scope_var: None,
             continue_labels: Vec::new(),
-            carry: Vec::new(),
         }
     }
 }
@@ -145,6 +139,8 @@ pub struct Lowerer<'a> {
     /// The statements of the `scope` body being lowered: `defer` there uses the scope's own
     /// scope, so it runs in reverse order with the resources acquired with `release`.
     scope_body: Option<(u32, u32)>,
+    /// The statements of the `fn` body being lowered, where `defer` may stand.
+    fn_body: Option<(u32, u32)>,
 }
 
 #[derive(Clone)]
@@ -220,6 +216,7 @@ pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Di
         in_marker: false,
         key_base: opts.key_base.clone(),
         scope_body: None,
+        fn_body: None,
     };
     l.analyze(module);
     // Code the parser skipped would only add TypeScript's syntax errors to the compiler's own.
@@ -612,17 +609,6 @@ impl<'a> Lowerer<'a> {
         if self.used.unpanic {
             c.push_text("const $unpanic = <A,>(effect: $Effect.Effect<A, $Cause.UnknownError>): $Effect.Effect<A, $Cause.UnknownError> => effect.pipe($Effect.catch((e) => $isPanic(e.cause) ? $Effect.die(e.cause) : $Effect.fail(e)))\n");
         }
-        if self.used.carry {
-            // A nested generator returns the outer variables it assigns. Assigning them again
-            // after it gives each the type it had where the block ended; the value is read from
-            // the variable itself, which a finalizer may have changed since.
-            c.push_text("const $carry = <A,>(_: A, now: () => unknown): A => now() as A\n");
-        }
-        if self.used.read {
-            // Assignments inside a nested generator are invisible to definite assignment and
-            // narrowing; reading the variable through a closure tells TypeScript it may have changed.
-            c.push_text("const $read = <A,>(f: () => A): A => f()\n");
-        }
         if self.used.none {
             c.push_text("const $none = { $none: true } as const\nconst $some = <A,>(xs: readonly (A | typeof $none)[]): A[] => xs.filter((x): x is A => x !== $none)\n");
         }
@@ -637,6 +623,21 @@ impl<'a> Lowerer<'a> {
         let has_defer = stmts
             .iter()
             .any(|s| matches!(s.kind, StmtKind::Defer { .. }));
+        let fn_body = self.fn_body.take() == Some((from, to));
+        // `defer` cleans up after the body of an `fn`, a layer or a `scope`; elsewhere it would
+        // turn a block into a generator of its own without a keyword that shows it. A layer
+        // lowers its body statement by statement, so its own `defer` never comes here.
+        if has_defer && self.in_gen() && !fn_body && self.scope_body != Some((from, to)) {
+            for s in stmts {
+                if let StmtKind::Defer { kw, .. } = &s.kind {
+                    self.err(
+                        MISPLACED,
+                        "'defer' is only allowed directly in an fn body, a layer body or a scope block; put the statements it cleans up after in scope { … }",
+                        *kw,
+                    );
+                }
+            }
+        }
         if self.scope_body == Some((from, to)) {
             self.scope_body = None;
             if let Some(f) = self.frames.last_mut() {
@@ -1358,6 +1359,11 @@ impl<'a> Lowerer<'a> {
             if !self.require_gen("'for … par'", *pkw) {
                 return Code::new();
             }
+            self.check_block(
+                BlockKind::ForPar,
+                &f.body.stmts,
+                &OuterAssignments::pattern_spans(&f.pattern),
+            );
             let iter = self.expr(&f.iter);
             let lim = self.expr(limit);
             let body = self.with_frame(Frame::new(FrameKind::ParBody { collecting: false }), |l| {
@@ -1395,6 +1401,11 @@ impl<'a> Lowerer<'a> {
             if !self.require_gen("'each … par'", *pkw) {
                 return Code::text("[]");
             }
+            self.check_block(
+                BlockKind::EachPar,
+                &f.body.stmts,
+                &OuterAssignments::pattern_spans(&f.pattern),
+            );
             let lim = self.expr(limit);
             // `continue` returns a marker that is filtered out afterwards, keeping input order.
             let skips = escapes_stmts(&f.body.stmts, 0, false).cont;
@@ -1632,14 +1643,7 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Runs a nested generator and turns its completion into the effect of `target`.
-    fn finish_gen(
-        &mut self,
-        gen_c: Code,
-        wrap: bool,
-        esc: Escapes,
-        target: &Target,
-        carry: &Carry,
-    ) -> Code {
+    fn finish_gen(&mut self, gen_c: Code, wrap: bool, esc: Escapes, target: &Target) -> Code {
         if !wrap {
             let run = Code::text("yield* ").with(gen_c);
             return match target {
@@ -1647,7 +1651,7 @@ impl<'a> Lowerer<'a> {
                 _ => self.apply_target(run, target),
             };
         }
-        let (mut c, k) = self.run_wrapped(gen_c, esc, carry);
+        let (mut c, k) = self.run_wrapped(gen_c, esc);
         if is_value(target) {
             let v = self.apply_target(Code::text(format!("{k}.$v")), target);
             c.push_text(self.nl());
@@ -1658,7 +1662,7 @@ impl<'a> Lowerer<'a> {
 
     /// Runs a wrapped nested generator into a temporary and leaves the enclosing code where it
     /// returned, broke or continued. Returns the statements and the temporary.
-    fn run_wrapped(&mut self, gen_c: Code, esc: Escapes, carry: &Carry) -> (Code, String) {
+    fn run_wrapped(&mut self, gen_c: Code, esc: Escapes) -> (Code, String) {
         let k = self.temp();
         let nl = self.nl();
         let mut c = Code::text(format!("const {k} = yield* ")).with(gen_c);
@@ -1674,94 +1678,39 @@ impl<'a> Lowerer<'a> {
             let word = if brk { "break" } else { "continue" };
             let jump = self.jump(brk, Span::default());
             c.push_text(format!("{nl}if ({k}.$k === \"{word}\") "));
-            // The variables keep their values after the loop, or in its next iteration.
-            if carry.is_empty() {
-                c.push(jump);
-            } else {
-                c.push_text("{ ");
-                c.push(self.assign_carried(&k, carry, word, "; "));
-                c.push_text("; ");
-                c.push(jump);
-                c.push_text(" }");
-            }
-        }
-        if !carry.is_empty() {
-            c.push_text(nl.clone());
-            c.push(self.assign_carried(&k, carry, "next", &nl));
+            c.push(jump);
         }
         (c, k)
     }
 
     /// The expression form of a nested generator's result.
-    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes, carry: &Carry) -> Code {
+    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes) -> Code {
         if !wrap {
             return Code::text("(yield* ").with(gen_c).with_text(")");
         }
-        let (c, k) = self.run_wrapped(gen_c, esc, carry);
+        let (c, k) = self.run_wrapped(gen_c, esc);
         self.push_pre(c);
         Code::text(format!("{k}.$v"))
     }
 
-    /// A completion of a wrapped nested generator: how the block ended, its value, and the outer
-    /// variables it assigns.
+    /// A completion of a wrapped nested generator: how the block ended, and its value.
     fn completion(&self, kind: &str, value: Option<Code>) -> Code {
         let mut c = Code::text(format!("{{ $k: \"{kind}\" as const"));
         if let Some(v) = value {
             c.push_text(", $v: ");
             c.push(v);
         }
-        if kind != "return" {
-            for n in &self.frame().carry {
-                c.push_text(format!(", {n}"));
-            }
-        }
         c.push_text(" }");
         c
     }
 
-    /// The outer variables assigned in `blocks`, when code runs after the construct that holds
-    /// them and lowers for `target`.
-    fn carry(&self, blocks: &[&[Stmt]], target: &Target) -> Carry {
-        let ends = match target {
-            Target::Tail => true,
-            Target::Return => matches!(
-                self.frame().kind,
-                FrameKind::Fn
-                    | FrameKind::Plain
-                    | FrameKind::ParBody { .. }
-                    | FrameKind::BlockGen { wrap: false }
-            ),
-            _ => false,
-        };
-        if ends {
-            Carry::default()
-        } else {
-            assigned_outer(self.src, blocks).with_sure(self.src, blocks)
+    /// Reports each assignment in `stmts` to a variable declared outside them: a block of `kind`
+    /// runs as a generator of its own, where TypeScript would not follow the assignment.
+    fn check_block(&mut self, kind: BlockKind, stmts: &[Stmt], declared: &[Span]) {
+        for span in OuterAssignments::of(self.src, stmts, declared) {
+            let message = block_rule_message(span.text(self.src), kind);
+            self.err(MISPLACED, message, span);
         }
-    }
-
-    /// Statements after a nested generator that ended as `k` in the way `kind`, which assign each
-    /// outer variable it assigns again, so that TypeScript sees the assignment that the closure
-    /// hid. A variable that some path to such a completion leaves unassigned is assigned under a
-    /// condition that TypeScript cannot decide, so that it stays possibly unassigned, as after a
-    /// TypeScript `try` whose `catch` does not assign it. At run time the condition holds, and the
-    /// assignment does not change the value.
-    fn assign_carried(&mut self, k: &str, carry: &Carry, kind: &str, sep: &str) -> Code {
-        let mut parts = Vec::new();
-        for n in &carry.typed {
-            self.used.carry = true;
-            let assign = format!("{n} = $carry({k}.{n}, () => {n})");
-            if carry.sure.of(kind).is_some_and(|s| s.contains(n)) {
-                parts.push(assign);
-            } else {
-                parts.push(format!("if (\"{n}\" in {k}) {assign}"));
-            }
-        }
-        for n in &carry.untyped {
-            self.used.read = true;
-            parts.push(format!("{n} = $read(() => {n})"));
-        }
-        Code::text(parts.join(sep))
     }
 
     /// A `return` at the end of a generator in tail position, mapped onto the closing brace `close`.
@@ -1789,13 +1738,8 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The frame of a nested generator that lowers its statements for `inner`.
-    fn gen_frame(&self, wrap: bool, inner: &Target, carry: &Carry) -> Frame {
+    fn gen_frame(&self, wrap: bool, inner: &Target) -> Frame {
         Frame {
-            carry: if wrap {
-                carry.typed.clone()
-            } else {
-                Vec::new()
-            },
             // A generator in tail position returns for the function, so its returns are checked.
             result_ty: if *inner == Target::Tail {
                 self.frame().result_ty.clone()
@@ -1812,12 +1756,11 @@ impl<'a> Lowerer<'a> {
         block: &Block,
         wrap: bool,
         inner: Target,
-        carry: &Carry,
         prefix: Code,
         suffix: Code,
     ) -> Code {
         let (stmts, from, to) = (&block.stmts, block.span.start + 1, block.span.end - 1);
-        let frame = self.gen_frame(wrap, &inner, carry);
+        let frame = self.gen_frame(wrap, &inner);
         let close = Span::new(to, to + 1);
         let body = self.with_frame(frame, |l| {
             let mut c = prefix;
@@ -1845,15 +1788,14 @@ impl<'a> Lowerer<'a> {
         if !self.require_gen("'scope'", kw) {
             return Code::new();
         }
+        self.check_block(BlockKind::Scope, &body.stmts, &[]);
         let esc = escapes_block(body);
-        let carry = self.carry(&[&body.stmts], target);
-        let wrap = self.needs_wrap(esc, target) || !carry.is_empty();
+        let wrap = self.needs_wrap(esc, target);
         self.scope_body = Some((body.span.start + 1, body.span.end - 1));
         let inner = self.gen_body(
             body,
             wrap,
             inner_target(target, wrap),
-            &carry,
             Code::new(),
             Code::new(),
         );
@@ -1862,36 +1804,35 @@ impl<'a> Lowerer<'a> {
         gen_c.push_atom(format!("{scoped}("), kw);
         gen_c.push(inner);
         gen_c.push_text(")");
-        self.finish_gen(gen_c, wrap, esc, target, &carry)
+        self.finish_gen(gen_c, wrap, esc, target)
     }
 
     fn scope_expr(&mut self, kw: Span, body: &Block) -> Code {
         if !self.require_gen("'scope'", kw) {
             return Code::text("undefined");
         }
+        self.check_block(BlockKind::Scope, &body.stmts, &[]);
         let esc = escapes_block(body);
-        let carry = assigned_outer(self.src, &[&body.stmts]).with_sure(self.src, &[&body.stmts]);
-        let wrap = esc.any() || !carry.is_empty();
+        let wrap = esc.any();
         self.scope_body = Some((body.span.start + 1, body.span.end - 1));
-        let inner = self.gen_body(body, wrap, Target::Return, &carry, Code::new(), Code::new());
+        let inner = self.gen_body(body, wrap, Target::Return, Code::new(), Code::new());
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
         gen_c.push_atom(format!("{scoped}("), kw);
         gen_c.push(inner);
         gen_c.push_text(")");
-        self.gen_value(gen_c, wrap, esc, &carry)
+        self.gen_value(gen_c, wrap, esc)
     }
 
     fn deferred_list(&mut self, stmts: &[Stmt], from: u32, to: u32, target: Target) -> Code {
         let esc = escapes_stmts(stmts, 0, false);
-        let carry = self.carry(&[stmts], &target);
-        let wrap = self.needs_wrap(esc, &target) || !carry.is_empty();
+        let wrap = self.needs_wrap(esc, &target);
         let inner = inner_target(&target, wrap);
         self.temps += 1;
         let scope_var = format!("$s{}", self.temps);
         let frame = Frame {
             scope_var: Some(scope_var.clone()),
-            ..self.gen_frame(wrap, &inner, &carry)
+            ..self.gen_frame(wrap, &inner)
         };
         let body = self.with_frame(frame, |l| {
             let finish = wrap && inner == Target::Discard && !stmts.last().is_some_and(diverges);
@@ -1921,7 +1862,7 @@ impl<'a> Lowerer<'a> {
         .with(body)
         .with_text(format!("{}}}))", self.nl()));
         let nl = self.nl();
-        let done = self.finish_gen(gen_c, wrap, esc, &target, &carry);
+        let done = self.finish_gen(gen_c, wrap, esc, &target);
         self.indent = saved;
         Code::text(nl).with(done).with_text(outer_nl)
     }
@@ -1930,6 +1871,7 @@ impl<'a> Lowerer<'a> {
         if !self.require_gen("'defer'", kw) {
             return Code::new();
         }
+        self.check_block(BlockKind::Defer, std::slice::from_ref(body), &[]);
         let inner = self.finalizer_body(body);
         let or_die = self.effect("orDie");
         let scope_var = self
@@ -1995,6 +1937,7 @@ impl<'a> Lowerer<'a> {
             return Code::new();
         };
         let acquire = self.as_effect(init);
+        self.check_block(BlockKind::Release, std::slice::from_ref(&*r.body), &[]);
         let release = self.finalizer_body(&r.body);
         let acquire_release = self.effect("acquireRelease");
         let or_die = self.effect("orDie");
@@ -2051,10 +1994,9 @@ impl<'a> Lowerer<'a> {
             self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
         let esc = try_escapes(t);
-        let carry = self.carry(&try_blocks(t), target);
-        let wrap = self.needs_wrap(esc, target) || !carry.is_empty();
-        let gen_c = self.try_gen(t, wrap, inner_target(target, wrap), &carry);
-        self.finish_gen(gen_c, wrap, esc, target, &carry)
+        let wrap = self.needs_wrap(esc, target);
+        let gen_c = self.try_gen(t, wrap, inner_target(target, wrap));
+        self.finish_gen(gen_c, wrap, esc, target)
     }
 
     fn try_expr(&mut self, t: &TryNode) -> Code {
@@ -2069,13 +2011,25 @@ impl<'a> Lowerer<'a> {
             self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
         let esc = try_escapes(t);
-        let carry = assigned_outer(self.src, &try_blocks(t)).with_sure(self.src, &try_blocks(t));
-        let wrap = esc.any() || !carry.is_empty();
-        let gen_c = self.try_gen(t, wrap, Target::Return, &carry);
-        self.gen_value(gen_c, wrap, esc, &carry)
+        let wrap = esc.any();
+        let gen_c = self.try_gen(t, wrap, Target::Return);
+        self.gen_value(gen_c, wrap, esc)
     }
 
-    fn try_gen(&mut self, t: &TryNode, wrap: bool, inner_t: Target, carry: &Carry) -> Code {
+    fn try_gen(&mut self, t: &TryNode, wrap: bool, inner_t: Target) -> Code {
+        self.check_block(BlockKind::Try, &t.body.stmts, &[]);
+        for c in &t.catches {
+            let bound = match &c.kind {
+                CatchKind::All(name) => vec![*name],
+                CatchKind::Tags { bind: Some(b), .. } => {
+                    let mut spans = Vec::new();
+                    b.bindings(&mut spans);
+                    spans
+                }
+                CatchKind::Tags { bind: None, .. } => Vec::new(),
+            };
+            self.check_block(BlockKind::Catch, &c.body.stmts, &bound);
+        }
         let catch_all = t
             .catches
             .iter()
@@ -2094,7 +2048,7 @@ impl<'a> Lowerer<'a> {
         } else {
             (Code::new(), Code::new())
         };
-        let body = self.gen_body(&t.body, wrap, inner_t.clone(), carry, prefix, suffix);
+        let body = self.gen_body(&t.body, wrap, inner_t.clone(), prefix, suffix);
         let catch_fn = self.effect("catch");
         let gen_fn = self.effect("gen");
         let mut handler = Code::new();
@@ -2107,7 +2061,7 @@ impl<'a> Lowerer<'a> {
         let mut first = true;
         let mut has_all = false;
         for c in &t.catches {
-            let frame = self.gen_frame(wrap, &inner_t, carry);
+            let frame = self.gen_frame(wrap, &inner_t);
             let arm = self.with_frame(frame, |l| {
                 let finish = wrap
                     && inner_t == Target::Discard
@@ -2976,6 +2930,7 @@ impl<'a> Lowerer<'a> {
             let b = &f.body;
             let close = Span::new(b.span.end - 1, b.span.end);
             let mut c = Code::src(Span::new(b.span.start, b.span.start + 1));
+            l.fn_body = Some((b.span.start + 1, close.start));
             c.push(l.stmt_list(&b.stmts, b.span.start + 1, close.start, Target::Tail));
             if !has_defer(&b.stmts)
                 && let Some(r) = l.closing_return(&b.stmts, close)
@@ -3774,378 +3729,119 @@ fn try_escapes(t: &TryNode) -> Escapes {
     esc
 }
 
-fn try_blocks(t: &TryNode) -> Vec<&[Stmt]> {
-    let mut v: Vec<&[Stmt]> = vec![&t.body.stmts];
-    v.extend(t.catches.iter().map(|c| c.body.stmts.as_slice()));
-    v
+/// The constructs whose bodies become generators of their own, for the message of the block
+/// rule.
+#[derive(Clone, Copy)]
+enum BlockKind {
+    Try,
+    Catch,
+    Scope,
+    Defer,
+    Release,
+    ForPar,
+    EachPar,
 }
 
-/// Variables declared outside a nested generator and assigned inside it.
-#[derive(Default)]
-struct Carry {
-    /// Assigned by the statements of the block: the block's completions carry their values.
-    typed: Vec<String>,
-    /// Also assigned by a `defer` or a `release`, which runs after the block has completed, so
-    /// only the declared type is known.
-    untyped: Vec<String>,
-    /// The variables of `typed` that every path to a completion of each kind assigns.
-    sure: Sure,
-}
-
-impl Carry {
-    fn is_empty(&self) -> bool {
-        self.typed.is_empty() && self.untyped.is_empty()
-    }
-
-    /// Adds which variables every path through the generators `blocks` assigns before it
-    /// completes. Each block starts on its own: a `catch` may run before its `try` assigned
-    /// anything.
-    fn with_sure(mut self, src: &str, blocks: &[&[Stmt]]) -> Self {
-        if self.typed.is_empty() {
-            return self;
-        }
-        let mut sure = Sure::default();
-        for b in blocks {
-            let mut da = Da {
-                src,
-                names: &self.typed,
-                brk: None,
-                cont: None,
-                loops: 0,
-            };
-            let next = da.stmts(b, Some(HashSet::new()));
-            sure.next = meet(sure.next, next);
-            sure.brk = meet(sure.brk, da.brk);
-            sure.cont = meet(sure.cont, da.cont);
-        }
-        self.sure = sure;
-        self
-    }
-}
-
-/// For each way a nested generator can complete and carry variables, the variables assigned on
-/// every path to it; `None` when no path completes that way.
-#[derive(Default, Clone)]
-struct Sure {
-    next: Option<HashSet<String>>,
-    brk: Option<HashSet<String>>,
-    cont: Option<HashSet<String>>,
-}
-
-impl Sure {
-    fn of(&self, kind: &str) -> Option<&HashSet<String>> {
-        match kind {
-            "break" => self.brk.as_ref(),
-            "continue" => self.cont.as_ref(),
-            _ => self.next.as_ref(),
-        }
-    }
-}
-
-/// The variables assigned on every one of several paths. A path that does not exist, `None`,
-/// does not constrain the result.
-fn meet(a: Option<HashSet<String>>, b: Option<HashSet<String>>) -> Option<HashSet<String>> {
-    match (a, b) {
-        (None, x) | (x, None) => x,
-        (Some(a), Some(b)) => Some(a.intersection(&b).cloned().collect()),
-    }
-}
-
-/// Definite assignment of the variables `names` through statements, as TypeScript computes it,
-/// for the code inside a nested generator, where TypeScript does not compute it. The state is
-/// the set of names assigned on every path so far, or `None` where no path reaches. Jumps out of
-/// the generator record the state at the jump. Anything not understood counts as not assigning,
-/// which only makes a variable possibly unassigned.
-struct Da<'s> {
-    src: &'s str,
-    names: &'s [String],
-    brk: Option<HashSet<String>>,
-    cont: Option<HashSet<String>>,
-    /// Loops inside the generator around the code being read; a jump inside one stays in it.
-    loops: u32,
-}
-
-impl Da<'_> {
-    fn stmts(&mut self, stmts: &[Stmt], mut s: Option<HashSet<String>>) -> Option<HashSet<String>> {
-        for st in stmts {
-            s = self.stmt(st, s?);
-        }
-        s
-    }
-
-    fn assign(&self, s: &mut HashSet<String>, target: &Expr) {
-        if matches!(target.kind, ExprKind::Ident) {
-            let n = target.span.text(self.src);
-            if self.names.iter().any(|x| x == n) {
-                s.insert(n.to_string());
-            }
-        }
-    }
-
-    fn stmt(&mut self, st: &Stmt, s: HashSet<String>) -> Option<HashSet<String>> {
-        match &st.kind {
-            StmtKind::Expr(e) => self.expr(e, s),
-            StmtKind::Var { decls, .. } => {
-                let mut s = Some(s);
-                for d in decls {
-                    if let Some(i) = &d.init {
-                        s = self.expr(i, s?);
-                    }
-                }
-                s
-            }
-            StmtKind::Return { arg, .. } => {
-                if let Some(a) = arg {
-                    self.expr(a, s);
-                }
-                None
-            }
-            StmtKind::Throw { arg, .. } => {
-                self.expr(arg, s);
-                None
-            }
-            StmtKind::Break(_) => {
-                if self.loops == 0 {
-                    self.brk = meet(self.brk.take(), Some(s));
-                }
-                None
-            }
-            StmtKind::Continue(_) => {
-                if self.loops == 0 {
-                    self.cont = meet(self.cont.take(), Some(s));
-                }
-                None
-            }
-            StmtKind::If(n) => self.if_node(n, s),
-            StmtKind::Block(b) | StmtKind::Scope { body: b, .. } => self.stmts(&b.stmts, Some(s)),
-            StmtKind::Try(t) => self.try_node(t, s),
-            StmtKind::Match(m) => self.match_node(m, s),
-            StmtKind::ForOf(f) => {
-                let s = self.expr(&f.iter, s)?;
-                self.in_loop(&f.body, s.clone());
-                Some(s)
-            }
-            StmtKind::ForC {
-                init, test, body, ..
-            } => {
-                let mut s = match init {
-                    Some(i) => self.stmt(i, s)?,
-                    None => s,
-                };
-                if let Some(t) = test {
-                    s = self.expr(t, s)?;
-                }
-                self.in_loop(body, s.clone());
-                Some(s)
-            }
-            StmtKind::While { cond, body, .. } => {
-                let s = self.expr(cond, s)?;
-                self.in_loop(body, s.clone());
-                Some(s)
-            }
-            StmtKind::DoWhile { body, .. } => {
-                self.in_loop(body, s.clone());
-                Some(s)
-            }
-            // A `defer` runs after the block; its assignments are carried with the declared type.
-            _ => Some(s),
-        }
-    }
-
-    fn in_loop(&mut self, body: &Block, s: HashSet<String>) {
-        self.loops += 1;
-        self.stmts(&body.stmts, Some(s));
-        self.loops -= 1;
-    }
-
-    fn if_node(&mut self, n: &IfNode, s: HashSet<String>) -> Option<HashSet<String>> {
-        let s = self.expr(&n.cond, s)?;
-        let then = self.stmts(&n.then.stmts, Some(s.clone()));
-        let els = match &n.els {
-            None => Some(s),
-            Some((_, Else::Block(b))) => self.stmts(&b.stmts, Some(s)),
-            Some((_, Else::If(i))) => self.if_node(i, s),
-        };
-        if then.is_none() && els.is_none() {
-            return None;
-        }
-        meet(then, els)
-    }
-
-    fn try_node(&mut self, t: &TryNode, s: HashSet<String>) -> Option<HashSet<String>> {
-        let mut out = self.stmts(&t.body.stmts, Some(s.clone()));
-        let mut reached = out.is_some();
-        // A `catch` starts where the `try` started: its block may have failed before assigning.
-        for c in &t.catches {
-            let arm = self.stmts(&c.body.stmts, Some(s.clone()));
-            reached |= arm.is_some();
-            out = meet(out, arm);
-        }
-        if reached { out } else { None }
-    }
-
-    fn match_node(&mut self, m: &MatchNode, s: HashSet<String>) -> Option<HashSet<String>> {
-        let s = self.expr(&m.scrutinee, s)?;
-        let mut out = None;
-        let mut reached = false;
-        for a in &m.arms {
-            let arm = match &a.body {
-                ArmBody::Expr(e) => self.expr(e, s.clone()),
-                ArmBody::Block(b) => self.stmts(&b.stmts, Some(s.clone())),
-                ArmBody::Jump(j) => self.stmt(j, s.clone()),
-            };
-            reached |= arm.is_some();
-            out = meet(out, arm);
-        }
-        if reached { out } else { None }
-    }
-
-    /// An expression evaluated on every path that reaches it. Assignments and blocks at its top
-    /// count; blocks deeper inside are read only for their jumps.
-    fn expr(&mut self, e: &Expr, s: HashSet<String>) -> Option<HashSet<String>> {
-        match &e.kind {
-            ExprKind::Paren(x) | ExprKind::Run(x) => self.expr(x, s),
-            ExprKind::Assign { left, op, right } => {
-                let mut s = self.expr(right, s)?;
-                if !matches!(op.text(self.src), "&&=" | "||=" | "??=") {
-                    self.assign(&mut s, left);
-                }
-                Some(s)
-            }
-            ExprKind::Unary { op, arg } | ExprKind::Postfix { op, arg }
-                if matches!(op.text(self.src), "++" | "--") =>
-            {
-                let mut s = s;
-                self.assign(&mut s, arg);
-                Some(s)
-            }
-            ExprKind::Try(t) => self.try_node(t, s),
-            ExprKind::Match(m) => self.match_node(m, s),
-            ExprKind::Scope { body, .. } => self.stmts(&body.stmts, Some(s)),
-            ExprKind::Panic { .. } => None,
-            _ => {
-                self.jumps_in(e, &s);
-                Some(s)
-            }
-        }
-    }
-
-    /// Records the jumps out of the generator from blocks nested anywhere in `e`, with the state
-    /// before `e`.
-    fn jumps_in(&mut self, e: &Expr, s: &HashSet<String>) {
-        let mut nested = Vec::new();
-        walk_expr(e, &mut |x| {
-            if matches!(
-                x.kind,
-                ExprKind::Match(_) | ExprKind::Try(_) | ExprKind::Scope { .. } | ExprKind::Each(_)
-            ) {
-                nested.push(x);
-            }
-        });
-        for x in nested {
-            match &x.kind {
-                ExprKind::Match(m) => {
-                    self.match_node(m, s.clone());
-                }
-                ExprKind::Try(t) => {
-                    self.try_node(t, s.clone());
-                }
-                ExprKind::Scope { body, .. } => {
-                    self.stmts(&body.stmts, Some(s.clone()));
-                }
-                ExprKind::Each(f) => self.in_loop(&f.body, s.clone()),
-                _ => {}
-            }
-        }
-    }
-}
-
-/// Variables declared outside `blocks` and assigned inside them, in order of first assignment.
-fn assigned_outer(src: &str, blocks: &[&[Stmt]]) -> Carry {
-    let mut a = Assigned {
-        src,
-        names: vec![],
-        declared: HashSet::new(),
-        deferred: 0,
-        late: HashSet::new(),
+/// The message for an assignment to `name`, which is declared outside a block of `kind`.
+fn block_rule_message(name: &str, kind: BlockKind) -> String {
+    let what = match kind {
+        BlockKind::Try => "this try block",
+        BlockKind::Catch => "this catch block",
+        BlockKind::Scope => "this scope block",
+        BlockKind::Defer => "this defer block",
+        BlockKind::Release => "this release block",
+        BlockKind::ForPar => "this for … par body",
+        BlockKind::EachPar => "this each … par body",
     };
-    for b in blocks {
-        a.stmts(b);
-    }
-    let Assigned {
-        names,
-        declared,
-        late,
-        ..
-    } = a;
-    let mut carry = Carry::default();
-    for n in names {
-        if declared.contains(&n) || n.starts_with('$') {
-            continue;
+    let how = match kind {
+        BlockKind::Try | BlockKind::Catch => format!(
+            "give the try a value and assign that ({name} = try {{ … }} catch … {{ … }}), or keep {name} in a Ref"
+        ),
+        BlockKind::Scope => format!(
+            "give the scope a value and assign that ({name} = scope {{ … }}), or keep {name} in a Ref"
+        ),
+        BlockKind::Defer | BlockKind::Release => {
+            format!("it runs when the scope closes, so keep {name} in a Ref")
         }
-        if late.contains(&n) {
-            carry.untyped.push(n);
-        } else {
-            carry.typed.push(n);
-        }
-    }
-    carry
+        BlockKind::ForPar | BlockKind::EachPar => format!(
+            "the bodies run concurrently, so collect values with each … par, or keep {name} in a Ref"
+        ),
+    };
+    format!("'{name}' is declared outside {what} and cannot be assigned in it; {how}")
 }
 
-struct Assigned<'s> {
+/// The assignments in a block to variables declared outside it, found by lexical scope. A
+/// function written in the block is not followed, nor is a nested block, which is checked on its
+/// own.
+struct OuterAssignments<'s> {
     src: &'s str,
-    names: Vec<String>,
-    declared: HashSet<String>,
-    /// How many `defer` or `release` bodies enclose the code being read.
-    deferred: u32,
-    /// Names assigned inside such a body.
-    late: HashSet<String>,
+    scopes: Vec<HashSet<&'s str>>,
+    found: Vec<Span>,
 }
 
-impl Assigned<'_> {
-    fn declare(&mut self, p: &Pattern) {
-        let mut spans = Vec::new();
-        p.bindings(&mut spans);
-        for s in spans {
-            self.declared.insert(s.text(self.src).to_string());
+impl<'s> OuterAssignments<'s> {
+    /// The spans of the assigned names in `stmts`, a block whose own declarations include
+    /// `declared`.
+    fn of(src: &'s str, stmts: &[Stmt], declared: &[Span]) -> Vec<Span> {
+        let mut a = OuterAssignments {
+            src,
+            scopes: Vec::new(),
+            found: Vec::new(),
+        };
+        a.block(stmts, declared);
+        a.found
+    }
+
+    fn text(&self, s: Span) -> &'s str {
+        s.text(self.src)
+    }
+
+    /// Walks `stmts` in a scope of their own, which has their declarations and `extra`.
+    fn block(&mut self, stmts: &[Stmt], extra: &[Span]) {
+        let mut names: HashSet<&'s str> = extra.iter().map(|s| self.text(*s)).collect();
+        for s in stmts {
+            self.hoist(s, &mut names);
         }
-    }
-
-    fn declare_span(&mut self, s: Span) {
-        self.declared.insert(s.text(self.src).to_string());
-    }
-
-    fn stmts(&mut self, stmts: &[Stmt]) {
+        self.scopes.push(names);
         for s in stmts {
             self.stmt(s);
         }
+        self.scopes.pop();
+    }
+
+    /// The names a statement declares in the scope that holds it.
+    fn hoist(&self, s: &Stmt, names: &mut HashSet<&'s str>) {
+        let mut spans = Vec::new();
+        match &s.kind {
+            StmtKind::Var { decls, .. } => {
+                for d in decls {
+                    d.pattern.bindings(&mut spans);
+                }
+            }
+            StmtKind::Fn(FnDef { name: Some(n), .. })
+            | StmtKind::Function(Func { name: Some(n), .. }) => spans.push(*n),
+            StmtKind::Export { decl, .. } => self.hoist(decl, names),
+            _ => {}
+        }
+        names.extend(spans.into_iter().map(|s| self.text(s)));
+    }
+
+    fn pattern_spans(p: &Pattern) -> Vec<Span> {
+        let mut spans = Vec::new();
+        p.bindings(&mut spans);
+        spans
     }
 
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Expr(e) | StmtKind::Throw { arg: e, .. } => self.expr(e),
             StmtKind::Return { arg: Some(e), .. } => self.expr(e),
-            StmtKind::Var { decls, release, .. } => {
+            // A `release` body is a block of its own.
+            StmtKind::Var { decls, .. } => {
                 for d in decls {
-                    self.declare(&d.pattern);
                     if let Some(i) = &d.init {
                         self.expr(i);
                     }
-                }
-                if let Some(r) = release {
-                    self.deferred += 1;
-                    self.stmt(&r.body);
-                    self.deferred -= 1;
-                }
-            }
-            StmtKind::Fn(f) => {
-                if let Some(n) = f.name {
-                    self.declare_span(n);
-                }
-            }
-            StmtKind::Function(f) => {
-                if let Some(n) = f.name {
-                    self.declare_span(n);
                 }
             }
             StmtKind::If(n) => self.if_node(n),
@@ -4157,79 +3853,66 @@ impl Assigned<'_> {
                 body,
                 ..
             } => {
+                let mut names = HashSet::new();
+                if let Some(i) = init {
+                    self.hoist(i, &mut names);
+                }
+                self.scopes.push(names);
                 if let Some(i) = init {
                     self.stmt(i);
                 }
                 for e in test.iter().chain(update) {
                     self.expr(e);
                 }
-                self.stmts(&body.stmts);
+                self.block(&body.stmts, &[]);
+                self.scopes.pop();
             }
             StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
                 self.expr(cond);
-                self.stmts(&body.stmts);
+                self.block(&body.stmts, &[]);
             }
-            StmtKind::Try(t) => self.try_node(t),
             StmtKind::Match(m) => self.match_node(m),
-            StmtKind::Scope { body, .. } | StmtKind::Block(body) => self.stmts(&body.stmts),
-            StmtKind::Defer { body, .. } => {
-                self.deferred += 1;
-                self.stmt(body);
-                self.deferred -= 1;
-            }
+            StmtKind::Block(b) => self.block(&b.stmts, &[]),
+            StmtKind::Export { decl, .. } => self.stmt(decl),
+            // `try`, `scope` and `defer` are blocks of their own; functions are not followed.
             _ => {}
         }
     }
 
     fn if_node(&mut self, n: &IfNode) {
         self.expr(&n.cond);
-        self.stmts(&n.then.stmts);
+        self.block(&n.then.stmts, &[]);
         match &n.els {
-            Some((_, Else::Block(b))) => self.stmts(&b.stmts),
+            Some((_, Else::Block(b))) => self.block(&b.stmts, &[]),
             Some((_, Else::If(i))) => self.if_node(i),
             None => {}
         }
     }
 
     fn for_of(&mut self, f: &ForOf) {
-        self.declare(&f.pattern);
         self.expr(&f.iter);
-        self.stmts(&f.body.stmts);
-    }
-
-    fn try_node(&mut self, t: &TryNode) {
-        self.stmts(&t.body.stmts);
-        for c in &t.catches {
-            match &c.kind {
-                CatchKind::All(name) => self.declare_span(*name),
-                CatchKind::Tags { bind, .. } => {
-                    if let Some(b) = bind {
-                        self.declare(b);
-                    }
-                }
-            }
-            self.stmts(&c.body.stmts);
-        }
-        if let Some((_, b)) = &t.finally {
-            self.stmts(&b.stmts);
-        }
-    }
-
-    fn pats(&mut self, pats: &[Pat]) {
-        for p in pats {
-            if let Pat::Variant { bind: Some(b), .. } = p {
-                self.declare(b);
-            }
+        if f.par.is_none() {
+            self.block(&f.body.stmts, &Self::pattern_spans(&f.pattern));
         }
     }
 
     fn match_node(&mut self, m: &MatchNode) {
         self.expr(&m.scrutinee);
         for a in &m.arms {
-            self.pats(&a.pats);
+            let mut bound = Vec::new();
+            for p in &a.pats {
+                if let Pat::Variant { bind: Some(b), .. } = p {
+                    bound.extend(Self::pattern_spans(b));
+                }
+            }
             match &a.body {
-                ArmBody::Expr(e) => self.expr(e),
-                body => self.stmts(body.stmts().unwrap_or_default()),
+                ArmBody::Expr(e) => {
+                    self.scopes
+                        .push(bound.iter().map(|s| self.text(*s)).collect());
+                    self.expr(e);
+                    self.scopes.pop();
+                }
+                body => self.block(body.stmts().unwrap_or_default(), &bound),
             }
         }
     }
@@ -4239,48 +3922,58 @@ impl Assigned<'_> {
         let mut targets = Vec::new();
         let mut nested = Vec::new();
         walk_expr(e, &mut |x| match &x.kind {
-            ExprKind::Assign { left, .. } if matches!(left.kind, ExprKind::Ident) => {
-                targets.push(left.span)
-            }
+            ExprKind::Assign { left, .. } => assign_targets(left, &mut targets),
             ExprKind::Unary { op, arg } | ExprKind::Postfix { arg, op }
                 if matches!(arg.kind, ExprKind::Ident) && matches!(op.text(src), "++" | "--") =>
             {
                 targets.push(arg.span)
             }
-            ExprKind::Match(_) | ExprKind::Try(_) | ExprKind::Scope { .. } | ExprKind::Each(_) => {
-                nested.push(x)
-            }
+            ExprKind::Match(_) | ExprKind::Each(_) => nested.push(x),
             _ => {}
         });
         for t in targets {
-            let n = t.text(src).to_string();
-            if self.deferred > 0 {
-                self.late.insert(n.clone());
-            }
-            if !self.names.contains(&n) {
-                self.names.push(n);
+            let name = self.text(t);
+            if !name.starts_with('$') && !self.scopes.iter().any(|s| s.contains(name)) {
+                self.found.push(t);
             }
         }
         for x in nested {
             match &x.kind {
-                ExprKind::Match(m) => {
-                    for a in &m.arms {
-                        self.pats(&a.pats);
-                        match &a.body {
-                            ArmBody::Expr(e) => self.expr(e),
-                            body => self.stmts(body.stmts().unwrap_or_default()),
-                        }
-                    }
-                }
-                ExprKind::Try(t) => self.try_node(t),
-                ExprKind::Scope { body, .. } => self.stmts(&body.stmts),
-                ExprKind::Each(f) => {
-                    self.declare(&f.pattern);
-                    self.stmts(&f.body.stmts);
-                }
+                ExprKind::Match(m) => self.match_node(m),
+                ExprKind::Each(f) => self.for_of(f),
                 _ => {}
             }
         }
+    }
+}
+
+/// The names that an assignment to `left` assigns: a name, or the names of a destructuring
+/// pattern. Properties and elements of objects are not names.
+fn assign_targets(left: &Expr, out: &mut Vec<Span>) {
+    match &left.kind {
+        ExprKind::Ident => out.push(left.span),
+        ExprKind::Paren(x) => assign_targets(x, out),
+        // A default value in a pattern: `[a = 1] = xs`.
+        ExprKind::Assign { left, .. } => assign_targets(left, out),
+        ExprKind::Array(els) => {
+            for el in els {
+                if let Elem::Expr(x) | Elem::Spread(_, x) = el {
+                    assign_targets(x, out);
+                }
+            }
+        }
+        ExprKind::Object(props) => {
+            for p in props {
+                match p {
+                    Prop::Shorthand(s) => out.push(*s),
+                    Prop::KeyValue { value, .. } | Prop::Spread(_, value) => {
+                        assign_targets(value, out)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
     }
 }
 

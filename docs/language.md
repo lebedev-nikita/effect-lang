@@ -183,9 +183,15 @@ try {
 }
 ```
 
-A variable assigned inside such a block has the assigned type after it, as after a TypeScript `try`: a
-`let user: User | undefined` that every block of a `try` assigns is a `User` afterwards. A `let user: User` that a
-`catch` leaves unassigned is reported where it is used, as `Variable 'user' is used before being assigned`.
+The blocks of `try`, `catch`, `scope`, `defer`, `release`, `for … par` and `each … par` run on their own, so they
+cannot assign a variable declared outside them; a variable declared inside, an object's property and an array's
+element can be assigned. Give the block a value instead, or keep a value that a `defer` or a concurrent body changes
+in a `Ref`:
+
+```ts effect body
+const user = try { Users.find(id)! } catch .NotFound { guest }
+failed += try { Mail.send(id)!; 0 } catch .Timeout { 1 }
+```
 
 ### `if`
 
@@ -420,8 +426,9 @@ const res = await fetch(url, { signal: await.signal })
 
 ### `defer`, `release` and `scope`
 
-`defer` runs a statement when the enclosing block exits, however it exits. In a loop body it runs on every iteration;
-in a `layer` body it runs when the layer shuts down.
+`defer` runs a statement when the body that holds it exits, however it exits: the body of an `fn`, of a `layer`
+(when the layer shuts down) or of a `scope`. Elsewhere, such as in a loop body, it is a compile error; for a cleanup
+on every iteration, put a `scope { … }` in the loop.
 
 ```ts effect
 fn build(dir: string) {

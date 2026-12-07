@@ -27,8 +27,8 @@ test("panic is a defect, not a typed error", async () => {
 });
 
 test("statement try, early return in a value try, and try at the end", async () => {
-  expect(await run(E.assigned("1"))).toBe("USER 1");
-  expect(await run(E.assigned("missing"))).toBe("GUEST");
+  expect(await run(E.notify("1", []))).toEqual(["user 1"]);
+  expect(await run(E.notify("missing", []))).toEqual(["nobody"]);
   expect(await run(E.early("root"))).toBe("admin");
   expect(await run(E.early("1"))).toBe("hello, user 1");
   expect(await run(E.early("12345"))).toBe("hello, long");
@@ -88,14 +88,12 @@ test("panic in a plain function is a defect that no catch handles", async () => 
   expect(await run(E.positiveLater(4))).toBe(4);
 });
 
-test("variables assigned inside try keep their types and values", async () => {
-  expect(await run(E.assignedEverywhere("1"))).toBe("USER 1");
-  expect(await run(E.assignedEverywhere("slow"))).toBe("GUEST");
+test("a try gives the value that code after it assigns", async () => {
   expect(await run(E.lastFound(["1", "missing", "2"]))).toBe("user 2 2");
   expect(await run(E.lastFound(["1", "stop", "2"]))).toBe("user stop 2");
   expect(await run(E.lastFound(["1", "slow", "2"]))).toBe("timeout 1");
   expect(await run(E.lastFound(["missing"]))).toBe("undefined 0");
-  expect(await run(E.nestedAssign("1"))).toBe("USER 1 1");
-  expect(await run(E.nestedAssign("missing"))).toBe("GUEST 2");
-  expect(await run(E.nestedAssign("slow"))).toBe("SLOW 3");
+  expect(await run(E.nested("1"))).toBe("USER 1 1");
+  expect(await run(E.nested("missing"))).toBe("GUEST 2");
+  expect(await run(E.nested("slow"))).toBe("SLOW 3");
 });

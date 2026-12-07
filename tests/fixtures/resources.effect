@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Ref } from "effect"
 
 export interface Handle {
   readonly path: string
@@ -25,16 +25,19 @@ export fn build(log: string[]) {
   return "built"
 }
 
+// Cleanup per iteration: a `scope` in the loop body, which `continue` and `break` close too.
 export fn eachWithCleanup(items: string[], log: string[]) {
   for (const item of items) {
-    defer log.push(`done ${item}`)
-    if (item == "skip") {
-      continue
+    scope {
+      defer log.push(`done ${item}`)
+      if (item == "skip") {
+        continue
+      }
+      if (item == "stop") {
+        break
+      }
+      log.push(`work ${item}`)
     }
-    if (item == "stop") {
-      break
-    }
-    log.push(`work ${item}`)
   }
   return log.length
 }
@@ -117,7 +120,9 @@ export const JournalInto = (log: string[]) =>
 export fn deferUsesAService(items: string[]) {
   defer Journal.note("outer done")!
   for (const item of items) {
-    defer Journal.note(`done ${item}`)!
+    scope {
+      defer Journal.note(`done ${item}`)!
+    }
   }
   scope {
     defer Journal.note("scope done")!
@@ -140,26 +145,14 @@ export fn scopeOrder(log: string[]) {
   }
 }
 
-// A variable assigned in a scope has the assigned type after it. One that a `defer` assigns
-// keeps the value the `defer` gave it.
-export fn assignedInScope(log: string[]) {
-  let closed = false
-  let size: number | undefined
-  scope {
-    defer {
-      closed = true
-    }
+// A scope gives its value to the code after it. A `defer` cannot assign a variable outside it,
+// so what it reports goes through a Ref.
+export fn measuredInScope(log: string[]) {
+  const closed = Ref.make(false)!
+  const size = scope {
+    defer Ref.set(closed, true)!
     log.push("measure")
-    size = log.length
+    log.length
   }
-  return `${size.toFixed(0)} ${closed}`
-}
-
-export fn assignedBesideDefer(log: string[]) {
-  let size: number | undefined
-  {
-    defer log.push("done")
-    size = log.length
-  }
-  return size + 1
+  return `${size.toFixed(0)} ${Ref.get(closed)!}`
 }

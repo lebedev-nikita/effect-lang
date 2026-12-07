@@ -11,7 +11,7 @@ test("defer runs when the function exits", async () => {
   expect(log).toEqual(["build start", "build work", "build cleanup"]);
 });
 
-test("defer in a loop body runs on every iteration, also on continue and break", async () => {
+test("a scope in a loop body cleans up on every iteration, also on continue and break", async () => {
   const log: string[] = [];
   await run(R.eachWithCleanup(["a", "skip", "b", "stop", "c"], log));
   expect(log).toEqual(["work a", "done a", "done skip", "work b", "done b", "done stop"]);
@@ -56,9 +56,6 @@ test("defer and release in one scope run in reverse order", async () => {
   expect(log).toEqual(["open db", "open tx", "work", "commit tx", "flush db", "close db"]);
 });
 
-test("variables assigned in a scope or beside a defer", async () => {
-  expect(await run(R.assignedInScope([]))).toBe("1 true");
-  const log: string[] = [];
-  expect(await run(R.assignedBesideDefer(log))).toBe(1);
-  expect(log).toEqual(["done"]);
+test("a scope gives a value, and a defer reports through a Ref", async () => {
+  expect(await run(R.measuredInScope([]))).toBe("1 true");
 });

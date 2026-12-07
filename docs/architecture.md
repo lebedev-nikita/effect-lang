@@ -149,17 +149,11 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   Every completion has `$k`, because the generators of a `try` and of its `catch` are typed apart and a test for a
   property that only some of them have would not narrow the union. A generator that is the function's result
   (`return try { … }`) or its last statement passes `return` through and needs none of this.
-- **Assignments inside a nested generator are carried out of it.** TypeScript does not see that a closure assigned a
-  variable: it would report a `let` assigned in every `catch` as unassigned, and keep `undefined` in its type. So
-  each completion except `return` also holds the outer variables that the block assigns, and the enclosing code
-  assigns them again as `x = $carry($1.x, () => x)`. The type comes from the completion, where TypeScript knows what
-  the block assigned; the value is read from the variable, because a finalizer may have changed it since. A variable
-  that a `defer` or `release` assigns gets `x = $read(() => x)` instead, which gives it its declared type.
-- **Definite assignment is computed for nested generators.** TypeScript does not check it inside a closure, so the
-  compiler does (`Da` in `lower.rs`): for each way a generator can complete, which carried variables every path
-  assigns. A `catch` starts unassigned, as in TypeScript. A variable that some path leaves unassigned is carried as
-  `if ("x" in $1) x = …`: TypeScript cannot decide the condition, so after it the variable is assigned only if it
-  was before the block, and a later use reports `TS2454` where the source uses it.
+- **A nested generator does not assign outer variables.** TypeScript does not follow an assignment into a closure,
+  so after the block it would lose the variable's narrowed type and could not tell whether it was assigned. The
+  compiler rejects such an assignment instead (`OuterAssignments` in `lower.rs`), by lexical scope: a block gives a
+  value, and the enclosing code assigns that. A nested block is checked on its own, and a function in a block is
+  not followed.
 - **A panic stays a defect in plain code.** There `panic` throws an exception marked with
   `Symbol.for("effect-lang/panic")`. The JavaScript handler of `catch (e)` and a `catch` in a plain function rethrow it,
   and `try call()` and `await` turn it back into a defect, so that moving code into a helper function does not let

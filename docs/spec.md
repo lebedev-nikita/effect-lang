@@ -155,7 +155,6 @@ Helpers are defined in the generated module only when it uses them.
 | `$panicKey`, `$panic`, `$isPanic`, `$rethrow`, `$unpanic` | a marked exception and the code that passes it on | `panic` in a plain function; `catch (e)`; `await`; `try call()` |
 | `$Enum_X`, `$Type_X` | schema constants | `enum`, schema-backed `type` |
 | `$Encoded_X` | the encoded type of a recursive declaration | a field type in a cycle |
-| `$read`, `$carry` | **Change: removed.** They carried assignments out of blocks; [Blocks](#blocks) forbids those assignments | — |
 
 Temporaries are `$1`, `$2` and so on. The other names the compiler uses are `$e` (the error in a `catch`), `$x` (an
 exception), `$s1` (a scope) and `$signal`.
@@ -525,27 +524,46 @@ old forms, `catch (e: unknown)` and `catch ({ x })`. Add:
 A **block** is the body of `try`, `catch`, `scope`, `defer`, `release`, `for … par` or `each … par`. Each becomes a
 generator function of its own, so that `Effect` can catch its errors, close its scope or run it concurrently.
 
-**Rule (Change).** Inside a block, a variable declared outside the block cannot be assigned. This covers `=`, `+=` and
-the other compound operators, `++`, `--`, and a destructuring assignment target.
+**Rule.** Inside a block, a variable declared outside the block cannot be assigned. This covers `=`, `+=` and the
+other compound operators, `++`, `--`, and a destructuring assignment target. The error is at the assigned name, and
+says what to do for the kind of block:
+
+```ts effect body
+let failed = 0
+let last = ""
+for (const id of ids) {
+  try {
+    last = Mail.send(id)!
+  } catch .Timeout {
+    failed += 1
+  }
+}
+for (const id of ids) par 4 { failed++ }
+defer { last = "" }
+```
+
+```text diagnostics
+5:5: effect1002: 'last' is declared outside this try block and cannot be assigned in it; give the try a value and assign that (last = try { … } catch … { … }), or keep last in a Ref
+7:5: effect1002: 'failed' is declared outside this catch block and cannot be assigned in it; give the try a value and assign that (failed = try { … } catch … { … }), or keep failed in a Ref
+10:31: effect1002: 'failed' is declared outside this for … par body and cannot be assigned in it; the bodies run concurrently, so collect values with each … par, or keep failed in a Ref
+11:9: effect1002: 'last' is declared outside this defer block and cannot be assigned in it; it runs when the scope closes, so keep last in a Ref
+```
 
 - The variable is resolved by lexical scope: a variable declared inside the block, at any depth, can be assigned.
 - Object properties and array elements can be assigned (`stats.failed += 1`, `xs[i] = 0`).
 - A function written inside the block follows TypeScript's rules for callbacks and is not restricted.
+- A block inside a block is checked on its own: an assignment is reported once, by the innermost block it leaves.
 - The parameters and the body of an `fn` are not a block, even when the body has a `defer`.
-
-The message, at the assigned name:
-
-```
-'failed' is declared outside this catch block and cannot be assigned in it; give the block a value and
-assign that (failed += try { … } catch … { … }), or keep the count in a Ref
-```
 
 Why: TypeScript does not follow assignments into a nested function, so after such a block it would lose the variable's
 narrowed type and could not tell whether the variable was assigned. Values are the alternative:
 
-```ts
+```ts effect body
+let failed = 0
 const user = try { Users.find(id)! } catch .NotFound { guest }
 failed += try { Mail.send(id)!; 0 } catch .Timeout { 1 }
+const stats = { sent: 0 }
+for (const id of ids) par 4 { Mail.send(id)!; stats.sent += 1 }
 for (let attempt = 1; ; attempt++) {
   try { return Api.fetch(url)! } catch .Timeout { if (attempt == 3) { throw new GaveUp({}) } }
 }
@@ -600,16 +618,9 @@ fn load(id: string) {
   const user = $1.$v
 ```
 
-**Change.** Completions no longer carry assigned variables, and `$read`/`$carry`, `assigned_outer` and the
-definite-assignment analysis are removed. The rule above needs a scope-aware check of assignment targets instead.
 
-**Tests.** Have: R `e:early`, `e:tailTry`, `e:firstFound`, `e:greeting`. Add:
-
-- D for each kind of block, for each assignment form, and for a shadowing declaration (allowed);
-- D that object properties and functions in a block are allowed.
-
-Remove: the fixtures and type-error cases that assign outer variables in blocks (`e:assignedEverywhere`, `e:lastFound`,
-`e:nestedAssign`, `r:assignedInScope`, `r:assignedBesideDefer`, `tc:144`, `tc:154`). Rewrite them with values.
+**Tests.** Have: R `e:early`, `e:tailTry`, `e:firstFound`, `e:greeting`, `e:lastFound`, `e:nested`,
+`r:measuredInScope`; D `blocks_do_not_assign_outer_variables`.
 
 ## Blocks used as values
 
@@ -754,16 +765,28 @@ yield* $Effect.scoped($Effect.gen(function*() {
 - `release` follows a `const`.
 - A failure in `defer` or `release` is a defect.
 
-**Decision D2 (Change).** Today `defer` may stand in any block, such as a loop body, and that block silently becomes a
-generator. Under [the block rule](#blocks), it would also stop assigning outer variables, with no keyword to show why.
-`defer` is allowed only directly in an `fn` body, a `layer` body or a `scope` block. Cleanup per loop iteration is
-written as:
-```ts
+**Rule (decision D2).** `defer` stands directly in an `fn` body, a `layer` body or a `scope` block. Elsewhere it would
+turn the block that holds it into a generator, and so into a [block](#blocks) that cannot assign outer variables,
+with no keyword to show it:
+
+```ts effect body
+for (const path of paths) {
+  defer Files.close(path)!
+}
+```
+
+```text diagnostics
+2:3: effect1002: 'defer' is only allowed directly in an fn body, a layer body or a scope block; put the statements it cleans up after in scope { … }
+```
+
+A cleanup on every iteration of a loop is a `scope` in the loop body:
+
+```ts effect body
 for (const path of paths) {
   scope {
-    const file = open(path)!
-    defer file.close()
-    …
+    const file = Files.open(path)!
+    defer Files.close(file)!
+    Files.read(file)!
   }
 }
 ```
@@ -773,8 +796,9 @@ for (const path of paths) {
 
 - R that a failing `defer` or `release` becomes a defect;
 - R for a `release` body that runs an effect;
-- D for `release` after `let` and for `return` in `release`;
-- D for `defer` outside an `fn`, `layer` or `scope` (with D2).
+- D for `release` after `let` and for `return` in `release`.
+
+D `defer_stands_directly_in_a_body` pins the rule of D2.
 
 ## `each`, `for … par`, `each … par` and `par`
 

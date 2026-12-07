@@ -460,3 +460,86 @@ fn messages_for_newline_mistakes() {
         "break }",
     );
 }
+
+// spec: blocks
+#[test]
+fn blocks_do_not_assign_outer_variables() {
+    let wrap =
+        |body: &str| format!("fn f(ids: string[]) {{\n  let n = 0\n  {body}\n  return n\n}}");
+    // Each kind of block, with the kind in the message.
+    for (body, kind) in [
+        ("try { n = g()! } catch .E { 0 }", "this try block"),
+        ("try { g()! } catch .E { n = 1 }", "this catch block"),
+        ("try { g()! } catch (e) { n += 1 }", "this catch block"),
+        ("scope { n++ }", "this scope block"),
+        ("defer { n = 1 }", "this defer block"),
+        ("const h = g()! release { n = 1 }", "this release block"),
+        ("for (const id of ids) par 2 { --n }", "this for … par body"),
+        (
+            "const xs = each (const id of ids) par 2 { n = 1; id }",
+            "this each … par body",
+        ),
+    ] {
+        let src = wrap(body);
+        check(&src, MISPLACED, "n");
+        let out = compile(&src, &Options::default());
+        assert!(
+            out.diagnostics[0].message.contains(kind),
+            "{src}: {}",
+            out.diagnostics[0].message
+        );
+    }
+    // Destructuring assigns each name.
+    check(
+        &wrap("let m = 0\n  try { [n, m] = g()! } catch .E { 0 }"),
+        MISPLACED,
+        "m]",
+    );
+    check(
+        &wrap("try { ({ n } = g()!) } catch .E { 0 }"),
+        MISPLACED,
+        "n }",
+    );
+    // A name declared in the block, at any depth, or shadowing an outer one can be assigned.
+    valid(&wrap(
+        "try { let k = 0; if (k == 0) { k = g()! } } catch (e) { let n = 1; n += 1 }",
+    ));
+    valid(&wrap("try { g()! } catch (n) { n = null }"));
+    valid(&wrap(
+        "for (const id of ids) par 2 { let n = id; n = id + 1 }",
+    ));
+    // An inner block that the assigned name is outside of reports it, not the outer one.
+    let src = wrap("const v = try { try { n = g()! } catch .E { 0 } } catch .F { 1 }");
+    let out = compile(&src, &Options::default());
+    assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
+    assert!(out.diagnostics[0].message.contains("this try block"));
+    // Properties, elements and functions in a block are not restricted.
+    valid(&wrap(
+        "const s = { n: 0 }\n  const xs = [0]\n  try { s.n += 1; xs[0] = 1; const f = () => { n = 2 }; f() } catch .E { log() }",
+    ));
+    // Plain code keeps JavaScript's try.
+    valid("function f() {\n  let n = 0\n  try { n = 1 } catch (e) { n = 2 }\n  return n\n}");
+    // A sequential `each` and `match` are not blocks.
+    valid(&wrap(
+        "const xs = each (const id of ids) { n += 1; id }\n  match (n) { 0 => { n = 1 }, _ => {} }",
+    ));
+}
+
+// spec: resources
+#[test]
+fn defer_stands_directly_in_a_body() {
+    let defer_at = |src: &str| check(src, MISPLACED, "defer");
+    defer_at("fn f(xs: string[]) {\n  for (const x of xs) {\n    defer log(x)\n  }\n}");
+    defer_at("fn f(ok: boolean) {\n  if (ok) {\n    defer log(1)\n  }\n}");
+    defer_at("fn f() {\n  try {\n    defer log(1)\n    g()!\n  } catch .E { 0 }\n}");
+    defer_at("fn f() {\n  {\n    defer log(1)\n  }\n}");
+    defer_at(
+        "service S {\n  fn m()\n}\nlayer L: S {\n  if (true) {\n    defer log(1)\n  }\n  fn m() {}\n}",
+    );
+    valid(
+        "fn f(xs: string[]) {\n  defer log(0)\n  for (const x of xs) {\n    scope {\n      defer log(x)\n    }\n  }\n}",
+    );
+    valid(
+        "service S {\n  fn m()\n}\nlayer L: S {\n  defer log(1)\n  fn m() {\n    defer log(2)\n  }\n}",
+    );
+}
