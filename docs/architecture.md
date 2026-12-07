@@ -148,7 +148,8 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   `{` stay on one line while they fit; written with a line break after `{`, they stay one per line. A field with a
   `where` list before another field always breaks the declaration, because the commas would run together.
 - **Parentheses are kept as written.** The printer adds them only where Prettier does, around a broken `return` value
-  and around a conditional body of an arrow function.
+  and around a conditional body of an arrow function. Around an object or an array literal, also with `satisfies T`
+  or `as T` after it, they hug the literal: `({` … `} satisfies Row)`.
 - **The language's own forms get layouts of their own.** `fn () { … }()`, the way to get an effect from a block, stays
   on the line of the call as the only or the last argument, as a function does; Prettier does not hug a call. A `try`
   used as a value, `try { load()! } catch (e) { 0 }`, stays on one line when each block holds one expression, it has

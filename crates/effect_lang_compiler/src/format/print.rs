@@ -1374,9 +1374,16 @@ impl<'a> Printer<'a> {
         self.src_doc(s)
     }
 
+    /// Parentheses as written. Around an object or an array literal, also with `satisfies T` or
+    /// `as T` after it, they hug the literal, `({` … `} satisfies T)`, as Oxfmt hugs `({`.
     fn paren(&mut self, inner: &Expr) -> Doc {
         let d = self.expr_ctx(inner, BinCtx::NoIndent);
-        match inner.kind {
+        match &inner.kind {
+            ExprKind::TypeOp { expr, .. }
+                if matches!(expr.kind, ExprKind::Object(_) | ExprKind::Array(_)) =>
+            {
+                cat!["(", d, ")"]
+            }
             ExprKind::Binary { .. }
             | ExprKind::Cond { .. }
             | ExprKind::Assign { .. }

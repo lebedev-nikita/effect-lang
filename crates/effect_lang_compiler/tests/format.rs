@@ -384,6 +384,31 @@ fn each_header_breaks_as_oxfmt_breaks_for() {
 }
 
 #[test]
+fn parentheses_hug_a_literal() {
+    // `({ … } satisfies Row)`, the value of an `each` body, keeps `({` and `} satisfies Row)` on
+    // the lines of the object, as Oxfmt hugs `({`; it needs its parentheses at the start of a
+    // statement, and the printer keeps them where they are written.
+    let width80 = || FormatOptions {
+        print_width: 80,
+        ..FormatOptions::default()
+    };
+    assert_eq!(
+        fmt_with(
+            "const objs = each (const id of ids) {\n  ({ id, name: `row ${id}`, createdAt: new Date(), archived: false } satisfies Row)\n}",
+            width80()
+        ),
+        "const objs = each (const id of ids) {\n  ({\n    id,\n    name: `row ${id}`,\n    createdAt: new Date(),\n    archived: false,\n  } satisfies Row)\n}\n"
+    );
+    assert_eq!(
+        fmt_with(
+            "const f = () => ([first, second, third, fourth, fifth, sixth, seventh, eighth, ninth] as const)",
+            width80()
+        ),
+        "const f = () =>\n  ([\n    first,\n    second,\n    third,\n    fourth,\n    fifth,\n    sixth,\n    seventh,\n    eighth,\n    ninth,\n  ] as const)\n"
+    );
+}
+
+#[test]
 fn one_line_try() {
     // A `try` used as a value stays on one line when each block holds one expression, it fits,
     // and, as with an object in Prettier, the author wrote it so: no line break after `try {`.
@@ -656,6 +681,7 @@ const unwrapped = Layer.unwrap(fn () { return makeLayer(Config.load()!) }().pipe
 store.write(path, fn () { const text = render(path)!
   return text }())!
 const recovered = try { load(s)! } catch .NotFound { 0 } catch (e) { panic(e) }
+const rows = each (const id of ids) { ({ id, name: `row ${id}`, createdAt: new Date(), archived: false } satisfies Row) }
 
 export default chains
 // The end.
