@@ -1,0 +1,168 @@
+// What the idioms of the agent skill rely on.
+import { Context, Effect, Layer } from "effect"
+
+export const log: string[] = []
+const note = (name: string) =>
+  Effect.sync(() => {
+    log.push(name)
+    return name
+  })
+
+// `!` on the right of `&&`, `||` and `??`, and in a branch of `? :`, runs only when the operator evaluates it.
+export fn shortCircuits(flag: boolean, cached: string | undefined) {
+  const and = flag && note("and")!
+  const or = flag || note("or")!
+  const nullish = cached ?? note("nullish")!
+  const branch = flag ? note("then")! : note("else")!
+  flag && note("statement")!
+  return [and, or, nullish, branch]
+}
+
+// A named `fn` runs in a span of its name, and a layer method in one named after the service; an anonymous `fn`
+// has none. The tree-sitter grammar does not parse a named `fn` used as an expression yet, so this file has none.
+const spanName = fn () {
+  return try {
+    Effect.currentSpan!.name
+  } catch .NoSuchElementError {
+    "none"
+  }
+}
+
+fn traced() {
+  return spanName()!
+}
+
+const untraced = fn () {
+  return spanName()!
+}
+
+const renamed = fn () {
+  return spanName()!
+}.pipe(Effect.withSpan("custom"))
+
+service Named {
+  fn method(): string
+}
+
+export layer NamedLive: Named {
+  const helper = fn () {
+    return spanName()!
+  }
+
+  fn method() {
+    return `${spanName()!} ${helper()!}`
+  }
+}
+
+export fn spanNames() {
+  return [traced()!, untraced()!, renamed()!, Named.method()!]
+}
+
+// The exception of a panic: the language passes it on, code outside the language catches it.
+error Unexpected { cause: unknown }
+
+export const boom = (): number => panic("boom")
+
+export fn throughMarker() {
+  return try boom()
+}
+
+export fn throughCatch() {
+  return try {
+    boom()
+  } catch (e) {
+    -1
+  }
+}
+
+export fn throughEffectTry() {
+  return try {
+    Effect.try(() => boom())!
+  } catch (e) {
+    -1
+  }
+}
+
+export fn throughTryPromise() {
+  return Effect.tryPromise({
+    try: () => Promise.resolve().then(boom),
+    catch: (cause) => new Unexpected({ cause }),
+  })!
+}
+
+// After `await`, the error is an UnknownError, and the exception is its cause.
+const rejects = (): Promise<number> => Promise.reject(new RangeError("rejected"))
+
+export fn wrapped() {
+  return try {
+    await rejects()
+  } catch (e) {
+    throw new Unexpected({ cause: e })
+  }
+}
+
+export fn unwrapped() {
+  return try {
+    await rejects()
+  } catch ({ cause }: .UnknownError) {
+    throw new Unexpected({ cause })
+  }
+}
+
+// `match` over a string narrows the object it comes from, a reassigned `let` too.
+type Action = { type: "add"; n: number } | { type: "reset" }
+
+export const apply = (total: number, first: Action, next?: Action) => {
+  let action = first
+  if (next) {
+    action = next
+  }
+  return match (action.type) {
+    "add" => total + action.n,
+    "reset" => 0,
+  }
+}
+
+// `release` after a plain value.
+export fn handle(name: string) {
+  const h = { name, open: true }
+    release {
+      h.open = false
+    }
+  return h
+}
+
+export fn usedHandle() {
+  const h = scope {
+    handle("a")!
+  }
+  return h.open
+}
+
+// A service in Effect's functional form: a value member, and methods typed from the service.
+export interface Counter {
+  readonly start: number
+  next(step: number): Effect.Effect<number>
+}
+
+export const Counter = Context.Service<Counter>("app/Counter")
+
+export const CounterLive = Layer.effect(
+  Counter,
+  fn () {
+    const state = { current: 10 }
+    return Counter.of({
+      start: state.current,
+      next: fn (step) {
+        state.current += step
+        return state.current
+      },
+    })
+  }(),
+)
+
+export fn count() {
+  const counter = Counter!
+  counter.next(1)!
+  return counter.start + counter.next(2)!
+}
