@@ -18,8 +18,12 @@ everything that CI runs except `just check`.
 - After changing `crates/`, run `just wasm`: the content mapper and the Vite plugin load the compiler from
   `packages/core/wasm`. The packages' own TypeScript runs from their `dist/`; `just packages` builds it, and the
   recipes that use it build it first.
-- The two npm packages share one version. `just publish` releases them from `main` after every check, including
-  `just pack-test`, which installs the packed packages into `tests/consumer`.
+- The two npm packages and the crates share one version, the compiler's: change it in `packages/*/package.json` and
+  `Cargo.toml` together. The editor extensions keep versions of their own, because they are released separately and
+  run the `@effect-lang/core` of the project they open. `just publish` releases the npm packages from `main` after
+  every check, including `just pack-test`, which installs the packed packages into `tests/consumer`. Release notes
+  live in GitHub Releases, not in a changelog file: after publishing, write them for users with
+  `gh release create v<version>`.
 - After changing `editors/tree-sitter-effect/grammar.js`, run `just grammar` and commit the generated `src/`. Then update
   `rev` in `editors/zed/extension.toml` to a commit that contains the new grammar.
 

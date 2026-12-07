@@ -1,0 +1,16 @@
+{
+  "name": "effect-lang-example-shop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "effect": "^4.2.0"
+  },
+  "devDependencies": {
+    "@effect-lang/core": "workspace:*",
+    "@effect-lang/vite-plugin": "workspace:*",
+    "@types/node": "^24.19.2",
+    "typescript": "7.1.1-rc",
+    "vite-plus": "1.6.0"
+  }
+}

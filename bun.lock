@@ -47,6 +47,20 @@
         "vite-plus": "1.6.0",
       },
     },
+    "examples/shop": {
+      "name": "effect-lang-example-shop",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "^4.2.0",
+      },
+      "devDependencies": {
+        "@effect-lang/core": "workspace:*",
+        "@effect-lang/vite-plugin": "workspace:*",
+        "@types/node": "^24.19.2",
+        "typescript": "7.1.1-rc",
+        "vite-plus": "1.6.0",
+      },
+    },
     "packages/core": {
       "name": "@effect-lang/core",
       "version": "0.2.0",
@@ -537,6 +551,8 @@
     "effect-lang": ["effect-lang@workspace:editors/vscode"],
 
     "effect-lang-example-library": ["effect-lang-example-library@workspace:examples/library"],
+
+    "effect-lang-example-shop": ["effect-lang-example-shop@workspace:examples/shop"],
 
     "emoji-regex": ["emoji-regex@8.0.0", "", {}, "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A=="],
 
