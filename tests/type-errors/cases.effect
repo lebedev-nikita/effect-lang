@@ -1,4 +1,5 @@
 import { Effect, Option } from "effect"
+import { Remote } from "./services.effect"
 
 enum Payment {
   Card { last4: string }
@@ -96,7 +97,7 @@ fn droppedEffect() {
   return 1
 }
 
-layer CounterExtra: Counter {
+layer CounterExtra: Remote {
   fn count() {
     return 1
   }
@@ -131,4 +132,14 @@ error WrongMessage {
   get message() {
     return 1
   }
+}
+
+fn assignedInOneBranch(id: string) {
+  let name: string | undefined
+  try {
+    name = Users.find(id)!
+  } catch .NotFound {
+    Effect.log("missing")!
+  }
+  return name.length
 }

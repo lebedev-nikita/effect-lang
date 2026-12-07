@@ -1,0 +1,6 @@
+// A service declared in another file: the compiler does not know its methods, so a layer method
+// that it does not declare is left to tsc.
+export service Remote {
+  fn count(): number
+  fn reset()
+}

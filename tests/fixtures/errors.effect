@@ -218,3 +218,53 @@ const later = (n: number): Promise<number> =>
 export fn positiveLater(n: number) {
   return await later(n)
 }
+
+// A variable assigned in every block of a `try` has the assigned type after it.
+export fn assignedEverywhere(id: string) {
+  let user: string | undefined
+  try {
+    user = find(id)!
+  } catch .NotFound | .Timeout {
+    user = "guest"
+  }
+  return user.toUpperCase()
+}
+
+// `break` and `continue` keep what the block assigned.
+export fn lastFound(ids: string[]) {
+  let last: string | undefined
+  let seen = 0
+  for (const id of ids) {
+    try {
+      last = find(id)!
+      seen += 1
+      if (id == "stop") {
+        break
+      }
+    } catch .NotFound {
+      continue
+    } catch .Timeout {
+      last = "timeout"
+      break
+    }
+  }
+  return `${last} ${seen}`
+}
+
+// The inner `try` is the value of the outer one; both assign the variable.
+export fn nestedAssign(id: string) {
+  let user: string | undefined
+  const step = try {
+    try {
+      user = find(id)!
+      1
+    } catch .NotFound {
+      user = "guest"
+      2
+    }
+  } catch .Timeout {
+    user = "slow"
+    3
+  }
+  return `${user.toUpperCase()} ${step}`
+}

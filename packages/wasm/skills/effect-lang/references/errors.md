@@ -24,7 +24,7 @@
 | `TS2416: Property 'message' in type 'Declined' is not assignable to the same property in base type …` | at a `message` getter | The getter must return a `string`. |
 | `TS2339: Property 'id' does not exist on type 'NotFound \| Timeout'` | at a field of a binding shared by several tags | The binding covers every tag of the arm; use only what all of them have, or give the tags arms of their own. |
 | `TS7022: 'f' implicitly has type 'any' …`, with `TS7024` at `fn` | at a recursive `fn` | Give the `fn` the full signature: `: A throws E uses R`, with `never` for none. |
-| `TS2339: Property 'extra' does not exist on type …` | at a layer method's `fn` | The service has no such method; a helper is `const helper = fn (…) { … }`. |
+| `TS2339: Property 'extra' does not exist on type …` | at a layer method's `fn` | The imported service has no such method; a helper is `const helper = fn (…) { … }`. For a service of the same file the compiler reports this itself. |
 | `TS2322: Type '() => Effect<number, never, Log>' is not assignable to type '() => Effect<number, never, never>'` | at a layer method | The method uses a service its signature does not list. Get the service in the layer body (`const log = Log!`). |
 | `TS2552: Cannot find name 'Schema'. Did you mean '$Schema'?` | anywhere | Import the module from `effect`; names starting with `$` belong to the compiler. |
 

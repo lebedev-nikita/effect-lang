@@ -87,3 +87,15 @@ test("panic in a plain function is a defect that no catch handles", async () => 
   expect(Exit.isFailure(later) && Cause.squash(later.cause)).toBeInstanceOf(RangeError);
   expect(await run(E.positiveLater(4))).toBe(4);
 });
+
+test("variables assigned inside try keep their types and values", async () => {
+  expect(await run(E.assignedEverywhere("1"))).toBe("USER 1");
+  expect(await run(E.assignedEverywhere("slow"))).toBe("GUEST");
+  expect(await run(E.lastFound(["1", "missing", "2"]))).toBe("user 2 2");
+  expect(await run(E.lastFound(["1", "stop", "2"]))).toBe("user stop 2");
+  expect(await run(E.lastFound(["1", "slow", "2"]))).toBe("timeout 1");
+  expect(await run(E.lastFound(["missing"]))).toBe("undefined 0");
+  expect(await run(E.nestedAssign("1"))).toBe("USER 1 1");
+  expect(await run(E.nestedAssign("missing"))).toBe("GUEST 2");
+  expect(await run(E.nestedAssign("slow"))).toBe("SLOW 3");
+});

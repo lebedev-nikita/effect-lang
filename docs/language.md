@@ -183,6 +183,10 @@ try {
 }
 ```
 
+A variable assigned inside such a block has the assigned type after it, as after a TypeScript `try`: a
+`let user: User | undefined` that every block of a `try` assigns is a `User` afterwards. One difference remains: a
+variable declared without a value and assigned on some paths only is not reported.
+
 ### `if`
 
 `if` is a statement, as in TypeScript; for a value, write `cond ? a : b`. Parentheses and braces are required, and
@@ -666,7 +670,7 @@ fn rename(id: string, name: string) {
   service becomes a dependency of the layer.
 - **A layer body** runs once, when the layer is built. It cannot `return`.
 - **Every named `fn`** declared directly in a layer body is a method of the service. Write a helper as
-  `const helper = fn (…) { … }`. A method cannot have the name of a parameter of the layer or a variable of its body.
+  `const helper = fn (…) { … }`; a named `fn` that the service does not declare is an error. A method cannot have the name of a parameter of the layer or a variable of its body.
 - **Method names** that collide with a static member of the generated service class, such as `use`, `of`, `make` and
   `name`, are rejected by the compiler.
 
@@ -769,9 +773,10 @@ classes and schemas.
 | `match` | An `if` chain that ends in an `absurd` check |
 | `match` as a value, or `cond ? a : b` whose branch needs statements | Statements that assign a temporary |
 
-`try`, `catch`, `scope` and a block containing `defer` become a nested generator. A `return` inside them is passed out
-through a marker object that the enclosing function checks, unless the construct is the function's result or its last
-statement.
+`try`, `catch`, `scope` and a block containing `defer` become a nested generator. A `return`, `break` or `continue`
+inside them is passed out through an object that tells how the block ended, which the enclosing function checks,
+unless the construct is the function's result or its last statement. The same object carries the outer variables that
+the block assigns, so that `tsc` knows their types after it.
 
 ## End-to-end example
 
@@ -784,6 +789,7 @@ import * as $Layer from "effect/Layer"
 import * as $Predicate from "effect/Predicate"
 import * as $Schema from "effect/Schema"
 const $run = <A,>(a: A): [A] extends [$Effect.Effect<any, any, any>] ? A : { "'!' expects an effect, but got": A } => a as never
+type $Tag<E> = E extends { readonly _tag: infer K extends string } ? K : never
 
 class NotFound extends $Schema.TaggedError<NotFound>()("NotFound", { id: $Schema.String }) {
   static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(NotFound))(input)
@@ -814,15 +820,17 @@ const UsersMemory = $Layer.effect(Users, $Effect.gen(function*() {
 }))
 
 const greeting = $Effect.fn("greeting")(function*(id: string) {
-  const $1 = yield* $Effect.gen(function*() { return { $v: yield* $run(Users.find(id)) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
-    if ($Predicate.isTagged($e, "NotFound")) {
-      return { $r: "hello, stranger" }
+  const $1 = yield* $Effect.gen(function*() { return { $k: "next" as const, $v: yield* $run(Users.find(id)) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    if ($Predicate.isTagged($e, "NotFound" satisfies $Tag<typeof $e>)) {
+      return { $k: "return" as const, $v: "hello, stranger" }
     } else {
       return yield* $Effect.fail($e)
     }
   })))
-  if ("$r" in $1) return $1.$r
+  if ($1.$k === "return") return $1.$v
   const user = $1.$v
   return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 })
+
+export {}
 ```

@@ -139,3 +139,27 @@ export fn scopeOrder(log: string[]) {
     tx.path
   }
 }
+
+// A variable assigned in a scope has the assigned type after it. One that a `defer` assigns
+// keeps the value the `defer` gave it.
+export fn assignedInScope(log: string[]) {
+  let closed = false
+  let size: number | undefined
+  scope {
+    defer {
+      closed = true
+    }
+    log.push("measure")
+    size = log.length
+  }
+  return `${size.toFixed(0)} ${closed}`
+}
+
+export fn assignedBesideDefer(log: string[]) {
+  let size: number | undefined
+  {
+    defer log.push("done")
+    size = log.length
+  }
+  return size + 1
+}

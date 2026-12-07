@@ -367,7 +367,7 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
 - **TypeScript syntax that is gone**: `===`, `x as T`, `catch (e: NotFound)` without the dot, `class`, `switch`,
   braceless `if`. See
   [differences from TypeScript](#differences-from-typescript).
-- **A helper in a layer body declared as `fn helper()`** becomes a service method. Write
+- **A helper in a layer body declared as `fn helper()`** is taken for a service method and rejected. Write
   `const helper = fn (…) { … }`.
 - **A call that always fails, used as a statement**, does not narrow types after it: write `return fail(…)!` or
   `throw`.

@@ -32,6 +32,7 @@ struct Used {
     drop: bool,
     is: bool,
     panic: bool,
+    carry: bool,
     rethrow: bool,
     unpanic: bool,
 }
@@ -65,6 +66,9 @@ struct Frame {
     /// Loops whose `continue` leaves a labeled block instead, because their condition runs at
     /// the end of the body: the loop depth, the label, and whether it was used.
     continue_labels: Vec<(u32, String, bool)>,
+    /// Outer variables that this nested generator assigns. Its completions carry their values,
+    /// so that TypeScript knows their types after the block.
+    carry: Vec<String>,
 }
 
 impl Frame {
@@ -75,6 +79,7 @@ impl Frame {
             result_ty: None,
             scope_var: None,
             continue_labels: Vec::new(),
+            carry: Vec::new(),
         }
     }
 }
@@ -129,6 +134,8 @@ pub struct Lowerer<'a> {
     /// Data declarations that are recursive, with the fields needed to write their types.
     cyclic: HashMap<String, CyclicDecl>,
     imports: HashMap<String, bool>,
+    /// The methods of each service that the file declares.
+    services: HashMap<String, Vec<String>>,
     aliases_with_schema: HashSet<String>,
     current_data: Option<usize>,
     in_await: bool,
@@ -206,6 +213,7 @@ pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Di
         data: HashMap::new(),
         cyclic: HashMap::new(),
         imports: HashMap::new(),
+        services: HashMap::new(),
         aliases_with_schema: HashSet::new(),
         current_data: None,
         in_await: false,
@@ -396,6 +404,10 @@ impl<'a> Lowerer<'a> {
                     for (b, ty) in &i.bindings {
                         self.imports.insert(self.t(*b).to_string(), *ty);
                     }
+                }
+                StmtKind::Service(d) => {
+                    let methods = d.methods.iter().map(|m| self.t(m.name).into()).collect();
+                    self.services.insert(self.t(d.name).into(), methods);
                 }
                 StmtKind::Struct(d) | StmtKind::Error(d) => {
                     let names = field_names(self.src, &d.fields);
@@ -600,6 +612,12 @@ impl<'a> Lowerer<'a> {
         if self.used.unpanic {
             c.push_text("const $unpanic = <A,>(effect: $Effect.Effect<A, $Cause.UnknownError>): $Effect.Effect<A, $Cause.UnknownError> => effect.pipe($Effect.catch((e) => $isPanic(e.cause) ? $Effect.die(e.cause) : $Effect.fail(e)))\n");
         }
+        if self.used.carry {
+            // A nested generator returns the outer variables it assigns. Assigning them again
+            // after it gives each the type it had where the block ended; the value is read from
+            // the variable itself, which a finalizer may have changed since.
+            c.push_text("const $carry = <A,>(_: A, now: () => unknown): A => now() as A\n");
+        }
         if self.used.read {
             // Assignments inside a nested generator are invisible to definite assignment and
             // narrowing; reading the variable through a closure tells TypeScript it may have changed.
@@ -737,7 +755,7 @@ impl<'a> Lowerer<'a> {
                 Code::text("return ").with(wrapped)
             }
             FrameKind::BlockGen { wrap: true } => {
-                Code::text("return { $v: ").with(value).with_text(" }")
+                Code::text("return ").with(self.completion("next", Some(value)))
             }
             FrameKind::BlockGen { wrap: false } | FrameKind::ParBody { .. } => {
                 Code::text("return ").with(value)
@@ -774,9 +792,10 @@ impl<'a> Lowerer<'a> {
                 }
                 None => kw,
             },
-            FrameKind::BlockGen { wrap: true } => Code::text("return { $r: ")
-                .with(value.unwrap_or_else(|| Code::text("undefined")))
-                .with_text(" }"),
+            FrameKind::BlockGen { wrap: true } => {
+                let value = value.unwrap_or_else(|| Code::text("undefined"));
+                Code::text("return ").with(self.completion("return", Some(value)))
+            }
             // A generator in tail position passes `return` through; its frame then carries the
             // function's result type.
             FrameKind::BlockGen { wrap: false } => match value {
@@ -881,11 +900,7 @@ impl<'a> Lowerer<'a> {
                     };
                     self.err(MISPLACED, message, span);
                 }
-                Code::text(if brk {
-                    "return { $b: true }"
-                } else {
-                    "return { $c: true }"
-                })
+                Code::text("return ").with(self.completion(word, None))
             }
             FrameKind::ParBody { collecting: false } if !brk => Code::text("return"),
             FrameKind::ParBody { collecting: true } if !brk => {
@@ -1617,7 +1632,14 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Runs a nested generator and turns its completion into the effect of `target`.
-    fn finish_gen(&mut self, gen_c: Code, wrap: bool, esc: Escapes, target: &Target) -> Code {
+    fn finish_gen(
+        &mut self,
+        gen_c: Code,
+        wrap: bool,
+        esc: Escapes,
+        target: &Target,
+        carry: &Carry,
+    ) -> Code {
         if !wrap {
             let run = Code::text("yield* ").with(gen_c);
             return match target {
@@ -1625,7 +1647,7 @@ impl<'a> Lowerer<'a> {
                 _ => self.apply_target(run, target),
             };
         }
-        let (mut c, k) = self.run_wrapped(gen_c, esc);
+        let (mut c, k) = self.run_wrapped(gen_c, esc, carry);
         if is_value(target) {
             let v = self.apply_target(Code::text(format!("{k}.$v")), target);
             c.push_text(self.nl());
@@ -1636,76 +1658,101 @@ impl<'a> Lowerer<'a> {
 
     /// Runs a wrapped nested generator into a temporary and leaves the enclosing code where it
     /// returned, broke or continued. Returns the statements and the temporary.
-    fn run_wrapped(&mut self, gen_c: Code, esc: Escapes) -> (Code, String) {
+    fn run_wrapped(&mut self, gen_c: Code, esc: Escapes, carry: &Carry) -> (Code, String) {
         let k = self.temp();
         let nl = self.nl();
         let mut c = Code::text(format!("const {k} = yield* ")).with(gen_c);
         if esc.ret {
-            let r = self.explicit_return(Some(Code::text(format!("{k}.$r"))), Span::default());
-            c.push_text(format!("{nl}if (\"$r\" in {k}) "));
+            let r = self.explicit_return(Some(Code::text(format!("{k}.$v"))), Span::default());
+            c.push_text(format!("{nl}if ({k}.$k === \"return\") "));
             c.push(r);
         }
-        if esc.brk {
-            let b = self.jump(true, Span::default());
-            c.push_text(format!("{nl}if (\"$b\" in {k}) "));
-            c.push(b);
+        for (escapes, brk) in [(esc.brk, true), (esc.cont, false)] {
+            if !escapes {
+                continue;
+            }
+            let word = if brk { "break" } else { "continue" };
+            let jump = self.jump(brk, Span::default());
+            c.push_text(format!("{nl}if ({k}.$k === \"{word}\") "));
+            // The variables keep their values after the loop, or in its next iteration.
+            if carry.is_empty() {
+                c.push(jump);
+            } else {
+                c.push_text("{ ");
+                c.push(self.assign_carried(&k, carry, "; "));
+                c.push_text("; ");
+                c.push(jump);
+                c.push_text(" }");
+            }
         }
-        if esc.cont {
-            let b = self.jump(false, Span::default());
-            c.push_text(format!("{nl}if (\"$c\" in {k}) "));
-            c.push(b);
+        if !carry.is_empty() {
+            c.push_text(nl.clone());
+            c.push(self.assign_carried(&k, carry, &nl));
         }
         (c, k)
     }
 
-    /// The expression form of a nested generator's result. `reads` are the outer variables the
-    /// generator assigns.
-    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes, reads: &[String]) -> Code {
+    /// The expression form of a nested generator's result.
+    fn gen_value(&mut self, gen_c: Code, wrap: bool, esc: Escapes, carry: &Carry) -> Code {
         if !wrap {
-            if reads.is_empty() {
-                return Code::text("(yield* ").with(gen_c).with_text(")");
-            }
-            let k = self.temp();
-            self.push_pre(Code::text(format!("const {k} = yield* ")).with(gen_c));
-            let r = self.reads(reads);
-            self.push_pre(r);
-            return Code::text(k);
+            return Code::text("(yield* ").with(gen_c).with_text(")");
         }
-        let (c, k) = self.run_wrapped(gen_c, esc);
+        let (c, k) = self.run_wrapped(gen_c, esc, carry);
         self.push_pre(c);
-        if !reads.is_empty() {
-            let r = self.reads(reads);
-            self.push_pre(r);
-        }
         Code::text(format!("{k}.$v"))
     }
 
-    /// Statements that tell TypeScript the variables in `names` may have been assigned.
-    fn reads(&mut self, names: &[String]) -> Code {
-        self.used.read = true;
-        let nl = self.nl();
-        let mut c = Code::new();
-        for (i, n) in names.iter().enumerate() {
-            if i > 0 {
-                c.push_text(nl.clone());
-            }
-            c.push_text(format!("{n} = $read(() => {n})"));
+    /// A completion of a wrapped nested generator: how the block ended, its value, and the outer
+    /// variables it assigns.
+    fn completion(&self, kind: &str, value: Option<Code>) -> Code {
+        let mut c = Code::text(format!("{{ $k: \"{kind}\" as const"));
+        if let Some(v) = value {
+            c.push_text(", $v: ");
+            c.push(v);
         }
+        if kind != "return" {
+            for n in &self.frame().carry {
+                c.push_text(format!(", {n}"));
+            }
+        }
+        c.push_text(" }");
         c
     }
 
-    /// Adds the reads of variables assigned in `blocks` after a statement, unless nothing runs after it.
-    fn with_reads(&mut self, mut c: Code, blocks: &[&[Stmt]], target: &Target) -> Code {
-        if matches!(target, Target::Tail | Target::Return) {
-            return c;
+    /// The outer variables assigned in `blocks`, when code runs after the construct that holds
+    /// them and lowers for `target`.
+    fn carry(&self, blocks: &[&[Stmt]], target: &Target) -> Carry {
+        let ends = match target {
+            Target::Tail => true,
+            Target::Return => matches!(
+                self.frame().kind,
+                FrameKind::Fn
+                    | FrameKind::Plain
+                    | FrameKind::ParBody { .. }
+                    | FrameKind::BlockGen { wrap: false }
+            ),
+            _ => false,
+        };
+        if ends {
+            Carry::default()
+        } else {
+            assigned_outer(self.src, blocks)
         }
-        let names = assigned_outer(self.src, blocks);
-        if !names.is_empty() {
-            c.push_text(self.nl());
-            let r = self.reads(&names);
-            c.push(r);
+    }
+
+    /// Statements after a nested generator that ended as `k`, which assign each outer variable
+    /// it assigns again, so that TypeScript sees the assignment that the closure hid.
+    fn assign_carried(&mut self, k: &str, carry: &Carry, sep: &str) -> Code {
+        let mut parts = Vec::new();
+        for n in &carry.typed {
+            self.used.carry = true;
+            parts.push(format!("{n} = $carry({k}.{n}, () => {n})"));
         }
-        c
+        for n in &carry.untyped {
+            self.used.read = true;
+            parts.push(format!("{n} = $read(() => {n})"));
+        }
+        Code::text(parts.join(sep))
     }
 
     /// A `return` at the end of a generator in tail position, mapped onto the closing brace `close`.
@@ -1733,8 +1780,13 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The frame of a nested generator that lowers its statements for `inner`.
-    fn gen_frame(&self, wrap: bool, inner: &Target) -> Frame {
+    fn gen_frame(&self, wrap: bool, inner: &Target, carry: &Carry) -> Frame {
         Frame {
+            carry: if wrap {
+                carry.typed.clone()
+            } else {
+                Vec::new()
+            },
             // A generator in tail position returns for the function, so its returns are checked.
             result_ty: if *inner == Target::Tail {
                 self.frame().result_ty.clone()
@@ -1751,11 +1803,12 @@ impl<'a> Lowerer<'a> {
         block: &Block,
         wrap: bool,
         inner: Target,
+        carry: &Carry,
         prefix: Code,
         suffix: Code,
     ) -> Code {
         let (stmts, from, to) = (&block.stmts, block.span.start + 1, block.span.end - 1);
-        let frame = self.gen_frame(wrap, &inner);
+        let frame = self.gen_frame(wrap, &inner, carry);
         let close = Span::new(to, to + 1);
         let body = self.with_frame(frame, |l| {
             let mut c = prefix;
@@ -1764,7 +1817,9 @@ impl<'a> Lowerer<'a> {
             c.push(l.stmt_list(stmts, from, to, inner));
             c.push(suffix);
             if finish {
-                c.push_text(format!("{}  return {{}}{}", l.nl(), l.nl()));
+                c.push_text(format!("{}  return ", l.nl()));
+                c.push(l.completion("next", None));
+                c.push_text(l.nl());
             }
             if tail && let Some(r) = l.closing_return(stmts, close) {
                 c.push(r);
@@ -1782,12 +1837,14 @@ impl<'a> Lowerer<'a> {
             return Code::new();
         }
         let esc = escapes_block(body);
-        let wrap = self.needs_wrap(esc, target);
+        let carry = self.carry(&[&body.stmts], target);
+        let wrap = self.needs_wrap(esc, target) || !carry.is_empty();
         self.scope_body = Some((body.span.start + 1, body.span.end - 1));
         let inner = self.gen_body(
             body,
             wrap,
             inner_target(target, wrap),
+            &carry,
             Code::new(),
             Code::new(),
         );
@@ -1796,8 +1853,7 @@ impl<'a> Lowerer<'a> {
         gen_c.push_atom(format!("{scoped}("), kw);
         gen_c.push(inner);
         gen_c.push_text(")");
-        let c = self.finish_gen(gen_c, wrap, esc, target);
-        self.with_reads(c, &[&body.stmts], target)
+        self.finish_gen(gen_c, wrap, esc, target, &carry)
     }
 
     fn scope_expr(&mut self, kw: Span, body: &Block) -> Code {
@@ -1805,34 +1861,36 @@ impl<'a> Lowerer<'a> {
             return Code::text("undefined");
         }
         let esc = escapes_block(body);
-        let wrap = esc.any();
+        let carry = assigned_outer(self.src, &[&body.stmts]);
+        let wrap = esc.any() || !carry.is_empty();
         self.scope_body = Some((body.span.start + 1, body.span.end - 1));
-        let inner = self.gen_body(body, wrap, Target::Return, Code::new(), Code::new());
+        let inner = self.gen_body(body, wrap, Target::Return, &carry, Code::new(), Code::new());
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
         gen_c.push_atom(format!("{scoped}("), kw);
         gen_c.push(inner);
         gen_c.push_text(")");
-        let reads = assigned_outer(self.src, &[&body.stmts]);
-        self.gen_value(gen_c, wrap, esc, &reads)
+        self.gen_value(gen_c, wrap, esc, &carry)
     }
 
     fn deferred_list(&mut self, stmts: &[Stmt], from: u32, to: u32, target: Target) -> Code {
         let esc = escapes_stmts(stmts, 0, false);
-        let wrap = self.needs_wrap(esc, &target);
+        let carry = self.carry(&[stmts], &target);
+        let wrap = self.needs_wrap(esc, &target) || !carry.is_empty();
         let inner = inner_target(&target, wrap);
         self.temps += 1;
         let scope_var = format!("$s{}", self.temps);
         let frame = Frame {
             scope_var: Some(scope_var.clone()),
-            ..self.gen_frame(wrap, &inner)
+            ..self.gen_frame(wrap, &inner, &carry)
         };
         let body = self.with_frame(frame, |l| {
             let finish = wrap && inner == Target::Discard && !stmts.last().is_some_and(diverges);
             let tail = inner == Target::Tail;
             let mut c = l.plain_stmt_list(stmts, from, to, inner);
             if finish {
-                c.push_text(format!("{}return {{}}", l.nl()));
+                c.push_text(format!("{}return ", l.nl()));
+                c.push(l.completion("next", None));
             }
             if tail && let Some(r) = l.closing_return(stmts, Span::new(to, to + 1)) {
                 c.push(r);
@@ -1854,8 +1912,7 @@ impl<'a> Lowerer<'a> {
         .with(body)
         .with_text(format!("{}}}))", self.nl()));
         let nl = self.nl();
-        let done = self.finish_gen(gen_c, wrap, esc, &target);
-        let done = self.with_reads(done, &[stmts], &target);
+        let done = self.finish_gen(gen_c, wrap, esc, &target, &carry);
         self.indent = saved;
         Code::text(nl).with(done).with_text(outer_nl)
     }
@@ -1985,10 +2042,10 @@ impl<'a> Lowerer<'a> {
             self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
         let esc = try_escapes(t);
-        let wrap = self.needs_wrap(esc, target);
-        let gen_c = self.try_gen(t, wrap, inner_target(target, wrap));
-        let c = self.finish_gen(gen_c, wrap, esc, target);
-        self.with_reads(c, &try_blocks(t), target)
+        let carry = self.carry(&try_blocks(t), target);
+        let wrap = self.needs_wrap(esc, target) || !carry.is_empty();
+        let gen_c = self.try_gen(t, wrap, inner_target(target, wrap), &carry);
+        self.finish_gen(gen_c, wrap, esc, target, &carry)
     }
 
     fn try_expr(&mut self, t: &TryNode) -> Code {
@@ -2003,13 +2060,13 @@ impl<'a> Lowerer<'a> {
             self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
         let esc = try_escapes(t);
-        let wrap = esc.any();
-        let gen_c = self.try_gen(t, wrap, Target::Return);
-        let reads = assigned_outer(self.src, &try_blocks(t));
-        self.gen_value(gen_c, wrap, esc, &reads)
+        let carry = assigned_outer(self.src, &try_blocks(t));
+        let wrap = esc.any() || !carry.is_empty();
+        let gen_c = self.try_gen(t, wrap, Target::Return, &carry);
+        self.gen_value(gen_c, wrap, esc, &carry)
     }
 
-    fn try_gen(&mut self, t: &TryNode, wrap: bool, inner_t: Target) -> Code {
+    fn try_gen(&mut self, t: &TryNode, wrap: bool, inner_t: Target, carry: &Carry) -> Code {
         let catch_all = t
             .catches
             .iter()
@@ -2028,7 +2085,7 @@ impl<'a> Lowerer<'a> {
         } else {
             (Code::new(), Code::new())
         };
-        let body = self.gen_body(&t.body, wrap, inner_t.clone(), prefix, suffix);
+        let body = self.gen_body(&t.body, wrap, inner_t.clone(), carry, prefix, suffix);
         let catch_fn = self.effect("catch");
         let gen_fn = self.effect("gen");
         let mut handler = Code::new();
@@ -2041,7 +2098,7 @@ impl<'a> Lowerer<'a> {
         let mut first = true;
         let mut has_all = false;
         for c in &t.catches {
-            let frame = self.gen_frame(wrap, &inner_t);
+            let frame = self.gen_frame(wrap, &inner_t, carry);
             let arm = self.with_frame(frame, |l| {
                 let finish = wrap
                     && inner_t == Target::Discard
@@ -2054,7 +2111,8 @@ impl<'a> Lowerer<'a> {
                     inner_t.clone(),
                 );
                 if finish {
-                    a.push_text(format!("{}return {{}}", l.nl()));
+                    a.push_text(format!("{}return ", l.nl()));
+                    a.push(l.completion("next", None));
                 }
                 let close = Span::new(c.body.span.end - 1, c.body.span.end);
                 if tail && let Some(r) = l.closing_return(&c.body.stmts, close) {
@@ -3470,6 +3528,24 @@ impl<'a> Lowerer<'a> {
                 self.err(MISPLACED, msg, n);
             }
         }
+        // A named `fn` in a layer body is a method of the service. For a service of this file,
+        // one that the service does not declare is most likely meant as a helper. For an imported
+        // service, TypeScript reports it at the `fn`.
+        if let Some(declared) = self.services.get(&service).cloned() {
+            for s in &d.body.stmts {
+                if let StmtKind::Fn(f) = &s.kind
+                    && let Some(n) = f.name
+                    && !declared.iter().any(|m| m == self.t(n))
+                {
+                    let msg = format!(
+                        "'{name}' is not a method of the service {service}; a helper in a layer is \
+                         written as const {name} = fn (…) {{ … }}",
+                        name = self.t(n)
+                    );
+                    self.err(MISPLACED, msg, n);
+                }
+            }
+        }
         let mut methods = Vec::new();
         let body = self.with_frame(Frame::new(FrameKind::Layer), |l| {
             let mut out = Code::new();
@@ -3695,29 +3771,62 @@ fn try_blocks(t: &TryNode) -> Vec<&[Stmt]> {
     v
 }
 
+/// Variables declared outside a nested generator and assigned inside it.
+#[derive(Default)]
+struct Carry {
+    /// Assigned by the statements of the block: the block's completions carry their values.
+    typed: Vec<String>,
+    /// Also assigned by a `defer` or a `release`, which runs after the block has completed, so
+    /// only the declared type is known.
+    untyped: Vec<String>,
+}
+
+impl Carry {
+    fn is_empty(&self) -> bool {
+        self.typed.is_empty() && self.untyped.is_empty()
+    }
+}
+
 /// Variables declared outside `blocks` and assigned inside them, in order of first assignment.
-fn assigned_outer(src: &str, blocks: &[&[Stmt]]) -> Vec<String> {
+fn assigned_outer(src: &str, blocks: &[&[Stmt]]) -> Carry {
     let mut a = Assigned {
         src,
         names: vec![],
         declared: HashSet::new(),
+        deferred: 0,
+        late: HashSet::new(),
     };
     for b in blocks {
         a.stmts(b);
     }
     let Assigned {
-        names, declared, ..
+        names,
+        declared,
+        late,
+        ..
     } = a;
-    names
-        .into_iter()
-        .filter(|n| !declared.contains(n) && !n.starts_with('$'))
-        .collect()
+    let mut carry = Carry::default();
+    for n in names {
+        if declared.contains(&n) || n.starts_with('$') {
+            continue;
+        }
+        if late.contains(&n) {
+            carry.untyped.push(n);
+        } else {
+            carry.typed.push(n);
+        }
+    }
+    carry
 }
 
 struct Assigned<'s> {
     src: &'s str,
     names: Vec<String>,
     declared: HashSet<String>,
+    /// How many `defer` or `release` bodies enclose the code being read.
+    deferred: u32,
+    /// Names assigned inside such a body.
+    late: HashSet<String>,
 }
 
 impl Assigned<'_> {
@@ -3751,7 +3860,9 @@ impl Assigned<'_> {
                     }
                 }
                 if let Some(r) = release {
+                    self.deferred += 1;
                     self.stmt(&r.body);
+                    self.deferred -= 1;
                 }
             }
             StmtKind::Fn(f) => {
@@ -3788,7 +3899,11 @@ impl Assigned<'_> {
             StmtKind::Try(t) => self.try_node(t),
             StmtKind::Match(m) => self.match_node(m),
             StmtKind::Scope { body, .. } | StmtKind::Block(body) => self.stmts(&body.stmts),
-            StmtKind::Defer { body, .. } => self.stmt(body),
+            StmtKind::Defer { body, .. } => {
+                self.deferred += 1;
+                self.stmt(body);
+                self.deferred -= 1;
+            }
             _ => {}
         }
     }
@@ -3866,6 +3981,9 @@ impl Assigned<'_> {
         });
         for t in targets {
             let n = t.text(src).to_string();
+            if self.deferred > 0 {
+                self.late.insert(n.clone());
+            }
             if !self.names.contains(&n) {
                 self.names.push(n);
             }

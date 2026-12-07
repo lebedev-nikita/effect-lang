@@ -292,6 +292,20 @@ fn several_patterns_and_jumps_in_arms() {
 }
 
 #[test]
+fn helpers_in_layers() {
+    check(
+        "service C {\n  fn count(): number\n}\nlayer L: C {\n  fn helper() { return 1 }\n  fn count() { return helper()! }\n}",
+        MISPLACED,
+        "helper() {",
+    );
+    valid(
+        "service C {\n  fn count(): number\n}\nlayer L: C {\n  const helper = fn () { return 1 }\n  fn count() { return helper()! }\n}",
+    );
+    // The methods of an imported service are not known here; tsc checks them.
+    valid("import { C } from \"./c.effect\"\nlayer L: C {\n  fn anything() { return 1 }\n}");
+}
+
+#[test]
 fn layers_and_enums() {
     check(
         "service G {\n  fn prefix(): string\n}\nlayer L(prefix: string): G {\n  fn prefix() { return prefix }\n}",

@@ -120,12 +120,19 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   operands move into temporaries first. A right operand of `&&`, `||` or `??` that needs statements runs only when the
   operator would evaluate it.
 - **Nested generators report how they ended.** `try`, `catch`, `scope` and blocks with `defer` become nested
-  generators. When a `return`, `break` or `continue` leaves one, its completions become `{ $v }`, `{ $r }`, `{ $b }`
-  or `{ $c }`, and the enclosing code checks them. A generator that is the function's result (`return try { … }`) or
-  its last statement passes `return` through and needs none of this.
-- **Assignments inside a nested generator are made visible.** TypeScript does not see that a closure assigned a
-  variable, so it would report a `let` assigned in every `catch` as unassigned. After a nested generator, each outer
-  variable it assigns is reassigned as `x = $read(() => x)`.
+  generators. One that code can leave with `return`, `break` or `continue` ends with an object
+  `{ $k: "next" | "return" | "break" | "continue" }`, with the value in `$v`, and the enclosing code checks `$k`.
+  Every completion has `$k`, because the generators of a `try` and of its `catch` are typed apart and a test for a
+  property that only some of them have would not narrow the union. A generator that is the function's result
+  (`return try { … }`) or its last statement passes `return` through and needs none of this.
+- **Assignments inside a nested generator are carried out of it.** TypeScript does not see that a closure assigned a
+  variable: it would report a `let` assigned in every `catch` as unassigned, and keep `undefined` in its type. So
+  each completion except `return` also holds the outer variables that the block assigns, and the enclosing code
+  assigns them again as `x = $carry($1.x, () => x)`. The type comes from the completion, where TypeScript knows what
+  the block assigned; the value is read from the variable, because a finalizer may have changed it since. A variable
+  that a `defer` or `release` assigns gets `x = $read(() => x)` instead, which gives it its declared type. A variable
+  declared without a value and assigned on some paths only is not reported, because TypeScript does not check
+  definite assignment inside a closure.
 - **A panic stays a defect in plain code.** There `panic` throws an exception marked with
   `Symbol.for("effect-lang/panic")`. The JavaScript handler of `catch (e)` and a `catch` in a plain function rethrow it,
   and `try call()` and `await` turn it back into a defect, so that moving code into a helper function does not let

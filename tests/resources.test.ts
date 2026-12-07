@@ -55,3 +55,10 @@ test("defer and release in one scope run in reverse order", async () => {
   expect(await run(R.scopeOrder(log))).toBe("tx");
   expect(log).toEqual(["open db", "open tx", "work", "commit tx", "flush db", "close db"]);
 });
+
+test("variables assigned in a scope or beside a defer", async () => {
+  expect(await run(R.assignedInScope([]))).toBe("1 true");
+  const log: string[] = [];
+  expect(await run(R.assignedBesideDefer(log))).toBe(1);
+  expect(log).toEqual(["done"]);
+});
