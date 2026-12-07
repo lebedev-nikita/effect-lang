@@ -43,7 +43,9 @@ WebAssembly in both JavaScript hosts, so one artifact serves every platform.
   recipe that runs them builds them first. In `@effect-lang/core`, the compiler that `wasm-bindgen` generates is
   CommonJS and lives in `wasm/`, with a `package.json` that says so; the rest of the package is ES modules, and
   reaches the compiler by the package's own name.
-- **The packages share a version**, since they share the compiler. `bun publish` replaces `workspace:*` with it.
+- **The packages and the crates share a version**, since they share the compiler; `just publish` refuses to release
+  when they differ. `bun publish` replaces `workspace:*` with it. The editor extensions have versions of their own:
+  they are released separately, and run the `@effect-lang/core` of the project they open.
 - **`just pack-test`** packs the packages, installs the tarballs into a copy of `tests/consumer`, and checks each one
   there as a user would meet it: type checking, the Vite plugin, `effect-lang` under Node and Bun, the formatting
   server, and the skill.

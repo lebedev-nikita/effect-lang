@@ -148,6 +148,9 @@ publish: check test grammar-test example pack-test
     done
     if curl -sf "https://registry.npmjs.org/@effect-lang%2fcore/$version" >/dev/null; then
       echo "$version is already published"; exit 1
+    if [ "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" != "$version" ]; then
+      echo "the crates have another version than $version"; exit 1
+    fi
     fi
     # The plugin depends on core, so core goes first.
     for p in core vite-plugin; do
