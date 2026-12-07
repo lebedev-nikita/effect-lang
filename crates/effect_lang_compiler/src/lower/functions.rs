@@ -156,9 +156,16 @@ impl<'a> Lowerer<'a> {
                 Span::new(parens.start + 1, parens.end - 1),
                 exprs.iter().map(|x| x.span).zip(codes).collect(),
             );
+            // `Effect.fn` infers the parameters from this function too. Written one by one, they
+            // would all be required; a rest parameter takes the generator's parameters as a tuple,
+            // with optional ones, defaults and rest parameters as they are.
             let names = self.param_names(&f.params);
-            let sep = if names.is_empty() { "" } else { ", " };
-            c.push_text(format!(", ($effect{sep}{names}) => $effect.pipe("));
+            let rest = if names.is_empty() {
+                String::new()
+            } else {
+                format!(", ...[{names}]")
+            };
+            c.push_text(format!(", ($effect{rest}) => $effect.pipe("));
             c.push(inner);
             c.push_text(")");
         }

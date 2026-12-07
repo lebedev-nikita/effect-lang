@@ -125,7 +125,7 @@ import { Effect } from "effect"
 error Empty {}
 
 fn greet(name: string) {
-  if (name == "") { throw new Empty({}) }
+  if (name === "") { throw new Empty({}) }
   return `hello, ${name}`
 }
 
@@ -213,12 +213,15 @@ are not published yet:
 
 `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier, and both editor extensions
 format with the project's `@effect-lang/core`. To turn that off, set `effectLang.format.enable` to `false` in VS Code,
-or add `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed.
+or add `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed. The
+formatter checks that its result is the same program; if it is not, which is a bug in the formatter, it leaves the
+file as it is and says where the result would differ.
 
 There is no configuration file of its own. `printWidth`, `tabWidth`, `useTabs`, `semi`, `singleQuote` and
 `trailingComma` come from the nearest Oxfmt or Prettier configuration, including Vite+'s `fmt` block and `overrides`
-for `*.effect`. An option the configuration does not set keeps its default: no semicolons, double quotes, trailing
-commas everywhere, and a width of 80 with Prettier or 100 otherwise.
+for `*.effect`. A JavaScript or TypeScript configuration is read only where its options are literals;
+`effect-lang fmt` warns about the rest, such as `...shared`. An option the configuration does not set keeps its
+default: no semicolons, double quotes, trailing commas everywhere, and a width of 80 with Prettier or 100 otherwise.
 
 ### Coding agents
 

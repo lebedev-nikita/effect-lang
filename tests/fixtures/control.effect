@@ -2,7 +2,7 @@
 
 export fn firstEven(xs: number[]) {
   for (const x of xs) {
-    if (x % 2 == 0) {
+    if (x % 2 === 0) {
       return x
     }
   }
@@ -18,9 +18,9 @@ export fn countdown(from: number) {
   }
   do {
     seen.push(n)
-  } while (n != 0)
+  } while (n !== 0)
   for (let i = 0; i < 3; i++) {
-    if (i == 1) {
+    if (i === 1) {
       continue
     }
     seen.push(i * 10)
@@ -57,7 +57,7 @@ export const countSkipping = (limit: number) => {
   let seen = 0
   do {
     i++
-    if (i == 2) {
+    if (i === 2) {
       continue
     }
     seen++

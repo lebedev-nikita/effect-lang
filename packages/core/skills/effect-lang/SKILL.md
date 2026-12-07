@@ -11,7 +11,7 @@ metadata:
     from this skill alone.
   type: core
   library: "@effect-lang/core"
-  library_version: "0.1.0"
+  library_version: "0.2.0"
 sources:
   - "lebedev-nikita/effect-lang:docs/language.md"
   - "lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/parser.rs"
@@ -65,6 +65,9 @@ export const run = (id: string) => greeting(id).pipe(Effect.provide(UsersMemory)
 TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`: the handled error is gone and the
 service is collected as a dependency.
 
+If you know how to write something in Effect and look for the language's form, or translate Effect TypeScript into
+`.effect` files, read [Effect idioms](references/idioms.md).
+
 ## Effectful code
 
 `fn` declares a function that returns an `Effect`. The bodies of `fn` and `layer` are **effectful code**: there, postfix
@@ -83,7 +86,7 @@ import { readFile } from "node:fs/promises"
 
 struct Config { port: number }
 
-error InvalidConfig { path: string }
+error InvalidConfig { path: string, cause: unknown }
 
 service Log {
   fn info(message: string)
@@ -93,13 +96,13 @@ fn loadConfig(path: string): Config throws InvalidConfig | Cause.UnknownError us
   const text = await readFile(path, "utf8")
   const json: unknown = try {
     try JSON.parse(text)
-  } catch (e) {
-    throw new InvalidConfig({ path })
+  } catch ({ cause }: .UnknownError) {
+    throw new InvalidConfig({ path, cause })
   }
   const config = try {
     Config.decode(json)!
-  } catch .SchemaError {
-    throw new InvalidConfig({ path })
+  } catch (e: .SchemaError) {
+    throw new InvalidConfig({ path, cause: e })
   }
   Log.info(`loaded ${path}`)!
   return config
@@ -119,14 +122,27 @@ fn loadName(id: string) {
   `each` or `Effect.forEach`.
 - **An `fn` call without `!` is a value**: an effect that has not run. `!` goes where the effect is complete:
   `Users.find(id).pipe(Effect.timeout("5 seconds"))!`.
-- **`!` stays on the line of its operand**, and comparing a result needs a space: `load()! == x`.
+- **`!` stays on the line of its operand**, and comparing a result needs a space: `load()! === x`.
+- **`!` keeps short circuits**: on the right of `&&`, `||` and `??`, and in a branch of `? :`, the effect runs only
+  when the operator evaluates it, as in TypeScript: `verbose && Log.info(text)!`, `cached ?? load(id)!`.
+- **An effect value from a block** is an `fn` called where it stands, `fn () { … }()`. It replaces `Effect.gen` and a
+  helper used once: `Layer.effect(Users, fn () { … }())`. A named one works there too:
+  `BunRuntime.runMain(fn main() { … }())`, `export const program = fn main() { … }()`. A statement that starts with
+  `fn name` is a declaration, so `fn main() { … }().pipe(…)` alone on a line is a syntax error: declare `main`, then
+  write `main().pipe(…)`.
+- **A named `fn` is traced.** `fn load()` runs in a span named `load`, and a layer method in one named
+  `Users.find`; an anonymous `fn ()` has no span. The span's name is the identifier; for any other name, write
+  `fn (…) { … }.pipe(Effect.withSpan("load user"))`.
 - **`await` and the `try` marker** take the expression that follows, with the precedence of `await`. Their operand
   cannot run effects; bind such a value to a `const` first. Inside the operand of `await`, `await.signal` is the
   cancellation signal: `await fetch(url, { signal: await.signal })`.
-- **`throw x`** fails with a typed error that appears in the function's type. **`panic(x)`** stops with a defect,
-  which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`. Inside a plain arrow
-  function, even one in an `fn`, `throw` throws a JavaScript exception, which `catch (e)` catches; `panic` stays a
-  defect there too.
+- **`throw x`** fails with a typed error that appears in the function's type. Inside a plain arrow function, even one
+  in an `fn`, `throw` throws a JavaScript exception, which `catch (e)` catches.
+- **`panic(x)`** stops with a defect, which no type shows: `server.address() ?? panic("not listening")`. `catch (e)`,
+  the `try` marker, `await` and a `catch` in a plain function pass it on, and so does `Effect.sync`. Code written for
+  TypeScript sees an ordinary thrown `Error` and can catch it: `Effect.try` and `Effect.tryPromise` turn it into a
+  typed error. So call a throwing function with `try f()` and a promise with `await p`, not with `Effect.try` and
+  `Effect.tryPromise`.
 - **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
   and inferred when omitted; each part written is checked against the body. A declared result type is checked at
   every `return`. `throws never` and `uses never` declare none.
@@ -147,9 +163,9 @@ works on every declaration: `export fn`, `export struct`, `export layer` and so 
 
 | TypeScript                                             | Effect Lang                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `===`, `!==`                                           | `==`, `!=`, with the same strict meaning. They compare references; compare data with `Equal.equals`.                                                                                                                                                             |
+| `==`, `!=`                                             | Removed: `===` and `!==` are the equality operators. They compare references; compare data with `Equal.equals`.                                                                                                                                                  |
 | `x!` (non-null)                                        | `!` runs an effect. Use `??` or `?.`.                                                                                                                                                                                                                            |
-| `x as T`, `<T>x`                                       | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays.                                                                                                                                                                       |
+| `x as T`, `<T>x`                                       | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. For typed keys, `Record.keys(o)` and `Record.map(o, f)` from Effect replace `Object.keys(o) as K[]`.                                                                  |
 | `async`, generators                                    | `fn` with `!` and `await`.                                                                                                                                                                                                                                       |
 | `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` and `error` have fields and getters (`get label() { … }`): a class with methods or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
 | Labels: `outer: for …`, overload signatures            | Removed.                                                                                                                                                                                                                                                         |
@@ -191,7 +207,7 @@ or operand, or on the last line of another such block. The value is the last lin
 ```effect
 fn pick(id: string) {
   const user = try {
-    if (id == "root") { return admin }
+    if (id === "root") { return admin }
     const found = Users.find(id)!
     found.active ? found : guest
   } catch .NotFound {
@@ -233,7 +249,12 @@ fn lookup(id: string) {
   share an arm and one binding: in `catch (e: .NotFound | .Timeout)`, `e` is a `NotFound | Timeout`. Without a
   binding: `catch .NotFound | .Timeout { … }`.
 - `catch (e)` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
-  `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it.
+  `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it. Without a use for `e`, write
+  `catch { … }`: `try { load()! } catch { 0 }`. Both forms work in a plain function too.
+- **After `await`, the `try` marker or a thrown exception, the error is the wrapper `UnknownError`**, and the
+  exception is its `cause`. `new MyError({ cause: e })` type-checks and stores the wrapper. Take the exception out
+  with the tag, which lets every other error pass:
+  `catch ({ cause }: .UnknownError) { throw new MyError({ cause }) }`.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
 - The blocks of `try` and `catch`, like those of `scope`, `defer`, `release` and `par`, cannot assign a variable
   declared outside them. Give the `try` a value and assign that, `count += try { send()!; 0 } catch .Timeout { 1 }`;
@@ -272,11 +293,13 @@ const b = Payment.Cash()
 - `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm, and only
   its last pattern binds, for all of them: `.Card | .Transfer(p) => p._tag`. Without `_`, a missing case is a `tsc`
   error at `match`.
+- `match (action.type)` over a string or a literal union narrows `action` in each arm, as `if (action.type === "add")`
+  would. It replaces a lookup table with a type guard, and an `if` chain.
 - An arm body is an expression, a block, or a bare `throw`, `return`, `break` or `continue`:
   `.None => throw new Missing()`. `const`, `let` and other statements need a block.
 - `x is .Name`, `x is .A | .B` and `x is not .A | .B` test tags and narrow the type, for enums and errors alike. They
   test the tag alone; bind fields in a `match` arm. After `?.`, `o?.payment is .Cash` is `false` when a link is
-  missing. Compare variants with `is`, never `==`.
+  missing. Compare variants with `is`, never `===`.
 - Patterns and `is` work on any value with a `_tag`, including Effect's `Option` (`.Some({ value })`, `.None`) and
   `Result` (`.Success({ success })`, `.Failure({ failure })`). Create those with `Option.some(x)`, `Option.none()`,
   `Result.succeed(x)` and `Result.fail(e)`, not with `.Some(…)`: the short form builds a plain object. In effectful code,
@@ -334,8 +357,9 @@ fn firstLine(path: string) {
   `scope { … }` in the loop body. In a `layer` body it runs when the layer shuts down.
 - `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes, after the
   function's own `defer`s. The clause follows a single `const`, on the same line or at the start of the next, and
-  takes a statement or a block. Directly in a `scope` body, `defer` and `release` share the scope and run in reverse
-  order.
+  takes a statement or a block. The acquiring part can be a plain expression too:
+  `const dir = mkdtempSync(prefix) release rmSync(dir, { recursive: true })`. Directly in a `scope` body, `defer` and
+  `release` share the scope and run in reverse order.
 - `scope { … }` closes everything acquired inside it when the block exits.
 - A failure in `defer` or `release` is a defect, and they cannot `return`.
 
@@ -345,10 +369,10 @@ fn firstLine(path: string) {
 and `User.encode(user)!` convert to and from JSON. A `service` declares methods; a `layer` implements them; calling
 `Users.find(id)!` adds `Users` to the caller's dependencies.
 
-- Before declaring data with constraints (`where`), schema-backed `type` aliases, recursive types, or JSON
-  conversion, read [data](references/data.md).
-- Before writing a `service` or `layer`, providing layers, or calling effects from a library callback, read
-  [services and layers](references/services.md).
+- Before declaring data with constraints (`where`), schema-backed `type` aliases, recursive types, JSON conversion,
+  or a schema for plain objects, read [data](references/data.md).
+- Before writing a `service` or `layer`, using a library's service, providing layers, or calling effects from a
+  library callback, read [services and layers](references/services.md).
 
 ## Common mistakes
 
@@ -371,11 +395,13 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   a variant.
 - **A statement that continues on a line starting with `(` or `[`.** Such a line is a new statement; keep the bracket
   on the line above.
-- **TypeScript syntax that is gone**: `===`, `x as T`, `catch (e: NotFound)` without the dot, `class`, `switch`,
+- **TypeScript syntax that is gone**: `==` and `!=`, `x as T`, `catch (e: NotFound)` without the dot, `class`, `switch`,
   braceless `if`. See
   [differences from TypeScript](#differences-from-typescript).
 - **A helper in a layer body declared as `fn helper()`** is taken for a service method and rejected. Write
-  `const helper = fn (…) { … }`.
+  `const helper = fn (…) { … }`, or `const helper = fn helper(…) { … }` for a span.
+- **`cause: e` in `catch (e)` after `await` or `try`** stores the `UnknownError` wrapper, not the exception. Write
+  `catch ({ cause }: .UnknownError)`.
 - **A call that always fails, used as a statement**, does not narrow types after it: write `return fail(…)!` or
   `throw`.
 - **A `struct`, `enum`, `error` or schema-backed `type` named like a JavaScript global** (`SyntaxError`, `Map`) hides
@@ -406,5 +432,5 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
    not type-check; `effect-lang --check script.effect` runs `tsc` first.
 
 The work is done when the compiler reports no diagnostics, `tsc` reports no errors in `.effect` files, and the tests
-pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, read
-[project setup](references/setup.md) first.
+pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, or runs `.effect` files with Bun,
+read [project setup](references/setup.md) first.

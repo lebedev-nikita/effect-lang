@@ -34,7 +34,7 @@ fn greeting(id: string) {
   const user = try { Users.find(id)! } catch .NotFound {
     return "hello, stranger"
   }
-  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 }
 ```
 
@@ -60,7 +60,7 @@ TypeScript. `export` works on every Effect Lang declaration. The differences:
 
 | TypeScript | Effect Lang |
 |---|---|
-| `===`, `!==` | `==`, `!=` with the same strict meaning. `===` and `!==` are syntax errors. |
+| `==`, `!=` | Removed. `===` and `!==` are the equality operators. |
 | `switch` | `match` |
 | `var` | Removed. `const` and `let` are unchanged. |
 | `for (k in obj)` | Removed. Use `Object.keys(obj)`. |
@@ -98,8 +98,8 @@ complete statement, so it needs no leading `;`. A `.` followed by an uppercase
 letter is an [enum variant](#variants), so variant names must start with an uppercase letter. Names of members of the
 schema behind an `enum`, such as `Type`, `Encoded`, `Iso`, `Rebuild` and `DecodingServices`, cannot name a variant.
 
-Postfix `!` must be on the same line as its operand. `!=` is always the inequality operator, so comparing the result of
-a run needs a space: `load()! == x`. A variant after `?` needs a space too: `paid ? .Card(card) : .Cash()`, because
+Postfix `!` must be on the same line as its operand. `!==` is always the inequality operator, so comparing the result
+of a run needs a space: `load()! === x`. A variant after `?` needs a space too: `paid ? .Card(card) : .Cash()`, because
 `?.` is optional chaining.
 
 A `{` at the start of a statement, or after `=>`, opens a block. To write an object literal there, wrap it in
@@ -121,8 +121,8 @@ Every identifier that starts with `$` is also reserved; the compiler uses that p
 
 ### Equality
 
-`==` and `!=` compile to `===` and `!==`. They never compare by content: two objects are equal only if they are the same
-object. Compare data by content with `Equal.equals(a, b)` from Effect.
+`===` and `!==` work as in TypeScript; the loose `==` and `!=` are compile errors. Equality never compares by content:
+two objects are equal only if they are the same object. Compare data by content with `Equal.equals(a, b)` from Effect.
 
 ### `return`
 
@@ -152,7 +152,7 @@ operand, or on the last line of another block used as a value. The value is the 
 
 ```ts effect body
 const user = try {
-  if (id == "root") { return admin }       // leaves the function
+  if (id === "root") { return admin }       // leaves the function
   const found = Users.find(id)!
   found.active ? found : guest             // the value of the try
 } catch .NotFound {
@@ -200,7 +200,7 @@ failed += try { Mail.send(id)!; 0 } catch .Timeout { 1 }
 
 ```ts effect
 if (!user) { throw new NotFound({ id }) }
-const label = n == 1 ? "item" : "items"
+const label = n === 1 ? "item" : "items"
 ```
 
 ### Loops
@@ -317,7 +317,13 @@ const user = Users.find(id).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 s
 ```
 
 In effectful code, a call used as a statement that returns an effect is a `tsc` error: the effect would never run.
-`!` on a value that is not an effect is a `tsc` error at the `!`.
+`!` on a value that is not an effect is a `tsc` error at the `!`. On the right of `&&`, `||` and `??`, and in a branch
+of `? :`, an effect runs only when the operator evaluates it, as any operand would.
+
+A named `fn` runs in a tracing span of its name, and a layer method in one named `Service.method`; an anonymous `fn`
+has none. An `fn` called where it is written is an effect made from a block, `Layer.effect(Users, fn () { … }())`, and
+a named one works in any expression: `export const program = fn main() { … }()`. A statement that starts with
+`fn name` declares the function, so it cannot be called on the spot.
 
 ### Signatures
 
@@ -346,16 +352,18 @@ fn depth(t: Tree): number throws never uses never {
 ### `throw` and `panic`
 
 `throw` fails with a typed error that appears in the function's type. `panic(value)` stops with a defect that appears in
-no type and is not caught by `catch`.
+no type and that the language's `catch` does not handle.
 
 In a plain function, including an arrow function inside an `fn`, `throw` throws a JavaScript exception, which a
 `catch (e)` around the code that calls it catches. `panic` stays a defect there too: it throws an exception that
 `catch (e)`, a `catch` in a plain function, `try call()` and `await` pass on, so the effect that called the function
 dies. Called from TypeScript, such a function throws the value when it is an `Error`, and otherwise an `Error` with
-the value as its message and `cause`.
+the value as its message and `cause`. Code outside the language can catch that exception: a `try` in TypeScript,
+`promise.catch`, and `Effect.try` and `Effect.tryPromise`, which turn it into a typed error. So in a `.effect` file, a
+function that may throw is called with `try call()` and a promise with `await`.
 
 ```ts effect
-if (rows.length == 0) { throw new NotFound({ id }) }
+if (rows.length === 0) { throw new NotFound({ id }) }
 const address = server.address() ?? panic("server is not listening")
 ```
 
@@ -377,15 +385,17 @@ const user = try { Users.find(id)! }
   catch (e) { null }                                                // everything else
 ```
 
+Without a use for the error, `catch { … }` handles everything else as `catch (e)` does: `try { load()! } catch { 0 }`.
+
 - A tagged `catch` removes that error from the function's type. Unhandled errors stay in it.
 - A tag must be one that the `try` block can fail with; `tsc` reports a misspelled or impossible tag at the tag.
 - The binding goes in parentheses before the tags. With several tags it covers all of them: in
   `catch (e: .Offline | .Overloaded)`, `e` is an `Offline | Overloaded`. Without a binding, the tags follow `catch`
   directly: `catch .Offline | .Overloaded { … }`.
 - The tags after `:` are tags, not types: `catch (e: NotFound)` without the dot is an error.
-- `catch (e)` must come last and must name its binding. It also catches exceptions thrown by code written inside the
+- `catch (e)` must come last, and its binding is a name. It also catches exceptions thrown by code written inside the
   `try` block, except a [`panic`](#throw-and-panic). They arrive as `UnknownError`, with the original exception in
-  `e.cause`. Tagged arms never catch exceptions.
+  `e.cause`. Tagged arms never catch exceptions. `catch { … }` is the same without the binding.
 - `return` inside either block leaves the function.
 
 ### `await` and the `try` marker
@@ -528,8 +538,9 @@ error Declined {
 
 Fields are separated by newlines or commas. A field type can be `string`, `number`, `boolean`, `bigint`, `unknown`,
 `null`, `undefined`, `Date`, `URL`, a literal, a union, an array, an optional field, or the name of another `struct`,
-`enum`, `error` or schema-backed `type`. Functions and other library classes are not allowed as field types; describe such data with an
-`interface`.
+`enum`, `error` or schema-backed `type`. An object type such as `{ x: number }` is not a field type: declare a `struct`
+for the nested shape and use its name. Functions and other library classes are not allowed as field types; describe
+such data with an `interface`.
 
 A `struct` or `error` value is created with `new`. Every `struct`, `enum`, `error` and schema-backed `type` has
 `decode(json)` and `encode(value)`, effects that fail with `SchemaError`. They convert between the value and its JSON
@@ -584,7 +595,7 @@ struct User {
 }
 
 type Email = string where Schema.isPattern(/^[^@\s]+@[^@\s]+$/)
-type Even = number where Schema.makeFilter((n: number) => n % 2 == 0 || "must be even")
+type Even = number where Schema.makeFilter((n: number) => n % 2 === 0 || "must be even")
 ```
 
 ### `type`
@@ -642,8 +653,8 @@ return `card ${p.last4}`
 const cashless = (p: Payment) => p is .Card | .Transfer
 ```
 
-Writing `==` or `!=` next to a short-form variant is a compile error. Comparing variants in any other way, such as
-`p == Payment.Cash()` or `a == b`, compares references like any [equality](#equality) and is not detected.
+Writing `===` or `!==` next to a short-form variant is a compile error. Comparing variants in any other way, such as
+`p === Payment.Cash()` or `a === b`, compares references like any [equality](#equality) and is not detected.
 
 ## Services and layers
 
@@ -660,7 +671,7 @@ layer UsersPg: Users {
 
   fn find(id) {                           // parameter types come from the service
     const rows = sql`select * from users where id = ${id}`!
-    if (rows.length == 0) { throw new NotFound({ id }) }
+    if (rows.length === 0) { throw new NotFound({ id }) }
     return User.decode(rows[0])!
   }
 
@@ -679,7 +690,10 @@ fn rename(id: string, name: string) {
   service becomes a dependency of the layer.
 - **A layer body** runs once, when the layer is built. It cannot `return`.
 - **Every named `fn`** declared directly in a layer body is a method of the service. Write a helper as
-  `const helper = fn (…) { … }`; a named `fn` that the service does not declare is an error. A method cannot have the name of a parameter of the layer or a variable of its body.
+  `const helper = fn (…) { … }`; a named `fn` that the service does not declare is an error. A method cannot have the
+  name of a parameter of the layer or a variable of its body. Nor can it have the name of an import or a declaration
+  of the module that the layer body uses: in the body, that name is the method, so a method `lstat` that calls the
+  imported `lstat` would call itself. Rename the import with `as`.
 - **Method names** that collide with a static member of the generated service class, such as `use`, `of`, `make` and
   `name`, are rejected by the compiler.
 

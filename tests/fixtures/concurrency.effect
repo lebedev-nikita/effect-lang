@@ -4,7 +4,7 @@ import { add } from "./functions.effect"
 
 // `each` makes a list; `continue` skips an element and `break` stops.
 export const evens = (xs: number[]) => each (const x of xs) {
-  if (x % 2 != 0) {
+  if (x % 2 !== 0) {
     continue
   }
   if (x > 10) {
@@ -21,7 +21,7 @@ export fn doubled(xs: number[]) {
 
 export fn doubledPar(xs: number[]) {
   const ys = each (const x of xs) par 2 {
-    if (x == 0) {
+    if (x === 0) {
       continue
     }
     add(x, x)!
@@ -46,7 +46,7 @@ export fn collectParallel(ids: string[]) {
 
 export fn reserveAll(ids: string[], log: string[]) {
   for (const id of ids) par Infinity {
-    if (id == "x") {
+    if (id === "x") {
       continue
     }
     log.push(delay(1, id)!)

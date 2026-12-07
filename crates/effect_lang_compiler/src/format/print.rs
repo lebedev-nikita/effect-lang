@@ -9,7 +9,7 @@ use super::TrailingComma;
 use super::doc::*;
 use crate::ast::*;
 use crate::cat;
-use crate::scanner::{Token, TokenKind};
+use crate::scanner::{Token, TokenKind, tokenize};
 
 pub(super) struct Comment {
     pub start: u32,
@@ -430,8 +430,8 @@ impl<'a> Printer<'a> {
                 release,
                 ..
             } => self.var(*kind, decls, release.as_ref(), true),
-            StmtKind::Fn(f) => self.fn_def(f),
-            StmtKind::Function(f) => self.function(f),
+            StmtKind::Fn(f) => self.fn_def(f, false),
+            StmtKind::Function(f) => self.function(f, false),
             StmtKind::If(n) => self.if_node(n),
             StmtKind::ForOf(f) => self.for_of(f, "for"),
             StmtKind::ForC {
@@ -454,7 +454,7 @@ impl<'a> Printer<'a> {
                 None => Doc::from("return"),
             },
             StmtKind::Throw { arg, .. } => self.keyword_arg("throw", arg),
-            StmtKind::Try(t) => self.try_node(t),
+            StmtKind::Try(t) => self.try_node(t, false),
             StmtKind::Match(m) => self.match_node(m),
             StmtKind::Scope { body, .. } => cat!["scope ", self.block(body)],
             StmtKind::Defer { body, .. } => {
@@ -640,14 +640,18 @@ impl<'a> Printer<'a> {
         ]
     }
 
-    fn try_node(&mut self, t: &TryNode) -> Doc {
-        let mut d = cat!["try ", self.block(&t.body)];
+    /// A `try`. One used as a value stays on one line as the author wrote it; see
+    /// [`Printer::one_line_try`].
+    fn try_node(&mut self, t: &TryNode, value: bool) -> Doc {
+        let one_line = value && self.one_line_try(t);
+        let mut d = cat!["try ", self.try_block(&t.body, one_line)];
         let mut prev = t.body.span.end;
         for c in &t.catches {
             let lead = self.take_comments(prev, c.kw.start);
             prev = c.body.span.end;
             let head = match &c.kind {
-                CatchKind::All(name) => cat!["catch (", self.src_doc(*name), ")"],
+                CatchKind::All(Some(name)) => cat!["catch (", self.src_doc(*name), ")"],
+                CatchKind::All(None) => Doc::from("catch"),
                 CatchKind::Tags { tags, bind } => {
                     let ts: Vec<Doc> = tags
                         .iter()
@@ -660,7 +664,11 @@ impl<'a> Printer<'a> {
                     }
                 }
             };
-            let body = self.block_after_comments(&c.body, lead);
+            let body = if one_line {
+                self.try_block(&c.body, true)
+            } else {
+                self.block_after_comments(&c.body, lead)
+            };
             d = cat![d, " ", head, " ", body];
         }
         if let Some((kw, b)) = &t.finally {
@@ -668,7 +676,31 @@ impl<'a> Printer<'a> {
             let body = self.block_after_comments(b, lead);
             d = cat![d, " finally ", body];
         }
-        d
+        if one_line { group(d) } else { d }
+    }
+
+    /// Whether a `try` used as a value may stay on one line: each of its blocks holds one
+    /// expression, it has no `finally` and no comments, and, as with an object in Prettier, the
+    /// author wrote its first expression on the line of `try {`. It stays there when it fits;
+    /// otherwise every block breaks, and the line break after `try {` keeps it broken.
+    fn one_line_try(&self, t: &TryNode) -> bool {
+        let single =
+            |b: &Block| matches!(b.stmts.as_slice(), [s] if matches!(s.kind, StmtKind::Expr(_)));
+        t.finally.is_none()
+            && single(&t.body)
+            && t.catches.iter().all(|c| single(&c.body))
+            && !self.has_unused(t.span)
+            && !self.newline_between(t.body.span.start, t.body.stmts[0].span.start)
+    }
+
+    /// A block of a `try`: `{ a }` in the group of a one-line `try`, which breaks it with the
+    /// others.
+    fn try_block(&mut self, b: &Block, one_line: bool) -> Doc {
+        if !one_line {
+            return self.block(b);
+        }
+        let s = self.stmt(&b.stmts[0]);
+        cat!["{", indent(cat![line(), s]), line(), "}"]
     }
 
     fn match_node(&mut self, m: &MatchNode) -> Doc {
@@ -752,7 +784,9 @@ impl<'a> Printer<'a> {
 
     // ---------------------------------------------------------------- declarations
 
-    fn fn_def(&mut self, f: &FnDef) -> Doc {
+    /// An `fn`. `hugged` keeps the parameters on one line, for an argument that stays on the line
+    /// of its call.
+    fn fn_def(&mut self, f: &FnDef, hugged: bool) -> Doc {
         let name = match f.name {
             Some(n) => cat!["fn ", self.src_doc(n)],
             None => Doc::from("fn "),
@@ -761,7 +795,7 @@ impl<'a> Printer<'a> {
             Some(tp) => cat![name, self.ty(tp)],
             None => name,
         };
-        let params = self.params(&f.params);
+        let params = self.fn_params(&f.params, hugged);
         let sig = self.signature(&f.sig);
         let mut d = cat![name, params, sig, " ", self.block(&f.body)];
         if let Some((_, args, parens)) = &f.pipe {
@@ -789,22 +823,35 @@ impl<'a> Printer<'a> {
         cat![result, group(indent(concat(clauses)))]
     }
 
-    fn function(&mut self, f: &Func) -> Doc {
+    /// A `function`; `hugged` as for [`Printer::fn_def`].
+    fn function(&mut self, f: &Func, hugged: bool) -> Doc {
         let mut d = Doc::from("function");
         if let Some(n) = f.name {
             d = cat![d, " ", self.src_doc(n)];
         }
-        if let Some(tp) = f.type_params {
-            d = cat![d, self.ty(tp)];
-        }
-        d = cat![d, self.params(&f.params)];
-        if let Some(r) = f.ret {
-            d = cat![d, ": ", self.ty(r)];
-        }
+        d = cat![d, self.func_head(f, hugged)];
         match &f.body {
             Body::Block(b) => cat![d, " ", self.block(b)],
             Body::Expr(e) => cat![d, " ", self.expr(e)],
         }
+    }
+
+    /// The type parameters, parameters and result type of a `function` or an arrow function.
+    fn func_head(&mut self, f: &Func, hugged: bool) -> Doc {
+        let mut head = NIL;
+        if let Some(tp) = f.type_params {
+            head = self.ty(tp);
+        }
+        head = cat![head, self.fn_params(&f.params, hugged)];
+        if let Some(r) = f.ret {
+            head = cat![head, ": ", self.ty(r)];
+        }
+        head
+    }
+
+    fn fn_params(&mut self, p: &Params, hugged: bool) -> Doc {
+        let d = self.params(p);
+        if hugged { remove_lines(&d) } else { d }
     }
 
     fn data(&mut self, kw: &str, d: &DataDecl) -> Doc {
@@ -1194,21 +1241,21 @@ impl<'a> Printer<'a> {
         match &e.kind {
             ExprKind::Ident => self.src_doc(e.span),
             ExprKind::Lit => self.literal(e.span),
-            ExprKind::Template(t) => self.template(t.span),
+            ExprKind::Template(t) => self.template(t),
             ExprKind::TaggedTemplate(tag, t) => {
                 let tag = self.expr(tag);
-                cat![tag, self.template(t.span)]
+                cat![tag, self.template(t)]
             }
             ExprKind::Array(elems) => self.array(e.span, elems),
             ExprKind::Object(props) => self.object(e.span, props),
             ExprKind::Paren(inner) => self.paren(inner),
             ExprKind::Arrow(f) => self.arrow(f),
-            ExprKind::Function(f) => self.function(f),
-            ExprKind::Fn(f) => self.fn_def(f),
+            ExprKind::Function(f) => self.function(f, false),
+            ExprKind::Fn(f) => self.fn_def(f, false),
             ExprKind::Member { .. }
             | ExprKind::Index { .. }
             | ExprKind::Call { .. }
-            | ExprKind::Run(_) => self.chain(e),
+            | ExprKind::Run(_) => self.chain(e, false),
             ExprKind::New {
                 callee,
                 type_args,
@@ -1284,7 +1331,7 @@ impl<'a> Printer<'a> {
                 test, then, els, ..
             } => group(self.cond_chain(test, then, els)),
             ExprKind::Match(m) => self.match_node(m),
-            ExprKind::Try(t) => self.try_node(t),
+            ExprKind::Try(t) => self.try_node(t, true),
             ExprKind::Scope { body, .. } => cat!["scope ", self.block(body)],
             ExprKind::Each(f) => self.for_of(f, "each"),
             ExprKind::Par { args, parens, .. } => cat!["par", self.args(args, *parens)],
@@ -1321,15 +1368,93 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn template(&mut self, s: Span) -> Doc {
-        // Template literals are printed as written, with the code inside `${…}`.
-        self.mark_used(s);
-        self.src_doc(s)
+    /// A template literal. Its text stays as written; the expressions inside `${…}` are printed
+    /// as Oxfmt prints them. One written on one line stays on one line, unless it has a line
+    /// break it must have. One written over several lines is printed as any other code, and a
+    /// conditional, an operator, a member or `as` also breaks after `${` and before `}` when it
+    /// does not fit. Lines are indented from the enclosing code, or from the start of the
+    /// template's line when `${` is on a line of the template's own. An expression with a comment
+    /// is printed as written, because the comments of the file do not include it.
+    fn template(&mut self, t: &Template) -> Doc {
+        let mut parts = Vec::new();
+        let mut from = t.span.start;
+        for (open, e, close) in &t.exprs {
+            let text = self.text(Span::new(from, open.start));
+            parts.push(Doc::from(text));
+            if self.has_comment_inside(open.end, close.start) {
+                parts.push(self.src_doc(open.to(*close)));
+            } else {
+                let x = self.expr_ctx(e, BinCtx::NoIndent);
+                let one_line = !self.newline_between(open.end, close.start);
+                let d = if one_line {
+                    x
+                } else if matches!(
+                    e.kind,
+                    ExprKind::Cond { .. }
+                        | ExprKind::Binary { .. }
+                        | ExprKind::Member { .. }
+                        | ExprKind::Index { .. }
+                        | ExprKind::TypeOp { .. }
+                ) {
+                    group(cat![indent(cat![softline(), x]), softline()])
+                } else {
+                    x
+                };
+                let d = Doc::Interpolation(Box::new(d), one_line);
+                parts.push(cat!["${", self.align_to_line_of(text, d), "}"]);
+            }
+            from = close.end;
+        }
+        parts.push(Doc::from(self.text(Span::new(from, t.span.end))));
+        concat(parts)
     }
 
+    /// `d` indented from the start of its line of the template, `text`, by the indentation of
+    /// that line, as Prettier does, when `${` is on a line of the template's own: at its start,
+    /// or after indentation. Otherwise from the enclosing code.
+    fn align_to_line_of(&self, text: &str, d: Doc) -> Doc {
+        let Some(nl) = text.rfind('\n') else {
+            return d;
+        };
+        let line = &text[nl + 1..];
+        let tab = self.opts.tab_width.max(1);
+        let size = line
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .fold(0, |n, c| if c == '\t' { n + tab - n % tab } else { n + 1 });
+        if size == 0 && !line.is_empty() {
+            return d;
+        }
+        let mut d = align(size % tab, d);
+        for _ in 0..size / tab {
+            d = indent(d);
+        }
+        Doc::Root(Box::new(d))
+    }
+
+    /// Whether `src[from..to]`, code inside `${…}`, has a comment between its tokens.
+    fn has_comment_inside(&self, from: u32, to: u32) -> bool {
+        let Ok(toks) = tokenize(self.src, from as usize, to as usize) else {
+            return true;
+        };
+        let mut at = from;
+        toks.iter().any(|t| {
+            let gap = &self.src[at as usize..t.start as usize];
+            at = t.end;
+            !gap.trim().is_empty()
+        })
+    }
+
+    /// Parentheses as written. Around an object or an array literal, also with `satisfies T` or
+    /// `as T` after it, they hug the literal, `({` … `} satisfies T)`, as Oxfmt hugs `({`.
     fn paren(&mut self, inner: &Expr) -> Doc {
         let d = self.expr_ctx(inner, BinCtx::NoIndent);
-        match inner.kind {
+        match &inner.kind {
+            ExprKind::TypeOp { expr, .. }
+                if matches!(expr.kind, ExprKind::Object(_) | ExprKind::Array(_)) =>
+            {
+                cat!["(", d, ")"]
+            }
             ExprKind::Binary { .. }
             | ExprKind::Cond { .. }
             | ExprKind::Assign { .. }
@@ -1455,17 +1580,11 @@ impl<'a> Printer<'a> {
                 ..
             } => {
                 let k = self.prop_key(key);
-                let mut d = match accessor {
+                let d = match accessor {
                     Some(a) => cat![self.src_doc(*a), " ", k],
                     None => k,
                 };
-                if let Some(tp) = func.type_params {
-                    d = cat![d, self.ty(tp)];
-                }
-                d = cat![d, self.params(&func.params)];
-                if let Some(r) = func.ret {
-                    d = cat![d, ": ", self.ty(r)];
-                }
+                let d = cat![d, self.func_head(func, false)];
                 match &func.body {
                     Body::Block(b) => cat![d, " ", self.block(b)],
                     Body::Expr(e) => cat![d, " ", self.expr(e)],
@@ -1475,14 +1594,7 @@ impl<'a> Printer<'a> {
     }
 
     fn arrow(&mut self, f: &Func) -> Doc {
-        let mut head = NIL;
-        if let Some(tp) = f.type_params {
-            head = self.ty(tp);
-        }
-        head = cat![head, self.params(&f.params)];
-        if let Some(r) = f.ret {
-            head = cat![head, ": ", self.ty(r)];
-        }
+        let head = self.func_head(f, false);
         match &f.body {
             Body::Block(b) => cat![head, " => ", self.block(b)],
             Body::Expr(e) => group(cat![head, " =>", self.arrow_body(e)]),
@@ -1492,22 +1604,12 @@ impl<'a> Printer<'a> {
     /// A function argument printed to stay on the line of the call. Its parameters never break;
     /// when they do not fit, the call breaks all its arguments instead. An arrow whose body is an
     /// expression breaks after `=>`, with the closing parenthesis of a last argument on its own
-    /// line.
+    /// line. Everything but the layout comes from the printers of the plain expressions, so that
+    /// both print the same code.
     fn hugged(&mut self, e: &Expr, doc: Doc, last: bool) -> Doc {
-        let head = |p: &mut Self, f: &Func| {
-            let mut head = NIL;
-            if let Some(tp) = f.type_params {
-                head = p.ty(tp);
-            }
-            head = cat![head, remove_lines(&p.params(&f.params))];
-            if let Some(r) = f.ret {
-                head = cat![head, ": ", p.ty(r)];
-            }
-            head
-        };
         match &e.kind {
             ExprKind::Arrow(f) => {
-                let h = head(self, f);
+                let h = self.func_head(f, true);
                 match &f.body {
                     Body::Block(b) => cat![h, " => ", self.block(b)],
                     Body::Expr(x) if hugs(x) => cat![h, " => ", self.expr(x)],
@@ -1526,40 +1628,24 @@ impl<'a> Printer<'a> {
                     }
                 }
             }
-            ExprKind::Fn(f) => {
-                let name = match f.name {
-                    Some(n) => cat!["fn ", self.src_doc(n)],
-                    None => Doc::from("fn "),
-                };
-                let params = remove_lines(&self.params(&f.params));
-                let sig = self.signature(&f.sig);
-                cat![name, params, sig, " ", self.block(&f.body)]
-            }
-            ExprKind::Function(f) => {
-                let mut d = Doc::from("function");
-                if let Some(n) = f.name {
-                    d = cat![d, " ", self.src_doc(n)];
-                }
-                let h = head(self, f);
-                match &f.body {
-                    Body::Block(b) => cat![d, h, " ", self.block(b)],
-                    Body::Expr(x) => cat![d, h, " ", self.expr(x)],
-                }
-            }
+            ExprKind::Fn(f) => self.fn_def(f, true),
+            ExprKind::Function(f) => self.function(f, true),
+            _ if is_invoked_fn(e) => self.chain(e, true),
             _ => doc,
         }
     }
 
     /// The part after `=>` of an arrow function or a `match` arm.
     fn arrow_body(&mut self, e: &Expr) -> Doc {
-        // A template stays on the line of `=>` only when it spans lines itself.
-        let template_on_own_line = match &e.kind {
-            ExprKind::Template(t) | ExprKind::TaggedTemplate(_, t) => {
-                self.text(t.span).contains('\n')
+        // A template stays on the line of `=>` only when it spans lines itself, as printed.
+        if let ExprKind::Template(_) | ExprKind::TaggedTemplate(..) = e.kind {
+            let d = self.expr(e);
+            if has_newline(&d) {
+                return cat![" ", d];
             }
-            _ => false,
-        };
-        if hugs(e) || template_on_own_line {
+            return group(indent(cat![line(), d]));
+        }
+        if hugs(e) {
             return cat![" ", self.expr(e)];
         }
         let d = self.expr_ctx(e, BinCtx::NoIndent);
@@ -1743,11 +1829,16 @@ impl<'a> Printer<'a> {
     }
 
     /// A chain of member accesses, calls, index accesses and `!`, as Prettier prints them: on
-    /// one line when it fits, otherwise one `.call()` per line.
-    fn chain(&mut self, e: &Expr) -> Doc {
+    /// one line when it fits, otherwise one `.call()` per line. `hugged` prints a function at its
+    /// head as a hugged argument.
+    fn chain(&mut self, e: &Expr, hugged: bool) -> Doc {
         let mut segs: Vec<&Expr> = Vec::new();
         let head = flatten_chain(e, &mut segs);
-        let head_doc = self.expr(head);
+        let head_doc = if hugged {
+            self.hugged(head, NIL, false)
+        } else {
+            self.expr(head)
+        };
         let docs: Vec<Doc> = segs.iter().map(|s| self.segment(s)).collect();
         let calls: Vec<&Expr> = segs
             .iter()
@@ -1905,6 +1996,21 @@ impl<'a> Printer<'a> {
 
 pub(super) use super::tokens::TokCtx;
 
+/// Whether the document always prints a line break, also inside the text of a template.
+fn has_newline(d: &Doc) -> bool {
+    match d {
+        Doc::Text(s) => s.contains('\n'),
+        Doc::Concat(v) | Doc::Fill(v) => v.iter().any(has_newline),
+        Doc::Indent(x)
+        | Doc::Align(_, x)
+        | Doc::IndentIfBreak(x, _)
+        | Doc::Interpolation(x, _)
+        | Doc::Root(x) => has_newline(x),
+        Doc::Group(g) => g.broken || has_newline(&g.contents),
+        Doc::IfBreak(..) | Doc::Line(_) | Doc::LineSuffix(_) | Doc::BreakParent => will_break(d),
+    }
+}
+
 fn is_number(src: &str, e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Lit => src.as_bytes()[e.span.start as usize].is_ascii_digit(),
@@ -1944,7 +2050,7 @@ fn precedence(op: &str) -> u8 {
         "|" => 4,
         "^" => 5,
         "&" => 6,
-        "==" | "!=" => 7,
+        "===" | "!==" => 7,
         "<" | "<=" | ">" | ">=" | "in" | "instanceof" => 8,
         "<<" | ">>" | ">>>" => 9,
         "+" | "-" => 10,
@@ -2040,8 +2146,11 @@ fn should_group_last(args: &[Arg]) -> bool {
         return false;
     }
     if let Some(prev) = args.len().checked_sub(2).map(|i| &args[i]) {
-        let same =
-            std::mem::discriminant(&prev.expr.kind) == std::mem::discriminant(&last.expr.kind);
+        let same = if is_invoked_fn(&last.expr) {
+            is_invoked_fn(&prev.expr)
+        } else {
+            std::mem::discriminant(&prev.expr.kind) == std::mem::discriminant(&last.expr.kind)
+        };
         if same {
             return false;
         }
@@ -2068,11 +2177,33 @@ fn should_group_first(args: &[Arg]) -> bool {
         && is_simple_arg(&second.expr, 0)
 }
 
+/// `fn () { … }()`, maybe followed by more of a chain such as `.pipe(…)`: the language's way to
+/// get an effect from a block. Unlike Prettier, which does not hug a call, it is hugged as an `fn`
+/// is.
+fn is_invoked_fn(e: &Expr) -> bool {
+    if !matches!(
+        e.kind,
+        ExprKind::Call { .. } | ExprKind::Member { .. } | ExprKind::Index { .. } | ExprKind::Run(_)
+    ) {
+        return false;
+    }
+    let mut segs = Vec::new();
+    let head = flatten_chain(e, &mut segs);
+    matches!(head.kind, ExprKind::Fn(_))
+        && segs
+            .first()
+            .is_some_and(|s| matches!(s.kind, ExprKind::Call { .. }))
+}
+
 fn could_expand(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Object(p) => !p.is_empty(),
         ExprKind::Array(a) => !a.is_empty(),
         ExprKind::Fn(_) | ExprKind::Function(_) => true,
+        ExprKind::Call { .. }
+        | ExprKind::Member { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::Run(_) => is_invoked_fn(e),
         ExprKind::Arrow(f) => match &f.body {
             Body::Block(_) => true,
             Body::Expr(b) => {

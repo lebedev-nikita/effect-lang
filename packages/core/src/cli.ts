@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 import type { Diagnostic } from "@effect-lang/core";
 
-import { CompileError, core, packageRoot } from "./compile.ts";
+import { CompileError, compiler, packageRoot } from "./compile.ts";
 
 const USAGE = `Usage:
   effect-lang [--check] <file> [arguments...]        Run a .effect or TypeScript file. --check first type-checks
@@ -180,7 +180,7 @@ const emit = (args: ReadonlyArray<string>): number => {
       status = 1;
       continue;
     }
-    const out = core.compile(source, resolve(file), map);
+    const out = compiler().compile(source, resolve(file), map);
     if (files.length > 1) console.log(`// ${file}`);
     process.stdout.write(out.code);
     for (const s of out.spans ?? []) {
@@ -237,17 +237,21 @@ const fmt = async (args: ReadonlyArray<string>): Promise<number> => {
   return status;
 };
 
-/** Formats files, and reports each problem with a configuration file once. */
+/**
+ * Formats files, and reports each problem with a configuration file once. No code means that the
+ * file must stay as it is: it has a syntax error, or the formatter would have changed its code.
+ */
 class Formatter {
   private readonly reported = new Set<string>();
 
   format(source: string, file: string): { code?: string } {
-    const out = core.format(source, resolve(file));
+    const out = compiler().format(source, resolve(file));
     for (const problem of out.problems) {
       if (!this.reported.has(problem)) console.error(`effect-lang: ${problem}`);
       this.reported.add(problem);
     }
     report(out.diagnostics ?? []);
+    if (out.bug !== undefined) console.error(out.bug);
     return out.code === undefined ? {} : { code: out.code };
   }
 }

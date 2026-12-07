@@ -19,6 +19,21 @@ test("plain functions", () => {
 });
 
 // spec: typescript
+test("strict equality", () => {
+  expect(T.isNull(null)).toBe(true);
+  expect(T.isNull(undefined)).toBe(false);
+  expect(T.differs(1, "1")).toBe(true);
+  expect(T.differs("a", "a")).toBe(false);
+});
+
+// spec: typescript
+test("type arguments with object types, and comparisons", () => {
+  expect(T.context).toEqual({ root: "/", directory: "src" });
+  expect(T.between(1, 2, 0)).toBe(true);
+  expect(T.between(2, 1, 0)).toBe(false);
+});
+
+// spec: typescript
 test("conditional operator", async () => {
   expect(await run(T.describe(500))).toBe("500 is big and items");
   expect(await run(T.describe(50))).toBe("50 is medium and items");

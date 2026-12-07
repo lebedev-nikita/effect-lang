@@ -45,7 +45,8 @@ Fields are separated by newlines or commas. A field type is one of:
 
 Fields written on the line of `{` stay there when formatted, while they fit: `error NotFound { id: string }`.
 
-`name?: T` makes a field optional. Functions, `Map` and other library classes are not field types: the compiler
+`name?: T` makes a field optional. An object type such as `{ x: number }` is not a field type: declare a `struct`
+for the nested shape and use its name. Functions, `Map` and other library classes are not field types: the compiler
 reports `effect1005`. Describe such data with an `interface`, which has no schema.
 
 ## Constraints with `where`
@@ -65,7 +66,7 @@ struct Account {
 }
 
 type Email = string where Schema.isPattern(/^[^@\s]+@[^@\s]+$/)
-type Even = number where Schema.makeFilter((n: number) => n % 2 == 0 || "must be even")
+type Even = number where Schema.makeFilter((n: number) => n % 2 === 0 || "must be even")
 ```
 
 ## Values
@@ -89,6 +90,34 @@ fn roundTrip(json: unknown) {
 - An `error` value is thrown with `throw new Declined({ … })` and caught with `catch .Declined`.
 - Variants are created with a call: `Payment.Cash()`, or `.Cash()` where the type is known. Each variant is a plain
   object with a `_tag`.
+
+## `struct` or `Schema.Struct`
+
+A `struct` is a `Schema.Class`, so its values are instances, made with `new` or `decode`. `encode` of a plain object
+with the right fields, `User.encode({ id: "1", name: "Ann" })`, passes `tsc` and fails at run time with `SchemaError`.
+Declare a `struct` for data the program creates. For plain objects, such as database rows or a library's options,
+write a `Schema.Struct` in a `.ts` module and import it without `type`; then it is a field type too. One declared in
+the `.effect` file works as a schema but is not a field type (`effect1005`).
+
+```ts
+// row.ts
+import { Schema } from "effect";
+
+export const Row = Schema.Struct({ id: Schema.String, total: Schema.Number });
+export type Row = typeof Row.Type;
+```
+
+```effect
+import { Schema } from "effect"
+import { Row } from "./row.ts"
+
+struct Page { rows: Row[], next?: string }
+
+fn firstPage(json: unknown) {
+  const rows = Schema.decodeUnknownEffect(Schema.Array(Row))(json)!
+  return Page.encode(new Page({ rows }))!
+}
+```
 
 ## Getters
 

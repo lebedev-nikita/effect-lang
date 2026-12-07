@@ -84,15 +84,32 @@ export fn retriedUpTo(times: number, attempts: { count: number }) {
   return attempts.count
 }.pipe(Effect.retry({ times }))
 
+// `.pipe` keeps the parameters as written: optional, default, rest, destructured and generic.
+export fn labelled(id: string, suffix?: string) {
+  return id + (suffix ?? "")
+}.pipe(Effect.withSpan("labelled"))
+
+export fn repeated(text: string, times = 2, ...extra: string[]) {
+  return [text.repeat(times), ...extra].join(" ")
+}.pipe(Effect.annotateLogs("text", text))
+
+export fn joined({ first, last }: { first: string; last?: string }, [initial]: string[]) {
+  return `${first} ${last ?? initial ?? ""}`
+}.pipe(Effect.withSpan("joined"))
+
+export fn firstOr<A>(xs: readonly A[], fallback: A) {
+  return xs[0] ?? fallback
+}.pipe(Effect.withSpan("firstOr"))
+
 // Recursion, and a cycle of fns, with full signatures.
 export fn factorial(n: number): number throws never uses never {
   return n <= 1 ? 1 : n * factorial(n - 1)!
 }
 
 export fn isEven(n: number): boolean throws never uses never {
-  return n == 0 ? true : isOdd(n - 1)!
+  return n === 0 ? true : isOdd(n - 1)!
 }
 
 export fn isOdd(n: number): boolean throws never uses never {
-  return n == 0 ? false : isEven(n - 1)!
+  return n === 0 ? false : isEven(n - 1)!
 }

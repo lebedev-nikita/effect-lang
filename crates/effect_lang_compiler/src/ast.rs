@@ -417,8 +417,8 @@ pub enum CatchKind {
         tags: Vec<VariantRef>,
         bind: Option<Pattern>,
     },
-    /// `catch (e) { … }`.
-    All(Span),
+    /// `catch (e) { … }`, or `catch { … }` without a binding.
+    All(Option<Span>),
 }
 
 #[derive(Debug, Clone)]
@@ -488,7 +488,7 @@ pub enum FieldTy {
     Name(Span),
     Array(Box<FieldTy>, Span),
     Union(Vec<FieldTy>, Span),
-    /// A type the compiler rejected; it stands for `unknown`.
+    /// A type the compiler rejected and reported; it stands for `unknown`.
     Invalid(Span),
 }
 

@@ -19,7 +19,7 @@ export layer StockMemory(counts: Record<string, number>): Stock {
 
   fn reserve(sku) {
     const count = Ref.get(left)!.get(sku) ?? 0
-    if (count == 0) {
+    if (count === 0) {
       throw new OutOfStock({ sku })
     }
     Ref.update(left, (m) => new Map(m).set(sku, count - 1))!

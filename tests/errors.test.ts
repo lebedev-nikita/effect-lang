@@ -110,3 +110,34 @@ test("a try with tagged arms only leaves an exception a defect", async () => {
   expect(Exit.isFailure(thrown) && Cause.hasDies(thrown.cause)).toBe(true);
   expect(E.lookupFailsOnlyWithRefused).toBe(true);
 });
+
+// spec: throw, values
+test("a panic that ends a block or an fn body keeps the value's type", async () => {
+  expect(await run(E.findOrDie("1"))).toBe("user 1");
+  const missing = await exit(E.findOrDie("missing"));
+  expect(Exit.isFailure(missing) && Cause.hasDies(missing.cause)).toBe(true);
+  expect(await run(E.nameOrDie(1))).toBe("one");
+  const unnamed = await exit(E.nameOrDie(2));
+  expect(Exit.isFailure(unnamed) && Cause.hasDies(unnamed.cause)).toBe(true);
+  const scoped = await exit(E.scopeOrDie());
+  expect(Exit.isFailure(scoped) && Cause.hasDies(scoped.cause)).toBe(true);
+  expect(await run(E.positiveOrDie(2))).toBe(2);
+  const negative = await exit(E.positiveOrDie(-1));
+  expect(Exit.isFailure(negative) && Cause.hasDies(negative.cause)).toBe(true);
+});
+
+// spec: try, throw
+test("catch without a binding handles what catch (e) handles, and passes a panic on", async () => {
+  expect(await run(E.lookupOrDefault("1"))).toBe("user 1");
+  expect(await run(E.lookupOrDefault("missing"))).toBe("guest");
+  expect(await run(E.lookupOrDefault("banned"))).toBe("unavailable");
+  expect(await run(E.parseOrNull('{"a":1}'))).toEqual({ a: 1 });
+  expect(await run(E.parseOrNull("{"))).toBeNull();
+  const died = await exit(E.positiveOrNone(-1));
+  expect(Exit.isFailure(died) && Cause.hasDies(died.cause)).toBe(true);
+  expect(await run(E.positiveOrNone(2))).toBe(2);
+  expect(E.lengthOrZero("abc")).toBe(3);
+  expect(E.lengthOrZero("")).toBe(0);
+  expect(() => E.positiveOrMinus(-1)).toThrow("not positive");
+  expect(E.positiveOrMinus(5)).toBe(5);
+});

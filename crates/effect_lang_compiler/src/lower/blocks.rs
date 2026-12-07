@@ -408,7 +408,7 @@ impl<'a> Lowerer<'a> {
         self.check_block(BlockKind::Try, &t.body.stmts, &[]);
         for c in &t.catches {
             let bound = match &c.kind {
-                CatchKind::All(name) => vec![*name],
+                CatchKind::All(name) => name.iter().copied().collect(),
                 CatchKind::Tags { bind: Some(b), .. } => {
                     let mut spans = Vec::new();
                     b.bindings(&mut spans);
@@ -505,9 +505,11 @@ impl<'a> Lowerer<'a> {
                     } else {
                         " else {".to_string()
                     });
-                    handler.push_text(format!("\n{inner}  const "));
-                    handler.push_src(*name);
-                    handler.push_text(" = $e;");
+                    if let Some(name) = name {
+                        handler.push_text(format!("\n{inner}  const "));
+                        handler.push_src(*name);
+                        handler.push_text(" = $e;");
+                    }
                 }
             }
             handler.push_text(format!("\n{inner}  "));
@@ -538,13 +540,22 @@ impl<'a> Lowerer<'a> {
         for ct in &t.catches {
             match &ct.kind {
                 CatchKind::All(name) => {
-                    // A panic passes through: it is a defect, not an error to handle.
+                    // A panic passes through: it is a defect, not an error to handle. A catch
+                    // without a binding gets one to rethrow it.
                     self.used.rethrow = true;
-                    let n = self.t(*name).to_string();
                     c.push_text(" ");
                     c.push_src(ct.kw);
                     c.push_text(" (");
-                    c.push_src(*name);
+                    let n = match name {
+                        Some(name) => {
+                            c.push_src(*name);
+                            self.t(*name).to_string()
+                        }
+                        None => {
+                            c.push_text("$x");
+                            "$x".to_string()
+                        }
+                    };
                     c.push_text(format!(") {{ $rethrow({n}); "));
                     c.push(self.block(&ct.body, bt.clone()));
                     c.push_text(" }");

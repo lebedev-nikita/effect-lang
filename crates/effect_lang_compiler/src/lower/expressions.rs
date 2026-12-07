@@ -93,9 +93,7 @@ impl<'a> Lowerer<'a> {
                         .as_ref()
                         .is_none_or(|(a, _)| a.iter().all(|x| self.is_plain(&x.expr)))
             }
-            ExprKind::Binary { left, op, right } => {
-                !matches!(self.t(*op), "==" | "!=") && self.is_plain(left) && self.is_plain(right)
-            }
+            ExprKind::Binary { left, right, .. } => self.is_plain(left) && self.is_plain(right),
             ExprKind::Assign { left, right, .. } => self.is_plain(left) && self.is_plain(right),
             ExprKind::Cond {
                 test, then, els, ..
@@ -438,33 +436,44 @@ impl<'a> Lowerer<'a> {
                 c.push_text("], { concurrency: \"unbounded\" })");
                 c
             }
-            ExprKind::Panic { kw, args, parens } => {
-                let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
-                let codes = self.exprs_in_order(&exprs);
-                let inner = self.splice(
-                    Span::new(parens.start + 1, parens.end - 1),
-                    exprs.iter().map(|x| x.span).zip(codes).collect(),
-                );
-                let mut c = Code::new();
-                if self.in_gen() {
-                    let die = self.effect("die");
-                    c.push_atom(format!("(yield* {die}("), *kw);
-                    c.push(inner);
-                    c.push_text("))");
-                } else {
-                    self.used.panic = true;
-                    c.push_atom("$panic(", *kw);
-                    c.push(inner);
-                    c.push_text(")");
-                }
-                c
-            }
+            ExprKind::Panic { kw, args, parens } => self.panic(*kw, args, *parens, false),
         }
+    }
+
+    /// `panic(…)`: a defect in effectful code, a marked exception in a plain function. With
+    /// `ends`, the panic ends a path of a generator, which returns it so that TypeScript sees
+    /// that the path ends there.
+    pub(super) fn panic(&mut self, kw: Span, args: &[Arg], parens: Span, ends: bool) -> Code {
+        let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+        let codes = self.exprs_in_order(&exprs);
+        let inner = self.splice(
+            Span::new(parens.start + 1, parens.end - 1),
+            exprs.iter().map(|x| x.span).zip(codes).collect(),
+        );
+        let mut c = Code::new();
+        if self.in_gen() {
+            let die = self.effect("die");
+            if ends {
+                c.push_atom(format!("return yield* {die}("), kw);
+                c.push(inner);
+                c.push_text(")");
+            } else {
+                c.push_atom(format!("(yield* {die}("), kw);
+                c.push(inner);
+                c.push_text("))");
+            }
+        } else {
+            self.used.panic = true;
+            c.push_atom("$panic(", kw);
+            c.push(inner);
+            c.push_text(")");
+        }
+        c
     }
 
     pub(super) fn binary(&mut self, e: &Expr, left: &Expr, op: Span, right: &Expr) -> Code {
         let op_text = self.t(op);
-        if matches!(op_text, "==" | "!=")
+        if matches!(op_text, "===" | "!==")
             && (matches!(left.kind, ExprKind::Variant { .. })
                 || matches!(right.kind, ExprKind::Variant { .. }))
         {
@@ -474,19 +483,7 @@ impl<'a> Lowerer<'a> {
                 op,
             );
         }
-        let op_code = match op_text {
-            "==" => {
-                let mut c = Code::new();
-                c.push_atom("===", op);
-                c
-            }
-            "!=" => {
-                let mut c = Code::new();
-                c.push_atom("!==", op);
-                c
-            }
-            _ => Code::src(op),
-        };
+        let op_code = Code::src(op);
         if matches!(op_text, "&&" | "||" | "??") {
             let l = self.expr(left);
             self.pre.push(Vec::new());

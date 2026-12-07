@@ -146,6 +146,8 @@ pub struct Lowerer<'a> {
     /// Data declarations that are recursive, with the fields needed to write their types.
     cyclic: HashMap<String, CyclicDecl>,
     imports: HashMap<String, bool>,
+    /// The values that the module's own declarations bind, other than schema-backed types.
+    declared: HashSet<String>,
     /// The methods of each service that the file declares.
     services: HashMap<String, Vec<String>>,
     aliases_with_schema: HashSet<String>,
@@ -227,6 +229,7 @@ pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Di
         data: HashMap::new(),
         cyclic: HashMap::new(),
         imports: HashMap::new(),
+        declared: HashSet::new(),
         services: HashMap::new(),
         aliases_with_schema: HashSet::new(),
         current_data: None,

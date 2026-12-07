@@ -1,9 +1,10 @@
 // Lets Node, Deno and Bun import .effect files, as `node --import @effect-lang/core/register
-// app.effect` does. Each file is compiled in memory when it is loaded; nothing is written to disk.
+// app.effect` does. Each file is compiled when it is loaded, or taken from the disk cache in
+// node_modules/.cache/effect-lang (src/cache.ts).
 // A namespace import: Bun's `node:module` has neither function.
 import * as nodeModule from "node:module";
-import { fileURLToPath } from "node:url";
 
+import * as builtin from "./builtins.ts";
 import { load } from "./compile.ts";
 
 interface BunRuntime {
@@ -33,6 +34,7 @@ if (bun !== undefined) {
   // Node takes TypeScript from a hook and strips its types as for a .ts file. Deno takes only
   // JavaScript, and maps stack traces without being asked.
   const deno = process.versions["deno"] !== undefined;
+  const { fileURLToPath } = builtin.url();
   if (!deno) process.setSourceMapsEnabled(true);
   nodeModule.registerHooks({
     load(url, context, nextLoad) {

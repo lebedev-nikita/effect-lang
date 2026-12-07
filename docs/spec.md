@@ -33,7 +33,8 @@ writes it, which is readable but not always well indented.
 
 1. **TypeScript unless listed.** Valid TypeScript that this document does not mention compiles to itself, copied with a
    source mapping. The constructs that TypeScript has and the language removes are listed in
-   [Removed TypeScript](#removed-typescript).
+   [Removed TypeScript](#removed-typescript), and each of them is rejected rather than given another meaning. The one
+   exception is postfix `!`, which runs an effect; `tsc` rejects it on a value that is not an effect.
 2. **Effects are explicit.** Only `!` runs an effect, and only the body of an `fn` or a `layer` runs effects. Nothing else
    yields.
 3. **A block that runs on its own gives a value.** `try`, `catch`, `scope`, `defer`, `release`, `for … par` and `each … par`
@@ -82,7 +83,7 @@ fn greeting(id: string) {
   const user = try { Users.find(id)! } catch .NotFound {
     return "hello, stranger"
   }
-  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 }
 ```
 
@@ -151,7 +152,7 @@ Helpers are defined in the generated module only when it uses them.
 | `$ret` | `<A>(a: NoInfer<A>) => A` | a result type in a partial signature |
 | `$is` | a type guard over several tags | `is .A \| .B` |
 | `$none`, `$some` | a marker and a filter | `continue` in `each … par` |
-| `$panicKey`, `$panic`, `$isPanic`, `$rethrow`, `$unpanic` | a marked exception and the code that passes it on | `panic` in a plain function; `catch (e)`; `await`; `try call()` |
+| `$panicKey`, `$panic`, `$isPanic`, `$rethrow`, `$unpanic` | a marked exception and the code that passes it on | `panic` in a plain function; `catch (e)` and `catch { … }`; `await`; `try call()` |
 | `$Enum_X`, `$Type_X` | schema constants | `enum`, schema-backed `type` |
 | `$Encoded_X` | the encoded type of a recursive declaration | a field type in a cycle |
 
@@ -162,7 +163,7 @@ exception), `$s1` (a scope) and `$signal`.
 
 The following are compile errors, each with a message that names the replacement:
 
-- `===` and `!==`;
+- `==` and `!=`, TypeScript's loose equality; `===` and `!==` are the equality operators;
 - `x!` as a non-null assertion, and `x as T` and `<T>x` as type assertions (`as const` and `satisfies` stay);
 - `switch`, `var`, `for (k in o)`, labels, `class`, generators, `async` functions;
 - `namespace`, `declare`, decorators and overload signatures;
@@ -170,11 +171,11 @@ The following are compile errors, each with a message that names the replacement
 - an expression statement whose only effect is its value, such as `x * 2`.
 
 ```ts effect
-export const same = (a: number, b: number) => a === b
+export const missing = (x: string | null | undefined) => x == null
 ```
 
 ```text diagnostics
-1:49: effect1004: '===' is not part of the language; '==' is already strict
+1:60: effect1004: '==' is not part of the language; use '==='
 ```
 
 ```ts effect body
@@ -183,16 +184,6 @@ if (ready) return
 
 ```text diagnostics
 1:12: effect1004: The body of 'if' needs braces
-```
-
-**Compiles to.** `==` becomes `===` and `!=` becomes `!==`.
-
-```ts effect
-export const same = (a: number, b: number) => a == b && a != 0
-```
-
-```ts output
-export const same = (a: number, b: number) => a === b && a !== 0
 ```
 
 Newline rules, reserved names and the other lexical rules are syntax only; [the reference](language.md#lexical-rules)
@@ -230,11 +221,29 @@ const twice = $Effect.fnUntraced(function*(x: number) { return x * 2 })
 const first = $Effect.fn("first")(function*<A>(xs: readonly A[]) { return xs[0] })
 const retried = $Effect.fn("retried")(function*(url: string) {
   …
-}, ($effect, url) => $effect.pipe(Effect.retry({ times: 2 })))
+}, ($effect, ...[url]) => $effect.pipe(Effect.retry({ times: 2 })))
 ```
+
+The function after the body takes the parameters as one rest parameter, so that `Effect.fn` keeps optional
+parameters, defaults and rest parameters as they are written.
 
 **Rules.** A generic `fn` writes all of its signature or none of it. A named `fn` directly in a `layer` body is a method
 of the service.
+
+The name of an `fn` is the name of its tracing span; a method of a layer runs in a span named `Service.method`. A
+named `fn` is an expression too, wherever an expression stands: `export const program = fn main() { … }()` becomes
+`export const program = $Effect.fn("main")(function*() { … })()`. A statement that starts with `fn name` is a
+declaration, so a call right after its body is an error:
+
+```ts effect
+fn main() {
+  return Config.load()!
+}().pipe(Effect.runFork)
+```
+
+```text diagnostics
+3:3: effect1001: Expected an expression but found ')'
+```
 
 ## Signatures
 
@@ -284,6 +293,19 @@ fn greet(id: string) {
 ```ts output
   const user = yield* $run(Users.find(id))
   return `hello, ${(yield* $run(Users.find(id))).name}`
+```
+
+The `yield*` stays in its operand, so on the right of `&&`, `||` and `??` and in a branch of `? :`, the effect runs
+only when the operator evaluates it:
+
+```ts effect body
+const name = cached ?? Users.find(id)!.name
+verbose && Log.info(name)!
+```
+
+```ts output
+const name = cached ?? (yield* $run(Users.find(id))).name
+verbose && (yield* $run(Log.info(name)))
 ```
 
 **Rules.**
@@ -356,11 +378,11 @@ const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 | | In effectful code | In a plain function |
 |---|---|---|
 | `throw e` | `return yield* $Effect.fail(e)` | `throw e` |
-| `panic(x)` | `(yield* $Effect.die(x))` | `$panic(x)`: throws `x` if it is an `Error`, else an `Error` with `x` as its message and `cause`, marked with `Symbol.for("effect-lang/panic")` |
+| `panic(x)` | `(yield* $Effect.die(x))`; at the end of a block used as a value or of an `fn` body, `return yield* $Effect.die(x)` | `$panic(x)`: throws `x` if it is an extensible `Error`, else a new `Error` with `String(x)` as its message and `x` as its `cause`; either one marked with the property `Symbol.for("effect-lang/panic")`, `true` and not enumerable |
 
 ```ts effect
 fn find(id: string) {
-  if (id == "") { throw new NotFound({ id }) }
+  if (id === "") { throw new NotFound({ id }) }
   return lookup(id) ?? panic("lookup returned nothing")
 }
 function positive(n: number) {
@@ -377,13 +399,42 @@ function positive(n: number) {
   if (n <= 0) { $panic(`not positive: ${n}`) }
 ```
 
+A `panic` that ends a block returns from its generator, so that the block's value keeps its type: here `user` is a
+`User`, not `User | undefined`.
+
+```ts effect
+fn load(id: string) {
+  const user = try { Users.find(id)! } catch (e) { panic(e) }
+  return user.name
+}
+```
+
+```ts output
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    {
+      const e = $e;
+      return yield* $Effect.die(e)
+    }
+  }))))
+```
+
 **Guarantees.**
 
 - `throw` puts the error in the function's type.
-- `panic` is a defect everywhere. No `catch` handles it, and `catch (e)` and a plain `catch` rethrow the marked
-  exception.
 - A `throw` in a plain function is a JavaScript exception, which an enclosing `catch (e)` catches as an
   `UnknownError`.
+- `panic` is a defect wherever the language handles exceptions: `catch (e)`, `catch { … }` and a `catch` in a plain
+  function rethrow the marked exception, and `try call()` and `await` turn it back into a defect.
+- Code outside the language sees an ordinary thrown `Error` and can catch it, and tells a panic by
+  `Symbol.for("effect-lang/panic") in e`. So a `.effect` file calls a function that may throw with `try call()` and a
+  promise with `await`, not with `Effect.try` and `Effect.tryPromise`:
+
+| Where the exception of a panic arrives | Result |
+|---|---|
+| `catch (e)`, `catch { … }`, `try call()`, `await`, a `catch` in a plain function of a `.effect` file | a defect |
+| `Effect.sync`, `Effect.promise` and other APIs for which an exception is a defect | a defect |
+| `Effect.try`, `Effect.tryPromise` | a typed error: an `UnknownError`, or what their `catch` returns |
+| `try`/`catch` in TypeScript, `promise.catch` | a caught `Error` |
 
 ## `try` and `catch`
 
@@ -395,6 +446,7 @@ try { … }
   catch ({ after }: .Timeout) { … }        // destructured fields
   catch (e: .Offline | .Overloaded) { … }  // several tags, one binding of their union
   catch (e) { … }                          // every other error; must come last
+  catch { … }                              // the same without a binding
 ```
 
 **Compiles to.** The `try` block and the `catch` arms become two generators. The arms test the tag of the error in
@@ -459,6 +511,22 @@ fn parse(text: string) {
     }
 ```
 
+`catch { … }` is `catch (e)` without the binding: it handles every error and exception the same way.
+
+```ts effect
+fn parse(text: string) {
+  return try { JSON.parse(text) } catch { null }
+}
+```
+
+```ts output
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    {
+      return null
+    }
+  })))
+```
+
 How the generators complete depends on how the `try` is used; see [Blocks](#blocks).
 
 **Rules.**
@@ -466,7 +534,19 @@ How the generators complete depends on how the `try` is used; see [Blocks](#bloc
 - A `try` needs a `catch`, and `finally` is not available in effectful code.
 - `catch e` and `catch .A(e)`, the old forms, are errors that show the new form.
 - `catch (e: NotFound)` without the dot is an error, as is `catch ({ x })` without tags.
-- In a plain function, `try`, `catch (e)` and `finally` are JavaScript's, and `catch (e)` rethrows a panic.
+- `catch (e)` and `catch { … }` come last.
+- In a plain function, `try`, `catch (e)`, `catch { … }` and `finally` are JavaScript's, and the `catch` rethrows a
+  panic. Without a binding, it gets one to do that:
+
+```ts effect
+const parse = (text: string) => {
+  try { return JSON.parse(text) } catch { return null }
+}
+```
+
+```ts output
+  try { return JSON.parse(text) } catch ($x) { $rethrow($x); { return null } }
+```
 
 ```ts effect body
 try { Mail.send(user)! }
@@ -474,6 +554,14 @@ try { Mail.send(user)! }
 
 ```text diagnostics
 1:1: effect1001: 'try' needs at least one 'catch'
+```
+
+```ts effect body
+const text = try { await fetchText(url) } catch ({ cause }) { throw new FetchFailed({ cause }) }
+```
+
+```text diagnostics
+1:50: effect1001: A catch without tags binds a name, as in catch (e); fields are destructured after tags: catch ({ id }: .NotFound), or catch ({ cause }: .UnknownError) for the exception that UnknownError wraps
 ```
 
 **Guarantees.**
@@ -528,7 +616,7 @@ failed += try { Mail.send(id)!; 0 } catch .Timeout { 1 }
 const stats = { sent: 0 }
 for (const id of ids) par 4 { Mail.send(id)!; stats.sent += 1 }
 for (let attempt = 1; ; attempt++) {
-  try { return Api.fetch(url)! } catch .Timeout { if (attempt == 3) { throw new GaveUp({}) } }
+  try { return Api.fetch(url)! } catch .Timeout { if (attempt === 3) { throw new GaveUp({}) } }
 }
 ```
 
@@ -557,7 +645,7 @@ $v }`, and the enclosing code dispatches on `$k`:
 ```ts effect
 fn load(id: string) {
   const user = try {
-    if (id == "root") { return "admin" }
+    if (id === "root") { return "admin" }
     Users.find(id)!
   } catch .NotFound {
     guest
@@ -749,7 +837,7 @@ for (const path of paths) {
 fn names(ids: string[]) {
   const sequential = each (const id of ids) { Users.find(id)!.name }
   const parallel = each (const id of ids) par 8 {
-    if (id == "") { continue }
+    if (id === "") { continue }
     Users.find(id)!.name
   }
   for (const id of ids) par Infinity { Users.touch(id)! }
@@ -837,7 +925,7 @@ const isOther = (p?: Payment) => !$is(p?.method, ["Card", "Transfer"])
 - A pattern that an earlier arm already matches is an error.
 - Only the last of several patterns binds.
 - `is` takes no binding.
-- `==` next to a short variant is an error.
+- `===` or `!==` next to a short variant is an error.
 
 **Guarantees.**
 
@@ -936,10 +1024,12 @@ class Declined extends $Schema.TaggedError<Declined>()("Declined", { reason: Rea
 
 ```ts effect
 struct Shape { corners: Map<string, number> }
+struct Holder { pos: { x: number, y: number } }
 ```
 
 ```text diagnostics
 1:25: effect1005: Generic types are not supported in fields
+2:22: effect1005: An object type cannot be a field type; declare a struct for the nested shape and use its name
 ```
 
 **Guarantees.**
@@ -967,7 +1057,7 @@ layer UsersMemory(seed: User[]): Users {
   const all = new Map(seed.map((u) => [u.id, u]))
   fn find(id) {
     const user = all.get(id)
-    if (user == undefined) { throw new NotFound({ id }) }
+    if (user === undefined) { throw new NotFound({ id }) }
     return user
   }
 }
@@ -998,8 +1088,26 @@ file has the same keys in `tsc`, in a bundle and under `effect-lang`.
 
 - A layer body cannot `return`.
 - A method cannot share a name with a layer parameter or a variable of the body.
+- A method cannot share a name with an import or a declaration of the module when the layer body refers to that name,
+  because there the name is the method. A name the body does not mention is allowed.
 - For a service of the same file, a named `fn` that the service does not declare is an error.
-- A service method cannot be named `use`.
+- A service method cannot have the name of a member of the generated class: `use`, `useSync`, `of`, `context`, `key`,
+  `make`, `name`, `length`, `prototype`, `caller`, `arguments`, `apply`, `call`, `bind`, `toString`, `pipe`, `Service`
+  or `Identifier`.
+
+```ts effect
+import { lstat } from "node:fs/promises"
+
+layer FileMetaLive: FileMeta {
+  fn lstat(path) {
+    return await lstat(path)
+  }
+}
+```
+
+```text diagnostics
+4:6: effect1002: The method 'lstat' has the name of an import, so 'lstat' in the layer body is the method; rename one of them
+```
 
 **Guarantees.**
 

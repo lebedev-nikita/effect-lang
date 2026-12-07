@@ -60,6 +60,17 @@ impl<'a> Lowerer<'a> {
         c
     }
 
+    /// What the module binds to `name` outside its layers: an import or a declaration.
+    fn module_value(&self, name: &str) -> Option<&'static str> {
+        if self.imports.contains_key(name) {
+            Some("an import")
+        } else if self.declared.contains(name) || self.aliases_with_schema.contains(name) {
+            Some("a declaration of the module")
+        } else {
+            None
+        }
+    }
+
     pub(super) fn layer(&mut self, d: &LayerDecl, export: bool) -> Code {
         let ex = Self::export_kw(export);
         let service = self.t(d.service).to_string();
@@ -88,17 +99,29 @@ impl<'a> Lowerer<'a> {
             }
         }
         names.extend(spans.drain(..).map(|s| (s, "a variable of the layer body")));
+        // It also hides an import or a declaration of the module from the layer body, which matters
+        // where the body refers to the name: a method `lstat` that calls the imported `lstat`
+        // would call itself.
+        let mut used = Vec::new();
+        references(&d.body.stmts, &mut used);
         for s in &d.body.stmts {
-            if let StmtKind::Fn(f) = &s.kind
-                && let Some(n) = f.name
-                && let Some((_, what)) = names.iter().find(|(s, _)| self.t(*s) == self.t(n))
+            let StmtKind::Fn(FnDef { name: Some(n), .. }) = &s.kind else {
+                continue;
+            };
+            let name = self.t(*n);
+            let msg = if let Some((_, what)) = names.iter().find(|(s, _)| self.t(*s) == name) {
+                format!("The method '{name}' has the name of {what}; rename one of them")
+            } else if used.iter().any(|u| self.t(*u) == name)
+                && let Some(what) = self.module_value(name)
             {
-                let msg = format!(
-                    "The method '{}' has the name of {what}; rename one of them",
-                    self.t(n)
-                );
-                self.err(MISPLACED, msg, n);
-            }
+                format!(
+                    "The method '{name}' has the name of {what}, so '{name}' in the layer body \
+                     is the method; rename one of them"
+                )
+            } else {
+                continue;
+            };
+            self.err(MISPLACED, msg, *n);
         }
         // A named `fn` in a layer body is a method of the service. For a service of this file,
         // one that the service does not declare is most likely meant as a helper. For an imported

@@ -16,8 +16,8 @@ candidate for now, so it installs as `typescript@rc`.
 
 ## The effect-lang command
 
-`effect-lang` runs `.effect` programs the way `tsx` runs TypeScript: each `.effect` file is compiled in memory when it
-loads.
+`effect-lang` runs `.effect` programs the way `tsx` runs TypeScript: each `.effect` file is compiled when it loads, and
+the output is kept in `node_modules/.cache/effect-lang` for the next run; `EFFECT_LANG_DISABLE_CACHE=1` turns that off.
 
 ```sh
 effect-lang app.effect [arguments]               # run, without type checking
@@ -70,7 +70,9 @@ const formatted = format(source, "/abs/path/src/users.effect").code;
 
 - `compile(source, path, spans?)` gives the generated TypeScript, a source map, and the diagnostics, each with the
   line, the column and the printed form `file:line:column: effectN: message`.
-- `format(source, path)` formats with the options of the nearest Prettier or Oxfmt configuration.
+- `format(source, path)` formats with the options of the nearest Prettier or Oxfmt configuration. It gives no
+  `code` for a file with syntax errors, and none, with a message in `bug`, when the result would have changed the
+  program and not only its layout, which is a bug in the formatter.
 - `handle` and `handleFormat` answer the messages of TypeScript's content mapper protocol and of the formatting
   language server.
 

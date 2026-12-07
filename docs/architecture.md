@@ -85,10 +85,10 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 
 ## Running programs
 
-The `effect-lang` command compiles each `.effect` file in memory when a runtime loads it, and hands the runtime the generated
-TypeScript with an inline source map, as if the file were a `.ts` file. Type checking stays with `tsc`: a content mapper
-gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.ts` installs the loader, for
-`effect-lang` and for `node --import @effect-lang/core/register`.
+The `effect-lang` command compiles each `.effect` file when a runtime loads it, or takes the output from a disk cache,
+and hands the runtime the generated TypeScript with an inline source map, as if the file were a `.ts` file. Type
+checking stays with `tsc`: a content mapper gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`.
+`src/register.ts` installs the loader, for `effect-lang` and for `node --import @effect-lang/core/register`.
 
 - **Node 22.18 or later.** A `module.registerHooks` load hook returns the code as `module-typescript`, and Node strips
   its types as it does for a `.ts` file. The hook turns source maps on, so stack traces show `.effect` lines.
@@ -103,6 +103,20 @@ gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.
   package changes.
 - **Service keys** come from `project::key_base` in the compiler, so every host gives a file the same keys: the
   `name` of the nearest `package.json`, then the file's path from it, as in `@acme/users/src/users/Users`.
+- **The disk cache** (`src/cache.ts`) keeps the compiler's output in `node_modules/.cache/effect-lang` of the nearest
+  directory above the file that has a `node_modules`: a JSON file for each source file, with its key, the code and
+  the source map. The key is everything `compile` reads, which is the source, the path, and the path and text of the
+  nearest `package.json`, and the compiler: its version and the size, times and inode of its WebAssembly. A build or
+  an install changes those, and one `stat` gives them, where reading and hashing the 860 KB file with `node:crypto`
+  costs Bun about 3 ms. An entry that does not match the key or cannot be parsed is a miss. A write goes to a
+  temporary file that is then renamed, so processes that start together never read half an entry. A file's entry is
+  replaced when its key changes, so the directory grows only with the number of files loaded; entries of deleted or
+  moved files stay until the directory is removed. Without a `node_modules`, or with one it cannot write, the loader
+  compiles every time. `EFFECT_LANG_DISABLE_CACHE=1` turns the cache off.
+- **The compiler loads on the first miss.** Instantiating the WebAssembly takes longer than reading every entry, so a
+  process whose `.effect` files are all cached, or that loads none, never does it. For the same reason the loader
+  takes `node:fs`, `node:path` and `node:url` with `process.getBuiltinModule` when it first needs them: Bun spends
+  1.5 ms building them, and a preload in `bunfig.toml` runs in every Bun process of a project.
 
 ## Compiler
 
@@ -134,14 +148,33 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   `{` stay on one line while they fit; written with a line break after `{`, they stay one per line. A field with a
   `where` list before another field always breaks the declaration, because the commas would run together.
 - **Parentheses are kept as written.** The printer adds them only where Prettier does, around a broken `return` value
-  and around a conditional body of an arrow function.
+  and around a conditional body of an arrow function. Around an object or an array literal, also with `satisfies T`
+  or `as T` after it, they hug the literal: `({` … `} satisfies Row)`.
+- **The language's own forms get layouts of their own.** `fn () { … }()`, the way to get an effect from a block, stays
+  on the line of the call as the only or the last argument, as a function does; Prettier does not hug a call. A `try`
+  used as a value, `try { load()! } catch (e) { 0 }`, stays on one line when each block holds one expression, it has
+  no `finally` and no comment, it fits, and, as with an object, the author wrote no line break after `try {`;
+  otherwise every block breaks.
+- **A template literal keeps its text, and the code inside `${…}` follows Oxfmt.** Written on one line, it stays on
+  one line however long; written over several lines, it breaks as other code does, and a conditional, an operator, a
+  member or `as` also breaks after `${`. Its lines are indented from the enclosing code, or from the start of the
+  template's line when `${` starts that line or follows its indentation. An expression with a comment, which the
+  scanner's list of comments does not include, is printed as written.
 - **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement
   with a comment anywhere else is printed as written, with its lines re-indented.
+- **`format()` checks its own result** (`format/verify.rs`) and returns an error instead of text that would change
+  the program. The result must parse; its tokens and comments must be those of the source, up to quotes, separators,
+  a leading `|` of a union and the parentheses the printer adds; and its syntax tree, without spans and parentheses,
+  must be the source's, which catches a line break that the newline rules read differently. The command leaves
+  the file as it is and exits with 1, and the editors apply no edit; each shows where the result differs and asks
+  for a bug report. On a project of 47 files and 10,000 lines the check adds a fifth to the time of formatting,
+  natively and in `effect-lang fmt --check`.
 - **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). `options_for_file` looks
   for the files in `CONFIG_FILES` from the file's directory upwards, through a reader that the CLI and the
   WebAssembly hosts supply. JSON, JSONC and JSON5 files are read in full; JavaScript and
-  TypeScript configurations, including the `fmt` block of `vite.config.ts`, only where their values are literals; YAML
-  and TOML files only at the top level, without `overrides`.
+  TypeScript configurations, including the `fmt` block of `vite.config.ts`, only where their values are literals, with
+  a warning for each entry of the options that is not, such as `...shared`; YAML and TOML files only at the top
+  level, without `overrides`.
 
 ### Rules the lowering follows
 
@@ -218,6 +251,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/core` because Intent finds
   skills in dependencies of dependencies, and every adapter depends on that package.
 - **Library output.** `just example` builds `examples/library` and imports it as a consumer would.
+- **Loader cache.** `tests/cache.test.ts` runs programs under Node and Bun in projects with a copy of
+  `@effect-lang/core`, whose compiler it replaces with one that throws when it is loaded: a run that hits the cache
+  succeeds, and one that misses fails.
 - **CLI.** `tests/cli.test.ts` runs `effect-lang` on the programs in `tests/cli` under Node, and under Bun and Deno
   when they are installed. CI installs Bun.
 
