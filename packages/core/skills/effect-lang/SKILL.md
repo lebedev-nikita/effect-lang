@@ -235,6 +235,9 @@ fn lookup(id: string) {
 - `catch (e)` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
   `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
+- The blocks of `try` and `catch`, like those of `scope`, `defer`, `release` and `par`, cannot assign a variable
+  declared outside them. Give the `try` a value and assign that, `count += try { send()!; 0 } catch .Timeout { 1 }`;
+  a variable declared inside the block, a property (`stats.failed += 1`) and a function inside the block are fine.
 
 ## `match`, variants and `is`
 
@@ -361,6 +364,9 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
 - **An effect inside a plain callback.** `items.map((x) => load(x)!)` is a compile error; write
   `each (const x of items) { load(x)! }`.
 - **A value block ending with `if`.** End it with `cond ? a : b`, or with a `match`.
+- **An outer variable assigned in a `try`, `catch`, `scope`, `defer`, `release` or `par` body** is a compile error.
+  Give the block a value and assign it outside (`user = try { … } catch … { … }`); keep a value that a `defer` or
+  concurrent bodies change in a `Ref`, or in an object's property.
 - **`.Cash` as a value**, or `?.Cash()` without a space. Variants are created with a call, and `?` needs a space before
   a variant.
 - **A statement that continues on a line starting with `(` or `[`.** Such a line is a new statement; keep the bracket
