@@ -2981,10 +2981,11 @@ impl<'a> Lowerer<'a> {
         c.push_src(d.service);
         c.push_text(format!(", {gen_c}(function*() {{"));
         c.push(body);
-        c.push_text(format!(
-            "{nl}  return {service}.of({{ {} }}){nl}}}))",
-            methods.join(", ")
-        ));
+        // A missing method is reported at the closing brace of the layer.
+        let close = Span::new(d.body.span.end - 1, d.body.span.end);
+        c.push_text(format!("{nl}  return "));
+        c.push_atom(format!("{service}.of({{ {} }})", methods.join(", ")), close);
+        c.push_text(format!("{nl}}}))"));
         c
     }
 }

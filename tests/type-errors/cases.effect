@@ -59,3 +59,14 @@ fn unknownName() {
 }
 
 const badField = new NotFound({ id: 1 })
+
+service Counter {
+  fn count(): number
+  fn reset()
+}
+
+layer CounterPartial: Counter {
+  fn count() {
+    return 1
+  }
+}
