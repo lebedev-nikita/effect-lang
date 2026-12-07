@@ -666,6 +666,16 @@ impl<'a> Parser<'a> {
                 let start = self.bump();
                 Ok(FieldTy::Lit(start.to(self.bump())))
             }
+            TokenKind::Punct if text == "{" => {
+                let group = self.skip_group("{", "}")?;
+                Err(Diagnostic::new(
+                    SCHEMA,
+                    "An object type cannot be a field type; declare a struct for the nested shape and \
+                     use its name",
+                    group.start,
+                    group.end,
+                ))
+            }
             TokenKind::Punct if text == "(" => {
                 let open = self.bump();
                 let function = || {
@@ -769,7 +779,8 @@ impl<'a> Parser<'a> {
                 let optional = p.eat("?").is_some();
                 p.expect(":")?;
                 let ty_start = p.tok().start;
-                // A field type without a schema is reported, and the next fields are still read.
+                // A field type without a schema is reported, and the next fields are still read. This
+                // is the only place that makes `FieldTy::Invalid`, so each one has a diagnostic.
                 let ty = match p.field_ty() {
                     Ok(t) => t,
                     Err(d) if d.code == SCHEMA => {

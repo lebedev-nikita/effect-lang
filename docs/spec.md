@@ -958,10 +958,12 @@ class Declined extends $Schema.TaggedError<Declined>()("Declined", { reason: Rea
 
 ```ts effect
 struct Shape { corners: Map<string, number> }
+struct Holder { pos: { x: number, y: number } }
 ```
 
 ```text diagnostics
 1:25: effect1005: Generic types are not supported in fields
+2:22: effect1005: An object type cannot be a field type; declare a struct for the nested shape and use its name
 ```
 
 **Guarantees.**

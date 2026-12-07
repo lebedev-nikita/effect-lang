@@ -204,6 +204,41 @@ fn schemas() {
     check("interface I {}\nstruct S { x: I }", SCHEMA, "I }");
 }
 
+// spec: data
+#[test]
+fn object_types_in_fields() {
+    // Every field type that has no schema is reported; none becomes Schema.Unknown silently.
+    let object = |src: &str, at: &str| {
+        let out = compile(src, &Options::default());
+        let found = out.diagnostics.iter().any(|d| {
+            d.code == SCHEMA
+                && src[d.start as usize..].starts_with(at)
+                && d.message.contains("declare a struct")
+        });
+        assert!(found, "{src}: {:#?}", out.diagnostics);
+    };
+    object("struct Holder { pos: { x: number, y: number } }", "{ x");
+    object(
+        "struct Holder { pos: { x: number; y: number } | null }",
+        "{ x",
+    );
+    object(
+        "struct Holder {\n  pos: {\n    x: number\n  }\n  name: string\n}",
+        "{\n",
+    );
+    object("error Failed { at: { line: number } }", "{ line");
+    object("enum Shape {\n  Point { at: { x: number } }\n}", "{ x");
+    object("struct Holder { all: Array<{ x: number }> }", "{ x");
+    // The fields after it are still read, and a declared struct is the way to write the shape.
+    let out = compile(
+        "struct Holder {\n  pos: { x: number }\n  name: string\n}",
+        &Options::default(),
+    );
+    assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
+    assert!(out.code.contains("name: $Schema.String"), "{}", out.code);
+    valid("struct Point { x: number, y: number }\nstruct Holder { pos: Point }");
+}
+
 #[test]
 fn valid_code_has_no_diagnostics() {
     valid(

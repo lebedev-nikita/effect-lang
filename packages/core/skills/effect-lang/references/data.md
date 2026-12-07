@@ -45,7 +45,8 @@ Fields are separated by newlines or commas. A field type is one of:
 
 Fields written on the line of `{` stay there when formatted, while they fit: `error NotFound { id: string }`.
 
-`name?: T` makes a field optional. Functions, `Map` and other library classes are not field types: the compiler
+`name?: T` makes a field optional. An object type such as `{ x: number }` is not a field type: declare a `struct`
+for the nested shape and use its name. Functions, `Map` and other library classes are not field types: the compiler
 reports `effect1005`. Describe such data with an `interface`, which has no schema.
 
 ## Constraints with `where`
