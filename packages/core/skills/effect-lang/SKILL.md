@@ -65,6 +65,9 @@ export const run = (id: string) => greeting(id).pipe(Effect.provide(UsersMemory)
 TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`: the handled error is gone and the
 service is collected as a dependency.
 
+If you know how to write something in Effect and look for the language's form, or translate Effect TypeScript into
+`.effect` files, read [Effect idioms](references/idioms.md).
+
 ## Effectful code
 
 `fn` declares a function that returns an `Effect`. The bodies of `fn` and `layer` are **effectful code**: there, postfix
@@ -162,7 +165,7 @@ works on every declaration: `export fn`, `export struct`, `export layer` and so 
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `===`, `!==`                                           | `==`, `!=`, with the same strict meaning. They compare references; compare data with `Equal.equals`.                                                                                                                                                             |
 | `x!` (non-null)                                        | `!` runs an effect. Use `??` or `?.`.                                                                                                                                                                                                                            |
-| `x as T`, `<T>x`                                       | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays.                                                                                                                                                                       |
+| `x as T`, `<T>x`                                       | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. For typed keys, `Record.keys(o)` and `Record.map(o, f)` from Effect replace `Object.keys(o) as K[]`.                                                                  |
 | `async`, generators                                    | `fn` with `!` and `await`.                                                                                                                                                                                                                                       |
 | `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` and `error` have fields and getters (`get label() { … }`): a class with methods or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
 | Labels: `outer: for …`, overload signatures            | Removed.                                                                                                                                                                                                                                                         |
@@ -290,6 +293,8 @@ const b = Payment.Cash()
 - `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm, and only
   its last pattern binds, for all of them: `.Card | .Transfer(p) => p._tag`. Without `_`, a missing case is a `tsc`
   error at `match`.
+- `match (action.type)` over a string or a literal union narrows `action` in each arm, as `if (action.type == "add")`
+  would. It replaces a lookup table with a type guard, and an `if` chain.
 - An arm body is an expression, a block, or a bare `throw`, `return`, `break` or `continue`:
   `.None => throw new Missing()`. `const`, `let` and other statements need a block.
 - `x is .Name`, `x is .A | .B` and `x is not .A | .B` test tags and narrow the type, for enums and errors alike. They
@@ -352,8 +357,9 @@ fn firstLine(path: string) {
   `scope { … }` in the loop body. In a `layer` body it runs when the layer shuts down.
 - `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes, after the
   function's own `defer`s. The clause follows a single `const`, on the same line or at the start of the next, and
-  takes a statement or a block. Directly in a `scope` body, `defer` and `release` share the scope and run in reverse
-  order.
+  takes a statement or a block. The acquiring part can be a plain expression too:
+  `const dir = mkdtempSync(prefix) release rmSync(dir, { recursive: true })`. Directly in a `scope` body, `defer` and
+  `release` share the scope and run in reverse order.
 - `scope { … }` closes everything acquired inside it when the block exits.
 - A failure in `defer` or `release` is a defect, and they cannot `return`.
 
