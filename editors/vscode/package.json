@@ -1,7 +1,7 @@
 {
   "name": "effect-lang",
   "displayName": "Effect Lang",
-  "description": "Effect Lang language support: highlighting, and type checking through TypeScript 7.1 content mappers",
+  "description": "Effect Lang language support: highlighting, formatting, and type checking through TypeScript 7.1 content mappers",
   "version": "0.1.0",
   "publisher": "lebedev-nikita",
   "private": true,
@@ -22,6 +22,17 @@
     "TypeScriptTeam.native-preview"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Effect Lang",
+      "properties": {
+        "effectLang.format.enable": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Format .effect files with the Effect Lang formatter, which takes its options from the project's Prettier or Oxfmt configuration."
+        }
+      }
+    },
     "languages": [
       {
         "id": "effect",

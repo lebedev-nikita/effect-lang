@@ -72,7 +72,9 @@ The packages are not published, so this works inside the repository's workspace,
    install `editors/zed` as a dev extension. Both run the project's TypeScript 7 language server.
 
 4. Format: `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier. Build the binary
-   with `cargo install --path crates/effect_lang_cli`.
+   with `cargo install --path crates/effect_lang_cli`. Both editor extensions format with the compiler of the project's
+   `@effect-lang/content-mapper`. To turn that off, set `effectLang.format.enable` to `false` in VS Code, or add
+   `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed.
 
    There is no configuration file of its own. `printWidth`, `tabWidth`, `useTabs`, `semi`, `singleQuote` and
    `trailingComma` come from the nearest Oxfmt or Prettier configuration, including Vite+'s `fmt` block and `overrides`

@@ -155,6 +155,39 @@ fn apply(o: &mut FormatOptions, v: &Value) {
     }
 }
 
+/// The options for the file at `path`, an absolute path with `/` or `\\` separators: those of the
+/// nearest configuration file in its directory or a parent directory, as listed in
+/// [`CONFIG_FILES`]. `read` returns the text of a file, or `None` when there is none. Also
+/// returns a message for each configuration file that could not be read.
+pub fn options_for_file(
+    path: &str,
+    read: &mut dyn FnMut(&str) -> Option<String>,
+) -> (FormatOptions, Vec<String>) {
+    let path = path.replace('\\', "/");
+    let mut problems = Vec::new();
+    let mut dir = path.rfind('/').map_or("", |i| &path[..i]);
+    loop {
+        for name in CONFIG_FILES {
+            let file = format!("{dir}/{name}");
+            let Some(text) = read(&file) else {
+                continue;
+            };
+            match parse(name, &text) {
+                Ok(Some(config)) => {
+                    let rel = path[dir.len()..].trim_start_matches('/');
+                    return (config.options_for(rel), problems);
+                }
+                Ok(None) => {}
+                Err(e) => problems.push(format!("ignoring {file}: {e}")),
+            }
+        }
+        match dir.rfind('/') {
+            Some(i) => dir = &dir[..i],
+            None => return (FormatOptions::default(), problems),
+        }
+    }
+}
+
 /// Reads a configuration file. Returns `None` when the file exists but has no formatting
 /// options, such as a `package.json` without a `prettier` key or a `vite.config.ts` without a
 /// `fmt` block.
@@ -538,6 +571,28 @@ fn match_here(p: &[u8], s: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn options_for_file_takes_the_nearest_configuration() {
+        let files = [
+            ("/p/.prettierrc", r#"{ "printWidth": 60 }"#),
+            ("/p/sub/package.json", r#"{ "name": "sub" }"#),
+            ("/p/other/.oxfmtrc.json", r#"{ "semi": false }"#),
+        ];
+        let mut read = |f: &str| {
+            files
+                .iter()
+                .find(|(n, _)| *n == f)
+                .map(|(_, t)| t.to_string())
+        };
+        let (o, problems) = super::options_for_file("/p/sub/a.effect", &mut read);
+        assert_eq!(o.print_width, 60);
+        assert!(problems.is_empty());
+        let (o, _) = super::options_for_file("/p/other/a.effect", &mut read);
+        assert_eq!((o.print_width, o.semi), (100, false));
+        let (o, _) = super::options_for_file("C:\\q\\a.effect", &mut read);
+        assert_eq!(o.print_width, super::FormatOptions::default().print_width);
+    }
+
     use super::*;
 
     #[test]

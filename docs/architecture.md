@@ -10,12 +10,15 @@ TypeScript integration targets TypeScript 7.1 content mappers only. Earlier Type
 ```
 crates/
   effect_lang_compiler/    the language: scanner, parser, lowering to TypeScript, span map, formatter
-  effect_lang_mapper/      the content mapper protocol: one JSON-RPC request in, one response out
-  effect_lang_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers
+  effect_lang_mapper/      the content mapper protocol, and the formatting language server: one JSON-RPC message in,
+                           at most one response out
+  effect_lang_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers,
+                           `format` and `handleFormat` for editors
   effect_lang_cli/         `effect-lang emit` and `effect-lang fmt`
 packages/
   wasm/            the compiler built by `just wasm` (generated, not committed), and the agent skill in `skills/`
-  content-mapper/  the process TypeScript starts; it only frames messages for `handle`
+  content-mapper/  the process TypeScript starts, and the formatting server editors start; both only frame
+                   messages for the WebAssembly module
   vite-plugin/     compiles `.effect` modules for Vite, `vp pack` and Vitest
 editors/
   vscode/          language id, TextMate grammar, content mapper registration
@@ -86,8 +89,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   and around a conditional body of an arrow function.
 - **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement
   with a comment anywhere else is printed as written, with its lines re-indented.
-- **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). The CLI looks for the files
-  in `CONFIG_FILES` from the file's directory upwards. JSON, JSONC and JSON5 files are read in full; JavaScript and
+- **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). `options_for_file` looks
+  for the files in `CONFIG_FILES` from the file's directory upwards, through a reader that the CLI and the
+  WebAssembly hosts supply. JSON, JSONC and JSON5 files are read in full; JavaScript and
   TypeScript configurations, including the `fmt` block of `vite.config.ts`, only where their values are literals; YAML
   and TOML files only at the top level, without `overrides`.
 
@@ -163,7 +167,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 - **Zed needs the grammar repository.** `editors/zed/extension.toml` points at a commit of this repository. While the
   repository is private, use a `file://` URL for local development.
 - **The formatter is checked against Oxfmt only on samples.** On TypeScript-compatible code it matched Oxfmt at widths
-  from 30 to 100; other code may differ. It does not remove parentheses or quotes around property names, and the
-  editor extensions do not offer it yet; an editor can run `effect-lang fmt --stdin-filepath <file>` as an external
-  formatter.
+  from 30 to 100; other code may differ. It does not remove parentheses or quotes around property names.
+- **Editors format with the project's compiler.** The VS Code extension loads `@effect-lang/wasm` through the
+  workspace's `@effect-lang/content-mapper` and calls `format`. Zed has no formatting API for extensions, so its
+  extension starts `bin/+format-server.ts` of the same package, a language server that only formats, and lists it
+  before TypeScript's, which does not format `.effect` files.
 - **Generated code is readable but not pretty.** `effect-lang emit` shows it as is.

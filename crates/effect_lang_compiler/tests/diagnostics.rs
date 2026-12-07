@@ -404,6 +404,21 @@ fn places_that_cannot_hold_blocks() {
         MISPLACED,
         "<T>",
     );
+    check(
+        "const f = (o: string[] | undefined, k: number) => o?.[match (k) { 0 => 1, _ => 0 }]",
+        MISPLACED,
+        "match (k)",
+    );
+    check(
+        "const f = (o: { a: string[] } | undefined, k: number) => o?.a[match (k) { _ => 0 }]",
+        MISPLACED,
+        "match (k)",
+    );
+    // A block in the object of an optional chain runs every time, so it is allowed.
+    valid("const f = (k: number) => match (k) { 0 => undefined, _ => [\"a\"] }?.[0]");
+    valid(
+        "const f = (k: number) => {\n  let i = 0\n  do {\n    i++\n    if (i == 1) { continue }\n  } while (match (i) { 3 => false, _ => true })\n  return i\n}",
+    );
 }
 
 #[test]

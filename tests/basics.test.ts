@@ -104,3 +104,8 @@ test("jumps as match arms", async () => {
   expect(await Effect.runPromise(B.firstLong(["a", "abcd", "xyzzy"]))).toBe("abcd");
   expect(await Effect.runPromise(B.firstLong(["a"]))).toBe("none");
 });
+
+test("a do … while condition that is a block", () => {
+  expect(B.countSkipping(4)).toEqual([4, 3]);
+  expect(B.countSkipping(1)).toEqual([1, 1]);
+});

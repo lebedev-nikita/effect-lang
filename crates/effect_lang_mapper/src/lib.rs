@@ -1,7 +1,10 @@
-//! The content mapper protocol of TypeScript 7.1: JSON-RPC requests in, responses out.
+//! The content mapper protocol of TypeScript 7.1: JSON-RPC requests in, responses out. The
+//! formatting language server for editors is in [`format_server`].
 //!
 //! The transport (stdio with `Content-Length` framing) lives in the caller; this crate only
 //! turns one request into one response. See `typescript/schemas/contentmapper.schema.json`.
+
+pub mod format_server;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

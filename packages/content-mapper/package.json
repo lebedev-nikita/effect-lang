@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "TypeScript 7.1 content mapper for .effect files",
+  "description": "TypeScript 7.1 content mapper for .effect files, and a formatting language server for editors",
   "files": [
     "bin"
   ],

@@ -359,6 +359,16 @@ fn getters_and_catch() {
 }
 
 #[test]
+fn comments_before_catch_move_into_its_block() {
+    assert_eq!(
+        fmt(
+            "fn f() {\n  const a = try { g()! } // first\n  catch .A { 1 }\n  // second\n  catch (e) { 2 }\n  return a\n}"
+        ),
+        "fn f() {\n  const a = try {\n    g()!\n  } catch .A {\n    // first\n    1\n  } catch (e) {\n    // second\n    2\n  }\n  return a\n}\n"
+    );
+}
+
+#[test]
 fn arms_and_alternatives() {
     assert_eq!(
         fmt("const f = (o: O) => match (o) { .Some(s) => s.value, .None => throw new Missing() }"),

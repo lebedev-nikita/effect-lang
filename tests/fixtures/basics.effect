@@ -233,3 +233,22 @@ export fn firstLong(words: string[]) {
   }
   return "none"
 }
+
+// A `do … while` condition can be a block: it runs after the body, also after `continue`.
+export const countSkipping = (limit: number) => {
+  let i = 0
+  let seen = 0
+  do {
+    i++
+    if (i == 2) {
+      continue
+    }
+    seen++
+  } while (
+    match (i < limit) {
+      true => true,
+      false => false,
+    }
+  )
+  return [i, seen]
+}

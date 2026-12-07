@@ -3,7 +3,7 @@ name = "Effect Lang"
 version = "0.1.0"
 schema_version = 1
 authors = ["Lebedev Nikita"]
-description = "Effect Lang: highlighting, and type checking through the TypeScript 7.1 language server"
+description = "Effect Lang: highlighting, formatting, and type checking through the TypeScript 7.1 language server"
 repository = "https://github.com/lebedev-nikita/effect-lang"
 
 # For local development, point `repository` at this checkout: "file:///absolute/path/to/effect-lang".
@@ -11,6 +11,13 @@ repository = "https://github.com/lebedev-nikita/effect-lang"
 repository = "https://github.com/lebedev-nikita/effect-lang"
 rev = "30d6086d964aa53df8b695b01cdd28825a419760"
 path = "editors/tree-sitter-effect"
+
+# Listed first, so that Zed formats with it rather than with TypeScript, which leaves
+# .effect files unformatted. Disable it with `"language_servers": ["!effect-lang-format", "..."]`
+# in the "Effect Lang" language settings.
+[language_servers.effect-lang-format]
+name = "Effect Lang formatter"
+languages = ["Effect Lang"]
 
 [language_servers.effect-lang-typescript]
 name = "TypeScript 7 (Effect Lang)"

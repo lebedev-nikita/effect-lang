@@ -617,9 +617,35 @@ impl<'a> Printer<'a> {
         cat![head, " ", block(self)]
     }
 
+    /// A block that starts with comments written before it, as Prettier moves a comment before
+    /// `catch` or `finally` into its block.
+    fn block_after_comments(&mut self, b: &Block, lead: Vec<usize>) -> Doc {
+        if lead.is_empty() {
+            return self.block(b);
+        }
+        let mut docs: Vec<Doc> = lead.iter().map(|&c| self.comment_doc(c)).collect();
+        let inner = Span::new(b.span.start + 1, b.span.end - 1);
+        if b.stmts.is_empty() {
+            for c in self.take_comments(inner.start, inner.end) {
+                docs.push(self.comment_doc(c));
+            }
+        } else {
+            docs.push(self.stmts(&b.stmts, inner));
+        }
+        cat![
+            "{",
+            indent(cat![hardline(), join(hardline(), docs)]),
+            hardline(),
+            "}"
+        ]
+    }
+
     fn try_node(&mut self, t: &TryNode) -> Doc {
         let mut d = cat!["try ", self.block(&t.body)];
+        let mut prev = t.body.span.end;
         for c in &t.catches {
+            let lead = self.take_comments(prev, c.kw.start);
+            prev = c.body.span.end;
             let head = match &c.kind {
                 CatchKind::All(name) => cat!["catch (", self.src_doc(*name), ")"],
                 CatchKind::Tags { tags, bind } => {
@@ -634,10 +660,13 @@ impl<'a> Printer<'a> {
                     }
                 }
             };
-            d = cat![d, " ", head, " ", self.block(&c.body)];
+            let body = self.block_after_comments(&c.body, lead);
+            d = cat![d, " ", head, " ", body];
         }
-        if let Some((_, b)) = &t.finally {
-            d = cat![d, " finally ", self.block(b)];
+        if let Some((kw, b)) = &t.finally {
+            let lead = self.take_comments(prev, kw.start);
+            let body = self.block_after_comments(b, lead);
+            d = cat![d, " finally ", body];
         }
         d
     }

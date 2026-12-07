@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use effect_lang_compiler::format::config::{self, CONFIG_FILES, Config};
+use effect_lang_compiler::format::config;
 use effect_lang_compiler::format::{FormatOptions, format};
 
 const USAGE: &str = "Usage:
@@ -176,56 +176,29 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Configuration files found so far, by directory.
+/// Reads configuration files for the formatter, each file once.
 #[derive(Default)]
 struct Configs {
-    by_dir: HashMap<PathBuf, Option<(PathBuf, Config)>>,
+    files: HashMap<String, Option<String>>,
 }
 
 impl Configs {
     fn options_for(&mut self, file: &Path) -> FormatOptions {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
-        let dir = file.parent().unwrap_or(Path::new("/")).to_path_buf();
-        match self.find(&dir) {
-            Some((config_dir, config)) => {
-                let rel = file.strip_prefix(&config_dir).unwrap_or(&file);
-                let rel = rel.to_string_lossy().replace('\\', "/");
-                config.options_for(&rel)
-            }
-            None => FormatOptions::default(),
+        let mut reader = |path: &str| {
+            self.files
+                .entry(path.to_string())
+                .or_insert_with(|| {
+                    let p = Path::new(path);
+                    if p.is_file() { read(p) } else { None }
+                })
+                .clone()
+        };
+        let (options, problems) = config::options_for_file(&file.to_string_lossy(), &mut reader);
+        for p in problems {
+            eprintln!("effect-lang: {p}");
         }
-    }
-
-    /// The nearest configuration with formatting options, and its directory.
-    fn find(&mut self, dir: &Path) -> Option<(PathBuf, Config)> {
-        if let Some(found) = self.by_dir.get(dir) {
-            return found.clone();
-        }
-        let mut found = None;
-        for name in CONFIG_FILES {
-            let path = dir.join(name);
-            if !path.is_file() {
-                continue;
-            }
-            let Some(text) = read(&path) else {
-                continue;
-            };
-            match config::parse(name, &text) {
-                Ok(Some(c)) => {
-                    found = Some((dir.to_path_buf(), c));
-                    break;
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("effect-lang: ignoring {}: {e}", path.display()),
-            }
-        }
-        if found.is_none()
-            && let Some(parent) = dir.parent()
-        {
-            found = self.find(parent);
-        }
-        self.by_dir.insert(dir.to_path_buf(), found.clone());
-        found
+        options
     }
 }
 

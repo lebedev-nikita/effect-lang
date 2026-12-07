@@ -62,6 +62,9 @@ struct Frame {
     result_ty: Option<String>,
     /// The scope variable of the innermost block with `defer`.
     scope_var: Option<String>,
+    /// Loops whose `continue` leaves a labeled block instead, because their condition runs at
+    /// the end of the body: the loop depth, the label, and whether it was used.
+    continue_labels: Vec<(u32, String, bool)>,
 }
 
 impl Frame {
@@ -71,6 +74,7 @@ impl Frame {
             loops: 0,
             result_ty: None,
             scope_var: None,
+            continue_labels: Vec::new(),
         }
     }
 }
@@ -831,6 +835,22 @@ impl<'a> Lowerer<'a> {
 
     fn jump(&mut self, brk: bool, span: Span) -> Code {
         let word = if brk { "break" } else { "continue" };
+        let loops = self.frame().loops;
+        if !brk
+            && loops > 0
+            && let Some(entry) = self.frame_mut().continue_labels.last_mut()
+            && entry.0 == loops
+        {
+            entry.2 = true;
+            let label = entry.1.clone();
+            let mut c = Code::new();
+            if span == Span::default() {
+                c.push_text(format!("break {label}"));
+            } else {
+                c.push_atom(format!("break {label}"), span);
+            }
+            return c;
+        }
         let f = self.frame();
         if f.loops > 0 {
             let mut c = Code::new();
@@ -938,14 +958,14 @@ impl<'a> Lowerer<'a> {
                 while_kw,
                 cond,
             } => {
-                let before = self.pre_len();
+                self.pre.push(Vec::new());
+                let deeper = self.deeper();
+                let saved = std::mem::replace(&mut self.indent, deeper);
                 let c = self.expr(cond);
-                if self.pre_len() > before {
-                    self.err(
-                        MISPLACED,
-                        "This condition needs statements before it; move it into a variable",
-                        cond.span,
-                    );
+                self.indent = saved;
+                let pre = self.pre.pop().unwrap_or_default();
+                if !pre.is_empty() {
+                    return self.do_while_with_statements(*kw, body, pre, c);
                 }
                 self.frame_mut().loops += 1;
                 let b = self.block(body, Target::Discard);
@@ -1228,6 +1248,48 @@ impl<'a> Lowerer<'a> {
         out.push(c);
         out.push_text(format!(")) break\n{inner}"));
         out.push(b);
+        out.push_text(self.nl());
+        out.push_text("}");
+        out
+    }
+
+    /// `do … while` whose condition needs statements. They run after the body, so the loop
+    /// becomes `while (true)` with the body in a labeled block that `continue` leaves.
+    fn do_while_with_statements(
+        &mut self,
+        kw: Span,
+        body: &Block,
+        pre: Vec<Code>,
+        cond: Code,
+    ) -> Code {
+        let label = self.temp();
+        self.frame_mut().loops += 1;
+        let depth = self.frame().loops;
+        self.frame_mut()
+            .continue_labels
+            .push((depth, label.clone(), false));
+        let b = self.block(body, Target::Discard);
+        let used = self
+            .frame_mut()
+            .continue_labels
+            .pop()
+            .is_some_and(|(_, _, used)| used);
+        self.frame_mut().loops -= 1;
+        let inner = self.deeper();
+        let mut out = Code::new();
+        out.push_atom("while (true)", kw);
+        out.push_text(format!(" {{\n{inner}"));
+        if used {
+            out.push_text(format!("{label}: "));
+        }
+        out.push(b);
+        for p in pre {
+            out.push_text(format!("\n{inner}"));
+            out.push(p);
+        }
+        out.push_text(format!("\n{inner}if (!("));
+        out.push(cond);
+        out.push_text(")) break");
         out.push_text(self.nl());
         out.push_text("}");
         out
@@ -2283,6 +2345,13 @@ impl<'a> Lowerer<'a> {
                 self.splice(e.span, vec![(obj.span, c)])
             }
             ExprKind::Index { obj, index, .. } => {
+                if self.optional_chain(e) && has_block(index) {
+                    self.err(
+                        MISPLACED,
+                        "An index after '?.' runs only sometimes, so it cannot be a try, scope, match or each; bind it to a const first",
+                        index.span,
+                    );
+                }
                 let codes = self.exprs_in_order(&[obj, index]);
                 let mut it = codes.into_iter();
                 self.splice(
@@ -2301,9 +2370,8 @@ impl<'a> Lowerer<'a> {
                 };
                 let mut exprs: Vec<&Expr> = vec![head];
                 exprs.extend(args.iter().map(|a| &a.expr));
-                let before = self.pre_len();
                 let codes = self.exprs_in_order(&exprs);
-                if self.pre_len() > before && self.optional_chain(e) {
+                if self.optional_chain(e) && args.iter().any(|a| has_block(&a.expr)) {
                     self.err(
                         MISPLACED,
                         "An argument of an optional call runs only sometimes, so it cannot be a try, scope, match or each; bind it to a const first",
@@ -3935,6 +4003,21 @@ fn escapes_expr(x: &Expr, loops: u32, any_jump: bool) -> Escapes {
 }
 
 /// Visits `x` and its sub-expressions, without entering functions or statement blocks.
+/// Whether `e` holds a `try`, `scope`, `match` or `each` outside a nested function: a block that
+/// runs before the statement that contains it.
+fn has_block(e: &Expr) -> bool {
+    let mut found = false;
+    walk_expr(e, &mut |x| {
+        if matches!(
+            x.kind,
+            ExprKind::Match(_) | ExprKind::Try(_) | ExprKind::Scope { .. } | ExprKind::Each(_)
+        ) {
+            found = true;
+        }
+    });
+    found
+}
+
 fn walk_expr<'e>(x: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
     f(x);
     let mut go = |e: &'e Expr| walk_expr(e, f);

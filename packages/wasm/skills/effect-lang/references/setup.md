@@ -75,7 +75,8 @@ A library builds its JavaScript with `vp pack` and its declarations with `tsc`. 
 
 `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier, with the options of the
 project's Oxfmt or Prettier configuration. `effect-lang fmt --stdin-filepath <file>` formats standard input for an
-editor. The CLI is built from the Effect Lang repository with `cargo install --path crates/effect_lang_cli`.
+editor. The CLI is built from the Effect Lang repository with `cargo install --path crates/effect_lang_cli`. The VS
+Code and Zed extensions format with the compiler of the project's `@effect-lang/content-mapper`, with the same options.
 
 ## When tooling fails
 

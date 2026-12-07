@@ -1,7 +1,10 @@
 # Effect Lang for VS Code
 
-Highlights `.effect` files and lets the TypeScript 7 language server type-check them through the
-Effect Lang content mapper.
+Highlights and formats `.effect` files, and lets the TypeScript 7 language server type-check them through
+the Effect Lang content mapper.
+
+Formatting uses the compiler of the workspace's `@effect-lang/content-mapper` and the options of the project's Prettier
+or Oxfmt configuration. Turn it off with `"effectLang.format.enable": false`.
 
 Requirements:
 
