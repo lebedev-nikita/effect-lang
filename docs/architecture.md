@@ -91,9 +91,12 @@ gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.
    newline rules, which depend on the innermost bracket. Types are not parsed structurally but skipped as a type-shaped
    token run and copied; only field types of data declarations are parsed into `FieldTy`. After a statement that fails
    to parse, it skips to the next line at the same depth and continues.
-3. **Lowering** (`lower.rs`). Produces `Code`: pieces that are copied from the source, synthesized, or synthesized and
+3. **Lowering** (`lower/`). Produces `Code`: pieces that are copied from the source, synthesized, or synthesized and
    mapped onto a source span. Expressions, identifiers and types are copied so that hover, completion and rename work
-   on the original text.
+   on the original text. Its modules follow the sections of [the specification](spec.md): `statements`, `control`
+   (`if`, loops, `each`, `match`), `blocks` (the constructs that become generators of their own), `expressions`,
+   `functions`, `data` and `services`; `module` analyzes the whole file first and writes the definitions it starts
+   with, and `analysis` answers questions about the syntax tree.
 4. **Rendering** (`code.rs`). Turns `Code` into text, the content mapper span map, and a version 3 source map.
 
 ### Formatter
@@ -151,7 +154,7 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   (`return try { … }`) or its last statement passes `return` through and needs none of this.
 - **A nested generator does not assign outer variables.** TypeScript does not follow an assignment into a closure,
   so after the block it would lose the variable's narrowed type and could not tell whether it was assigned. The
-  compiler rejects such an assignment instead (`OuterAssignments` in `lower.rs`), by lexical scope: a block gives a
+  compiler rejects such an assignment instead (`OuterAssignments` in `lower/blocks.rs`), by lexical scope: a block gives a
   value, and the enclosing code assigns that. A nested block is checked on its own, and a function in a block is
   not followed.
 - **A panic stays a defect in plain code.** There `panic` throws an exception marked with
