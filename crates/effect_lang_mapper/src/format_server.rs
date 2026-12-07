@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use effect_lang_compiler::format::{config, format};
+use effect_lang_compiler::format::{FormatError, config, format};
 use serde_json::{Value, json};
 
 use crate::error;
@@ -49,7 +49,11 @@ impl FormatServer {
                 "serverInfo": { "name": "effect-lang-format" },
             }),
             "shutdown" => Value::Null,
-            "textDocument/formatting" => self.formatting(&params, read),
+            "textDocument/formatting" => match self.formatting(&params, read) {
+                Ok(edits) => edits,
+                // The editor shows the message, and applies no edit.
+                Err(message) => return Some(error(id, -32603, &message)),
+            },
             _ => return Some(error(id, -32601, &format!("Method not found: {method}"))),
         };
         Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string())
@@ -86,17 +90,22 @@ impl FormatServer {
     }
 
     /// One edit that replaces the whole document, none when it is already formatted, and `null`
-    /// when it has a syntax error.
-    fn formatting(&self, params: &Value, read: &mut dyn FnMut(&str) -> Option<String>) -> Value {
+    /// when it has a syntax error. A bug in the formatter is an error, with its message.
+    fn formatting(
+        &self,
+        params: &Value,
+        read: &mut dyn FnMut(&str) -> Option<String>,
+    ) -> Result<Value, String> {
         let uri = params
             .pointer("/textDocument/uri")
             .and_then(Value::as_str)
             .unwrap_or("");
         let Some(text) = self.documents.get(uri) else {
-            return Value::Null;
+            return Ok(Value::Null);
         };
-        let (options, _) = config::options_for_file(&file_path(uri), read);
-        match format(text, &options) {
+        let path = file_path(uri);
+        let (options, _) = config::options_for_file(&path, read);
+        Ok(match format(text, &options) {
             Ok(out) if out == *text => json!([]),
             Ok(out) => {
                 let last = text.rsplit('\n').next().unwrap_or("");
@@ -109,8 +118,9 @@ impl FormatServer {
                     "newText": out,
                 }])
             }
-            Err(_) => Value::Null,
-        }
+            Err(FormatError::Syntax(_)) => Value::Null,
+            Err(FormatError::Bug(bug)) => return Err(bug.render(&path)),
+        })
     }
 }
 

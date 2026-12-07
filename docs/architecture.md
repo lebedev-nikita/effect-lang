@@ -151,6 +151,13 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   and around a conditional body of an arrow function.
 - **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement
   with a comment anywhere else is printed as written, with its lines re-indented.
+- **`format()` checks its own result** (`format/verify.rs`) and returns an error instead of text that would change
+  the program. The result must parse; its tokens and comments must be those of the source, up to quotes, separators,
+  a leading `|` of a union and the parentheses the printer adds; and its syntax tree, without spans and parentheses,
+  must be the source's, which catches a line break that the newline rules read differently. The command leaves
+  the file as it is and exits with 1, and the editors apply no edit; each shows where the result differs and asks
+  for a bug report. On a project of 47 files and 10,000 lines the check adds 13% to formatting natively and 27% to
+  `effect-lang fmt --check` in WebAssembly, half of it in writing the two trees with `Debug`.
 - **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). `options_for_file` looks
   for the files in `CONFIG_FILES` from the file's directory upwards, through a reader that the CLI and the
   WebAssembly hosts supply. JSON, JSONC and JSON5 files are read in full; JavaScript and

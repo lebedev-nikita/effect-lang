@@ -31,7 +31,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 export function deactivate(): void {}
 
 /** `format` of @effect-lang/core, which reads the project's Prettier or Oxfmt configuration. */
-type Format = (source: string, path: string) => { readonly code?: string };
+type Format = (
+  source: string,
+  path: string,
+) => { readonly code?: string; readonly bug?: string };
 
 /** The formatter of the compiler that the workspace folder depends on. */
 const formatterFor = (folder: string): Format | undefined => {
@@ -64,6 +67,8 @@ function provideDocumentFormattingEdits(document: vscode.TextDocument): vscode.T
   }
   const source = document.getText();
   const result = format(source, document.uri.fsPath);
+  // The formatter would have changed the code: a bug in it, which the user should see and report.
+  if (result.bug !== undefined) void vscode.window.showErrorMessage(result.bug);
   // A file with a syntax error stays as it is; the error is reported by type checking.
   if (result.code === undefined || result.code === source) return [];
   const all = new vscode.Range(document.positionAt(0), document.positionAt(source.length));

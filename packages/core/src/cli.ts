@@ -237,7 +237,10 @@ const fmt = async (args: ReadonlyArray<string>): Promise<number> => {
   return status;
 };
 
-/** Formats files, and reports each problem with a configuration file once. */
+/**
+ * Formats files, and reports each problem with a configuration file once. No code means that the
+ * file must stay as it is: it has a syntax error, or the formatter would have changed its code.
+ */
 class Formatter {
   private readonly reported = new Set<string>();
 
@@ -248,6 +251,7 @@ class Formatter {
       this.reported.add(problem);
     }
     report(out.diagnostics ?? []);
+    if (out.bug !== undefined) console.error(out.bug);
     return out.code === undefined ? {} : { code: out.code };
   }
 }

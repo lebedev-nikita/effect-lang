@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 
 use effect_lang_compiler::Diagnostic as SourceDiagnostic;
+use effect_lang_compiler::format::FormatError;
 use effect_lang_compiler::{diagnostics::line_column, project};
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -60,9 +61,14 @@ export interface Compiled {
 }
 
 export interface Formatted {
-  /** The formatted source; missing when the file has a syntax error. */
+  /** The formatted source; missing when the file has a syntax error or `bug` is set. */
   readonly code?: string;
   readonly diagnostics?: ReadonlyArray<Diagnostic>;
+  /**
+   * Set when the result would have changed the code, not only its layout, which is a bug in the
+   * formatter: `file:line:column: message`, ready to show. The file must stay as it is.
+   */
+  readonly bug?: string;
   /** A message for each configuration file that could not be read. */
   readonly problems: ReadonlyArray<string>;
 }
@@ -125,9 +131,10 @@ pub fn format(source: &str, path: &str) -> JsValue {
         effect_lang_compiler::format::config::options_for_file(path, &mut read);
     let result = match effect_lang_compiler::format::format(source, &options) {
         Ok(code) => json!({ "code": code, "problems": problems }),
-        Err(diags) => {
+        Err(FormatError::Syntax(diags)) => {
             json!({ "diagnostics": diagnostics(path, source, &diags), "problems": problems })
         }
+        Err(FormatError::Bug(bug)) => json!({ "bug": bug.render(path), "problems": problems }),
     };
     json_parse(&result.to_string())
 }
