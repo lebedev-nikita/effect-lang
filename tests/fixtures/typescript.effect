@@ -63,6 +63,18 @@ export function triple(x: number) {
 
 export const label = (n: number) => (n == 1 ? "item" : "items")
 
+// Type arguments of a call can hold object types with `;`; outside brackets, `<` and `>` compare.
+export function identity<T>(value: T) {
+  return value
+}
+
+export const context = identity<{ root: string; directory: string }>({
+  root: "/",
+  directory: "src",
+})
+
+export const between = (a: number, b: number, c: number) => a < b && b > (c)
+
 export const modes = ["read", "write"] as const
 
 export const counter = {

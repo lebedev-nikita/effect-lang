@@ -65,6 +65,16 @@ fn type_assertions() {
     valid("const id = <T>(x: T) => x");
 }
 
+// spec: typescript
+#[test]
+fn type_arguments_and_comparisons() {
+    valid("const t = initTRPC.context<{ root: string; directory: string }>().create()");
+    valid("const m = new Map<string, { a: string; b: number }>()");
+    valid("const u = f<Array<{ a: string; b: number }>>(1)");
+    valid("const a = b < c; const d = e > (f)");
+    valid("const a = (b < c) == (d > (e))");
+}
+
 // spec: loops
 #[test]
 fn if_and_for_are_statements() {

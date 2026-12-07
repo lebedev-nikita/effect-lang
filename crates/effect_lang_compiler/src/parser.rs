@@ -560,33 +560,42 @@ impl<'a> Parser<'a> {
     }
 
     /// At `<` in an expression: type arguments of a call, if they are followed by `(` or a template.
+    /// Inside brackets, as in an object type `{ a: string; b: number }`, every token can be part of
+    /// a type; outside them, a token that no type has means a comparison.
     fn try_type_args(&mut self) -> Option<Span> {
         let save = self.pos;
         let mut depth = 0;
+        let mut brackets = 0;
         loop {
             let t = self.tok();
             if t.kind == TokenKind::Eof {
                 break;
             }
-            match self.text_of(t) {
-                "<" => depth += 1,
-                ">" => {
-                    depth -= 1;
-                    if depth == 0 {
-                        let end = self.bump();
-                        let next = self.tok();
-                        if (self.is("(") || next.kind == TokenKind::Template) && !next.nl {
-                            return Some(Span::new(self.toks[save].start, end.end));
+            if t.kind == TokenKind::Punct {
+                match self.text_of(t) {
+                    "(" | "[" | "{" => brackets += 1,
+                    // A bracket closed here was opened before the `<`.
+                    ")" | "]" | "}" if brackets == 0 => break,
+                    ")" | "]" | "}" => brackets -= 1,
+                    "<" if brackets == 0 => depth += 1,
+                    ">" if brackets == 0 => {
+                        depth -= 1;
+                        if depth == 0 {
+                            let end = self.bump();
+                            let next = self.tok();
+                            if (self.is("(") || next.kind == TokenKind::Template) && !next.nl {
+                                return Some(Span::new(self.toks[save].start, end.end));
+                            }
+                            break;
                         }
+                    }
+                    ";" | "&&" | "||" | "==" | "!=" | "=" | "+" | "-" | "*" | "/" | "!"
+                        if brackets == 0 =>
+                    {
                         break;
                     }
+                    _ => {}
                 }
-                ";" | "&&" | "||" | "==" | "!=" | "=" | "+" | "-" | "*" | "/" | "!"
-                    if t.kind == TokenKind::Punct =>
-                {
-                    break;
-                }
-                _ => {}
             }
             self.bump();
         }
@@ -3060,6 +3069,43 @@ mod tests {
     #[test]
     fn type_args_versus_comparison() {
         parse("const a = f<string>(x)\nconst b = c < d\nconst e = g > (h)");
+    }
+
+    #[test]
+    fn type_args_with_semicolons_inside_brackets() {
+        let call = |src: &str| {
+            let m = parse(src);
+            let StmtKind::Var { decls, .. } = &m.stmts[0].kind else {
+                panic!("{src}: not a declaration")
+            };
+            let mut e = decls[0].init.as_ref().unwrap();
+            while let ExprKind::Member { obj, .. } = &e.kind {
+                e = obj;
+            }
+            match &e.kind {
+                ExprKind::Call { type_args, .. } => type_args.map(|t| t.text(src).to_string()),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            call("const t = init.context<{ root: string; directory: string }>()").as_deref(),
+            Some("<{ root: string; directory: string }>")
+        );
+        assert_eq!(
+            call("const t = f<Array<{ a: string; b: number }>>(1)").as_deref(),
+            Some("<Array<{ a: string; b: number }>>")
+        );
+        assert_eq!(
+            call("const t = f<(x: { a: string; b: number }) => void>(g)").as_deref(),
+            Some("<(x: { a: string; b: number }) => void>")
+        );
+        // Outside brackets, `;` and `=` still end a comparison.
+        let m = parse("a < b; c > (d)\nconst e = (a < b) == (c > (d))\nif (a < b) { c = d > (e) }");
+        assert_eq!(m.stmts.len(), 4);
+        let StmtKind::Expr(e) = &m.stmts[0].kind else {
+            panic!("not an expression")
+        };
+        assert!(matches!(e.kind, ExprKind::Binary { .. }));
     }
 
     #[test]
