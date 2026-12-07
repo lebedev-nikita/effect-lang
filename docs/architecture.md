@@ -178,15 +178,20 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 
 - **Rust tests** cover the scanner, parser, span map, protocol, formatter, and the constructs the compiler rejects
   (`crates/effect_lang_compiler/tests/diagnostics.rs`). `tests/format.rs` formats the fixtures, the examples of the
-  language reference and two files of edge cases with several sets of options, and checks that the syntax tree and the
+  documentation and two files of edge cases with several sets of options, and checks that the syntax tree and the
   comments stay the same, that formatting twice changes nothing, and that the compiler reports nothing new.
+- **Documentation.** `tests/docs.rs` compiles every example of the specification, the reference and the skill, and
+  checks the output fragments and diagnostics written next to it; the specification's
+  [Reading the examples](spec.md#reading-the-examples) gives the marks. No command rewrites them, so a change to the
+  generated code is a change to the specification.
 - **Type fixtures.** `tests/fixtures` must type-check through the content mapper with no errors.
   `tests/type-errors` holds deliberate mistakes; `tests/type-errors.test.ts` asserts the line and column of each.
 - **Runtime tests.** Vitest imports the fixtures through the Vite plugin and runs them against Effect 4.
   The Vite plugin adds a hash of the compiler to the key of Vitest's module cache, so a rebuilt compiler is not
   answered with output cached from an older one.
-- **Grammar.** `just grammar-test` parses every fixture with the tree-sitter grammar and fails on any error node.
-- **Agent skill.** `tests/format.rs` compiles every `effect` code block of the skill and fails on any diagnostic;
+- **Grammar.** `just grammar-test` parses every fixture and every example of the documentation with the tree-sitter
+  grammar and fails on any error node.
+- **Agent skill.** `tests/docs.rs` compiles every `effect` code block of the skill and fails on any diagnostic;
   `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/core` because Intent finds
   skills in dependencies of dependencies, and every adapter depends on that package.
 - **Library output.** `just example` builds `examples/library` and imports it as a consumer would.

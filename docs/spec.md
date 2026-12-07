@@ -15,6 +15,21 @@ This document fixes, for every construct of the language:
 the compiler is built. This document is the contract between the two: a change to a construct changes its section here
 and its tests in the same commit.
 
+## Reading the examples
+
+The examples are tests (decision [D3](#decisions)); `crates/effect_lang_compiler/tests/docs.rs` checks them, and
+`just grammar-test` parses them with the tree-sitter grammar. The info string of a code block says what it is:
+
+- `ts effect`: an Effect Lang module. It compiles with no diagnostics, unless a `text diagnostics` block follows it.
+- `ts effect body`: statements of an `fn` body, compiled inside `fn example() { … }`.
+- `ts output`: a fragment of what the example above it compiles to. `…` stands for any text, with the spaces and line
+  breaks around it, and a comment after two spaces at the end of a line explains the line and is not compared.
+- `text diagnostics`: the diagnostics of the example above it, one per line, as `line:column: effectN: message`.
+
+Other blocks, such as the outlines under **Syntax**, are illustrations. The examples compile as `src/main.effect` of a
+package named `app`, so their service keys start with `app/src/main`. The generated code is shown as the compiler
+writes it, which is readable but not always well indented.
+
 ## Principles
 
 1. **TypeScript unless listed.** Valid TypeScript that this document does not mention compiles to itself, copied with a
@@ -34,15 +49,96 @@ and its tests in the same commit.
 
 ## Generated module
 
-```ts
-import * as $Effect from "effect/Effect"   // each Effect module the file uses, as $Name
-const $run = …                            // each helper the file uses
-<the source, with every construct of this document replaced>
-export {}                                  // the file is always a module
+A generated module imports each Effect module it uses as `$Name`, defines each helper it uses, then has the source with
+every construct of this document replaced, and ends with `export {}`, so that it is always a module. Imports, exports
+and declarations that TypeScript has are copied. A `.effect` module imports another one with its extension,
+`from "./m.effect"`, and that import is copied as written.
+
+The example at the top of [the language reference](language.md), in full:
+
+```ts effect
+error NotFound { id: string }
+
+struct User {
+  id: string
+  name: string
+  role: "admin" | "member"
+}
+
+service Users {
+  fn find(id: string): User throws NotFound
+}
+
+layer UsersMemory: Users {
+  const users = new Map([["1", new User({ id: "1", name: "Ann", role: "admin" })]])
+
+  fn find(id) {
+    const user = users.get(id)
+    if (!user) { throw new NotFound({ id }) }
+    return user
+  }
+}
+
+fn greeting(id: string) {
+  const user = try { Users.find(id)! } catch .NotFound {
+    return "hello, stranger"
+  }
+  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+}
 ```
 
-Imports, exports and declarations that TypeScript has are copied. A `.effect` module imports another one with its
-extension, `from "./m.effect"`, and that import is copied as written.
+```ts output
+import * as $Context from "effect/Context"
+import * as $Effect from "effect/Effect"
+import * as $Layer from "effect/Layer"
+import * as $Predicate from "effect/Predicate"
+import * as $Schema from "effect/Schema"
+const $run = <A,>(a: A): [A] extends [$Effect.Effect<any, any, any>] ? A : { "'!' expects an effect, but got": A } => a as never
+type $Tag<E> = E extends { readonly _tag: infer K extends string } ? K : never
+
+class NotFound extends $Schema.TaggedError<NotFound>()("NotFound", { id: $Schema.String }) {
+  static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(NotFound))(input)
+  static encode = (value: NotFound) => $Schema.encodeEffect($Schema.toCodecJson(NotFound))(value)
+}
+
+class User extends $Schema.Class<User>("app/src/main/User")({ id: $Schema.String, name: $Schema.String, role: $Schema.Literals(["admin", "member"]) }) {
+  static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(User))(input)
+  static encode = (value: User) => $Schema.encodeEffect($Schema.toCodecJson(User))(value)
+}
+
+class Users extends $Context.Service<Users, {
+  find(id: string): $Effect.Effect<User, NotFound, never>
+}>()("app/src/main/Users") {
+  static find = (id: string) => Users.use(($s) => $s.find(id))
+}
+
+const UsersMemory = $Layer.effect(Users, $Effect.gen(function*() {
+  const users = new Map([["1", new User({ id: "1", name: "Ann", role: "admin" })]])
+
+  const find: Users["Service"]["find"] = $Effect.fn("Users.find")(function*(id) {
+    const user = users.get(id)
+    if (!user) { return yield* $Effect.fail(new NotFound({ id })) }
+    return user
+  })
+
+  return Users.of({ find })
+}))
+
+const greeting = $Effect.fn("greeting")(function*(id: string) {
+  const $1 = yield* $Effect.gen(function*() { return { $k: "next" as const, $v: yield* $run(Users.find(id)) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    if ($Predicate.isTagged($e, "NotFound" satisfies $Tag<typeof $e>)) {
+      return { $k: "return" as const, $v: "hello, stranger" }
+    } else {
+      return yield* $Effect.fail($e)
+    }
+  })))
+  if ($1.$k === "return") return $1.$v
+  const user = $1.$v
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+})
+
+export {}
+```
 
 ## Helpers
 
@@ -75,7 +171,31 @@ The following are compile errors, each with a message that names the replacement
 - a braceless `if` or loop body;
 - an expression statement whose only effect is its value, such as `x * 2`.
 
+```ts effect
+export const same = (a: number, b: number) => a === b
+```
+
+```text diagnostics
+1:49: effect1004: '===' is not part of the language; '==' is already strict
+```
+
+```ts effect body
+if (ready) return
+```
+
+```text diagnostics
+1:12: effect1004: The body of 'if' needs braces
+```
+
 **Compiles to.** `==` becomes `===` and `!=` becomes `!==`.
+
+```ts effect
+export const same = (a: number, b: number) => a == b && a != 0
+```
+
+```ts output
+export const same = (a: number, b: number) => a === b && a !== 0
+```
 
 **Tests.** Have: D `removed_typescript_syntax`, `type_assertions`, `unused_values`. Add: D for `!==`, generators,
 `namespace`, `declare`, decorators, and a braceless loop body.
@@ -96,12 +216,27 @@ fn first<A>(xs: readonly A[]) { … }          // generic
 fn retried(n: number) { … }.pipe(Effect.retry({ times: 2 }))
 ```
 
-**Compiles to.**
-```ts
+**Compiles to.** `Effect.fn` with the name, or `Effect.fnUntraced` without one. Arguments of `.pipe` after the body become
+the extra arguments of `Effect.fn`.
+
+```ts effect
+fn load(id: string) {
+  return Users.find(id)!
+}
+const twice = fn (x: number) { return x * 2 }
+fn first<A>(xs: readonly A[]) { return xs[0] }
+fn retried(url: string) {
+  return Http.get(url)!
+}.pipe(Effect.retry({ times: 2 }))
+```
+
+```ts output
 const load = $Effect.fn("load")(function*(id: string) { … })
-const twice = $Effect.fnUntraced(function*(x: number) { … })
-const first = $Effect.fn("first")(function*<A>(xs: readonly A[]) { … })
-const retried = $Effect.fn("retried")(function*(n: number) { … }, ($effect, n) => $effect.pipe(Effect.retry({ times: 2 })))
+const twice = $Effect.fnUntraced(function*(x: number) { return x * 2 })
+const first = $Effect.fn("first")(function*<A>(xs: readonly A[]) { return xs[0] })
+const retried = $Effect.fn("retried")(function*(url: string) {
+  …
+}, ($effect, url) => $effect.pipe(Effect.retry({ times: 2 })))
 ```
 
 **Rules.** A generic `fn` writes all of its signature or none of it. A named `fn` directly in a `layer` body is a method
@@ -113,19 +248,28 @@ of the service.
 
 **Syntax.** `fn f(…): A throws E uses R { … }`. Each part is optional and in this order; `never` declares none.
 
-**Compiles to.**
+**Compiles to.** A full signature becomes the generator's return type. A partial one becomes checks after the function,
+and `$ret<A>(…)` at every `return`; the first check is mapped onto the result type, the second onto `throws`, and a
+third (for `uses`) onto `uses`.
 
-- A full signature becomes the generator's return type:
-  ```ts
-  function*(id: string): $Effect.fn.Return<string, NotFound, Users> { … }
-  ```
-- A partial signature becomes checks after the function, and `$ret<A>(…)` at every `return`:
-  ```ts
-  $Effect.fn("f")(function*(id: string) { return $ret<string>(…) })
-    satisfies (...args: never) => $Effect.Effect<string, unknown, unknown>
-    satisfies (...args: never) => $Effect.Effect<unknown, NotFound, unknown>
-  ```
-  The first check is mapped onto the result type, the second onto `throws`, and a third (for `uses`) onto `uses`.
+```ts effect
+fn find(id: string): User throws NotFound uses Users {
+  return Users.find(id)!
+}
+fn name(id: string): string throws NotFound {
+  return Users.find(id)!.name
+}
+```
+
+```ts output
+const find = $Effect.fn("find")(function*(id: string): $Effect.fn.Return<User, NotFound, Users> {
+```
+
+```ts output
+const name = $Effect.fn("name")(function*(id: string) {
+  return $ret<string>((yield* $run(Users.find(id))).name)
+}) satisfies (...args: never) => $Effect.Effect<string, unknown, unknown> satisfies (...args: never) => $Effect.Effect<unknown, NotFound, unknown>
+```
 
 **Rules.** A recursive `fn`, or a cycle of `fn`s, needs a full signature. Without one, `tsc` reports `TS7022` at the
 name and `TS7024` at `fn`.
@@ -141,12 +285,32 @@ a mismatch in `uses`; R for a recursive `fn` with a full signature and for mutua
 
 **Syntax.** `expr!` runs the effect `expr` and gives its result.
 
-**Compiles to.** `yield* $run(expr)`; in an operand position, `(yield* $run(expr))`.
+**Compiles to.** `yield* $run(expr)`, in parentheses where it is an operand.
+
+```ts effect
+fn greet(id: string) {
+  const user = Users.find(id)!
+  return `hello, ${Users.find(id)!.name}`
+}
+```
+
+```ts output
+  const user = yield* $run(Users.find(id))
+  return `hello, ${(yield* $run(Users.find(id))).name}`
+```
 
 **Rules.**
 
 - `!` outside an `fn` or `layer` body is an error.
 - A `!` on the next line, with nothing after it, is an error: `!` stays on the line of its operand.
+
+```ts effect
+const user = Users.find("1")!
+```
+
+```text diagnostics
+1:29: effect1002: '!' is only allowed in fn and layer bodies; it runs an effect, and TypeScript's non-null assertion is not part of the language
+```
 
 **Guarantees.** `!` on anything but an effect is `TS2488` at the `!`, with the message
 `'!' expects an effect, but got: <type>`.
@@ -160,6 +324,16 @@ a mismatch in `uses`; R for a recursive `fn` with a full signature and for mutua
 
 **Compiles to.** `$drop(call) satisfies void`, with the check mapped onto the start of the call.
 
+```ts effect body
+console.log("saving")
+Users.save(user)!
+```
+
+```ts output
+$drop(console.log("saving")) satisfies void
+yield* $run(Users.save(user))
+```
+
 **Guarantees.** A call that returns an effect is `TS1360` at the call:
 `'!' is missing, so this effect never runs`. A call whose type is `any` passes.
 
@@ -169,11 +343,18 @@ a mismatch in `uses`; R for a recursive `fn` with a full signature and for mutua
 
 **Syntax.** `await promise`, `await fetch(url, { signal: await.signal })`, `try call()`.
 
-**Compiles to.**
-```ts
-(yield* $unpanic($Effect.tryPromise(() => promise)))
-(yield* $unpanic($Effect.tryPromise(($signal) => fetch(url, { signal: $signal }))))
-(yield* $unpanic($Effect.try(() => call())))
+**Compiles to.** `Effect.tryPromise` and `Effect.try`, wrapped in `$unpanic`, which turns a panic back into a defect.
+
+```ts effect body
+const res = await fetch(url, { signal: await.signal })
+const data = await res.json()
+const value = try JSON.parse(data.text)
+```
+
+```ts output
+const res = (yield* $unpanic($Effect.tryPromise(($signal) => fetch(url, { signal: $signal }))))
+const data = (yield* $unpanic($Effect.tryPromise(() => res.json())))
+const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 ```
 
 **Rules.**
@@ -202,6 +383,25 @@ contains `!`. Add:
 | `throw e` | `return yield* $Effect.fail(e)` | `throw e` |
 | `panic(x)` | `(yield* $Effect.die(x))` | `$panic(x)`: throws `x` if it is an `Error`, else an `Error` with `x` as its message and `cause`, marked with `Symbol.for("effect-lang/panic")` |
 
+```ts effect
+fn find(id: string) {
+  if (id == "") { throw new NotFound({ id }) }
+  return lookup(id) ?? panic("lookup returned nothing")
+}
+function positive(n: number) {
+  if (n <= 0) { panic(`not positive: ${n}`) }
+  return n
+}
+```
+
+```ts output
+  if (id === "") { return yield* $Effect.fail(new NotFound({ id })) }
+  return lookup(id) ?? (yield* $Effect.die("lookup returned nothing"))
+…
+function positive(n: number) {
+  if (n <= 0) { $panic(`not positive: ${n}`) }
+```
+
 **Guarantees.**
 
 - `throw` puts the error in the function's type.
@@ -227,28 +427,66 @@ try { … }
   catch (e) { … }                          // every other error; must come last
 ```
 
-**Compiles to.** The `try` block and the `catch` arms become two generators:
-```ts
-yield* $Effect.gen(function*() { …try block… }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
-  if ($Predicate.isTagged($e, "Banned" satisfies $Tag<typeof $e>)) {
-    const e = $e;
-    …
-  } else if (…) {
-    …
-  } else {
-    return yield* $Effect.fail($e)          // a tag no arm handles propagates
+**Compiles to.** The `try` block and the `catch` arms become two generators. The arms test the tag of the error in
+order, and a tag no arm handles fails again:
+
+```ts effect
+fn profile(id: string) {
+  return try {
+    Users.find(id)!
+  } catch .NotFound {
+    guest
+  } catch (e: .Banned) {
+    banned(e.reason)
+  } catch (e: .Offline | .Overloaded) {
+    retryLater(e._tag)
   }
-})))
+}
 ```
 
-With `catch (e)`, the `try` generator also catches exceptions thrown by the code written in it:
-```ts
-$Effect.gen(function*() {
-  try { … } catch ($x) {
-    $rethrow($x)                            // a panic passes on
-    return yield* $Effect.fail(new $Cause.UnknownError($x))
+```ts output
+  return yield* $Effect.gen(function*() {
+    return yield* $run(Users.find(id))
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    if ($Predicate.isTagged($e, "NotFound" satisfies $Tag<typeof $e>)) {
+      return guest
+    } else if ($Predicate.isTagged($e, "Banned" satisfies $Tag<typeof $e>)) {
+      const e = $e;
+      return banned(e.reason)
+    } else if ($Predicate.isTagged($e, "Offline" satisfies $Tag<typeof $e>) || $Predicate.isTagged($e, "Overloaded" satisfies $Tag<typeof $e>)) {
+      const e = $e;
+      return retryLater(e._tag)
+    } else {
+      return yield* $Effect.fail($e)  // a tag no arm handles propagates
+    }
+  })))
+```
+
+With `catch (e)`, the `try` generator also catches exceptions thrown by the code written in it, and the arm handles
+every error:
+
+```ts effect
+fn parse(text: string) {
+  return try {
+    JSON.parse(text)
+  } catch (e) {
+    null
   }
-})
+}
+```
+
+```ts output
+    try {
+    …
+    } catch ($x) {
+      $rethrow($x)  // a panic passes on
+      return yield* $Effect.fail(new $Cause.UnknownError($x))
+    }
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    {
+      const e = $e;
+      return null
+    }
 ```
 
 How the generators complete depends on how the `try` is used; see [Blocks](#blocks).
@@ -259,6 +497,14 @@ How the generators complete depends on how the `try` is used; see [Blocks](#bloc
 - `catch e` and `catch .A(e)`, the old forms, are errors that show the new form.
 - `catch (e: NotFound)` without the dot is an error, as is `catch ({ x })` without tags.
 - In a plain function, `try`, `catch (e)` and `finally` are JavaScript's, and `catch (e)` rethrows a panic.
+
+```ts effect body
+try { Mail.send(user)! }
+```
+
+```text diagnostics
+1:1: effect1001: 'try' needs at least one 'catch'
+```
 
 **Guarantees.**
 
@@ -305,23 +551,54 @@ for (let attempt = 1; ; attempt++) {
 }
 ```
 
-**Compiles to.** A block completes in one of two ways:
+**Compiles to.** A block completes in one of two ways.
 
-- **Transparent.** No `return`, `break` or `continue` leaves the block, or the block is the function's result or last
-  statement. Its generator returns the block's value, or nothing:
-  ```ts
-  const user = yield* $Effect.gen(function*() { return yield* $run(Users.find(id)) }).pipe(…)
-  ```
-- **Wrapped.** Otherwise, each completion of the generator is an object `{ $k: "next" | "return" | "break" | "continue",
-  $v }`, and the enclosing code dispatches on `$k`:
-  ```ts
+**Transparent.** No `return`, `break` or `continue` leaves the block, or the block is the function's result or last
+statement. Its generator returns the block's value, or nothing:
+
+```ts effect
+fn load(id: string) {
+  const user = try { Users.find(id)! } catch .NotFound { guest }
+  return user.name
+}
+```
+
+```ts output
+  const user = (yield* $Effect.gen(function*() { return yield* $run(Users.find(id)) }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    …
+  }))))
+  return user.name
+```
+
+**Wrapped.** Otherwise, each completion of the generator is an object `{ $k: "next" | "return" | "break" | "continue",
+$v }`, and the enclosing code dispatches on `$k`:
+
+```ts effect
+fn load(id: string) {
+  const user = try {
+    if (id == "root") { return "admin" }
+    Users.find(id)!
+  } catch .NotFound {
+    guest
+  }
+  return user.name
+}
+```
+
+```ts output
   const $1 = yield* $Effect.gen(function*() {
     if (id === "root") { return { $k: "return" as const, $v: "admin" } }
     return { $k: "next" as const, $v: yield* $run(Users.find(id)) }
-  }).pipe(…)
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    if ($Predicate.isTagged($e, "NotFound" satisfies $Tag<typeof $e>)) {
+      return { $k: "next" as const, $v: guest }
+    } else {
+      return yield* $Effect.fail($e)
+    }
+  })))
   if ($1.$k === "return") return $1.$v
   const user = $1.$v
-  ```
+```
 
 **Change.** Completions no longer carry assigned variables, and `$read`/`$carry`, `assigned_outer` and the
 definite-assignment analysis are removed. The rule above needs a scope-aware check of assignment targets instead.
@@ -340,25 +617,42 @@ Remove: the fixtures and type-error cases that assign outer variables in blocks 
 or operand, or as the last line of another block used as a value. The value is the last line of the arm that ran.
 That last line can also be `return`, `throw`, `break`, `continue` or `panic(…)`.
 
-**Compiles to.** A value block inside an expression runs as statements before the statement that holds it, and its
-value goes into a temporary:
-```ts
+**Compiles to.** A block that is a single generator stays in the expression, as `(yield* …)`. A block that needs
+statements, such as a `match`, runs before the statement that holds it, and its value goes into a temporary:
+
+```ts effect body
 console.log(id, match (id) { "a" => 1, _ => 2 })
-// becomes
-let $5
-if ("a" === id) { $5 = 1 } else { $5 = 2 }
-$drop(console.log(id, $5)) satisfies void
+```
+
+```ts output
+let $1
+if ("a" === id) {
+  $1 = 1
+} else {
+  $1 = 2
+}
+$drop(console.log(id, $1)) satisfies void
 ```
 
 - **Evaluation order is kept.** An operand left of the block that is not a plain name or literal moves into a
   temporary first, and so does a name that the block assigns.
 - **Short circuits are kept.** On the right of `&&`, `||` and `??`, in a branch of `? :`, and on the right of `&&=`,
   `||=` and `??=` with a name as target, the statements run only when the operator would evaluate them:
-  ```ts
-  let $4 = ok
-  if ($4) { …; $4 = $3 }
-  const a = $4
-  ```
+
+```ts effect body
+return cached ?? match (n) { 1 => "one", _ => "many" }
+```
+
+```ts output
+let $2
+$2 = cached
+if ($2 === undefined || $2 === null) {
+  let $1
+  …
+  $2 = $1
+}
+return $2
+```
 
 **Rules.** A block cannot stand where it would not run before its statement. These are errors:
 
@@ -380,13 +674,32 @@ D `blocks_used_as_values`, `places_that_cannot_hold_blocks`. Add:
 ## `if` and loops
 
 **Compiles to.** `if`, `for … of`, the counting `for`, `while` and `do … while` are copied, except when the condition
-is a value block:
-```ts
-while (true) { <statements>; if (!(<condition>)) break; <body> }                  // while
-while (true) { $3: { <body> } <statements>; if (!(<condition>)) break }           // do … while
+is a value block that needs statements. Then `while` checks the condition at the top of an endless loop, and
+`do … while` at the bottom, where a `continue` of the body becomes a `break` out of a labelled block, so that the
+condition still runs. The label is written only when the body has a `continue`.
+
+```ts effect body
+while (match (queue.peek()) { "stop" => false, _ => true }) {
+  queue.take()
+}
+do {
+  if (queue.skip()) { continue }
+  queue.take()
+} while (match (queue.peek()) { "stop" => false, _ => true })
 ```
-In the `do … while` form, a `continue` in the body becomes `break $3`, so that the condition still runs. The label is
-written only when the body has a `continue`.
+
+```ts output
+while (true) {
+  let $1
+  …
+  if (!($1)) break
+  …
+while (true) {
+  $5: {
+  if (queue.skip()) { break $5 }
+  …
+  if (!($3)) break
+```
 
 **Rules.** `if` and `for` cannot be used as values. A comma expression is allowed only in a counting `for`'s update.
 
@@ -402,20 +715,37 @@ const h = open(path)! release close(h)!  // releases when the enclosing scope cl
 scope { … }                              // a scope of its own, which is a block
 ```
 
-**Compiles to.**
-```ts
-// defer in an fn body: the body runs in a scope of its own
-return yield* $Effect.scopedWith(($s1) => $Effect.gen(function*() {
-  yield* $Effect.provideService($Effect.addFinalizer(() =>
-    $Effect.asVoid($Effect.orDie($Effect.gen(function*() { … })))), $Scope.Scope, $s1)
-  …
+**Compiles to.** An `fn` body with a `defer` runs in a scope of its own, and the `defer` adds a finalizer to it. A
+`release` is `Effect.acquireRelease`, and its body runs when the enclosing scope closes. A `defer` in a `layer` body
+adds a finalizer to the layer.
+
+```ts effect
+fn copy(from: string, to: string) {
+  const input = Files.open(from)! release Files.close(input)!
+  defer Log.info("copied")!
+  return Files.copy(input, to)!
+}
+```
+
+```ts output
+  return yield* $Effect.scopedWith(($s1) => $Effect.gen(function*() {
+  const input = yield* $Effect.acquireRelease(Files.open(from), (input) => $Effect.orDie($Effect.gen(function*() { yield* $run(Files.close(input)) })))
+  yield* $Effect.provideService($Effect.addFinalizer(() => $Effect.asVoid($Effect.orDie($Effect.gen(function*() { yield* $run(Log.info("copied")) })))), $Scope.Scope, $s1)
+  return yield* $run(Files.copy(input, to))
+```
+
+```ts effect body
+scope {
+  const a = Files.open("a")! release Files.close(a)!
+  Files.read(a)!
+}
+```
+
+```ts output
+yield* $Effect.scoped($Effect.gen(function*() {
+  const a = yield* $Effect.acquireRelease(Files.open("a"), (a) => $Effect.orDie($Effect.gen(function*() { yield* $run(Files.close(a)) })))
+  yield* $run(Files.read(a))
 }))
-// defer in a layer body: a finalizer of the layer
-yield* $Effect.addFinalizer(() => $Effect.asVoid($Effect.orDie($Effect.gen(function*() { … }))))
-// release
-const h = yield* $Effect.acquireRelease(open(path), (h) => $Effect.orDie($Effect.gen(function*() { … })))
-// scope
-yield* $Effect.scoped($Effect.gen(function*() { … }))
 ```
 
 **Rules.**
@@ -426,8 +756,8 @@ yield* $Effect.scoped($Effect.gen(function*() { … }))
 
 **Decision D2 (Change).** Today `defer` may stand in any block, such as a loop body, and that block silently becomes a
 generator. Under [the block rule](#blocks), it would also stop assigning outer variables, with no keyword to show why.
-Proposal: `defer` is allowed only directly in an `fn` body, a `layer` body or a `scope` block. Cleanup per loop
-iteration is written as:
+`defer` is allowed only directly in an `fn` body, a `layer` body or a `scope` block. Cleanup per loop iteration is
+written as:
 ```ts
 for (const path of paths) {
   scope {
@@ -448,19 +778,34 @@ for (const path of paths) {
 
 ## `each`, `for … par`, `each … par` and `par`
 
-**Compiles to.**
-```ts
-// each (sequential), as a value: a loop in the same generator
-const $4 = []
-for (const id of ids) { $4.push(…) }
-// each … par N
-$some(yield* $Effect.forEach(ids, (id) => $Effect.gen(function*() { …; return value }), { concurrency: N }))
-// for … par N
-yield* $Effect.forEach(ids, (id) => $Effect.gen(function*() { … }), { concurrency: N, discard: true })
-// par(a, b)
-yield* $run($Effect.all([a, b], { concurrency: "unbounded" }))
+**Compiles to.** A sequential `each` is a loop in the same generator that collects its values. `each … par` and
+`for … par` are `Effect.forEach` with the limit as `concurrency`; `continue` in a `par` body returns `$none`, which
+`$some` drops, and `$some` is used only when the body has a `continue`. `par(a, b)` is `Effect.all`.
+
+```ts effect
+fn names(ids: string[]) {
+  const sequential = each (const id of ids) { Users.find(id)!.name }
+  const parallel = each (const id of ids) par 8 {
+    if (id == "") { continue }
+    Users.find(id)!.name
+  }
+  for (const id of ids) par Infinity { Users.touch(id)! }
+  const [a, b] = par(Users.find("a"), Users.find("b"))!
+  return [sequential, parallel, a, b]
+}
 ```
-`continue` in a `par` body returns `$none`, which `$some` drops. `$some` is used only when the body has a `continue`.
+
+```ts output
+  const $1 = []
+  for (const id of ids) { $1.push((yield* $run(Users.find(id))).name) }
+  const sequential = $1
+  const parallel = $some(yield* $Effect.forEach(ids, (id) => $Effect.gen(function*() {
+    if (id === "") { return $none }
+    return (yield* $run(Users.find(id))).name
+  }), { concurrency: 8 }))
+  yield* $Effect.forEach(ids, (id) => $Effect.gen(function*() { yield* $run(Users.touch(id)) }), { concurrency: Infinity, discard: true })
+  const [a, b] = yield* $run($Effect.all([Users.find("a"), Users.find("b")], { concurrency: "unbounded" }))
+```
 
 **Rules.**
 
@@ -489,23 +834,47 @@ match (subject) {
 x is .Cash          x is not .Card | .Cash
 ```
 
-**Compiles to.** An `if` chain in the same generator. Each test puts the pattern first, so that an impossible pattern
-is reported at it. A missing case reaches `$Function.absurd`, mapped onto `match`:
-```ts
-if ("Card" === p._tag) {
-  const { last4 } = p
-  …
-} else if ("Transfer" === p._tag || "Cash" === p._tag) {
-  const p = …
-} else {
-  throw $Function.absurd(p)
+**Compiles to.** An `if` chain in the same generator, or in a block of the arrow it stands in. Each test puts the
+pattern first, so that an impossible pattern is reported at it. A missing case reaches `$Function.absurd`, mapped onto
+`match`. As a value, the arms assign a temporary.
+
+```ts effect
+const label = (p: Payment) => match (p) {
+  .Card({ last4 }) => `card ${last4}`,
+  .Transfer | .Cash(q) => q._tag,
+}
+const status = (code: number) => match (code) {
+  200 | 201 => "ok",
+  _ => "other",
 }
 ```
 
+```ts output
+const label = (p: Payment) => { let $1; if ("Card" === p._tag) {
+  const { last4 } = p
+  $1 = `card ${last4}`
+} else if ("Transfer" === p._tag || "Cash" === p._tag) {
+  const q = p
+  $1 = q._tag
+} else {
+  throw $Function.absurd(p)
+}; return $1 }
+const status = (code: number) => { let $2; if (200 === code || 201 === code) {
+```
+
 - A subject that is not a name, or that a pattern rebinds, goes into a temporary.
-- As a value, the arms assign a temporary.
 - `x is .T` becomes `x._tag === "T"`, or `?._tag` after optional chaining.
 - `x is .A | .B` becomes `$is(x, ["A", "B"])`, and `is not` negates either form.
+
+```ts effect
+const isCash = (p: Payment) => p is .Cash
+const isOther = (p?: Payment) => p?.method is not .Card | .Transfer
+```
+
+```ts output
+const isCash = (p: Payment) => p._tag === "Cash"
+const isOther = (p?: Payment) => !$is(p?.method, ["Card", "Transfer"])
+```
 
 **Rules.**
 
@@ -530,10 +899,20 @@ if ("Card" === p._tag) {
 
 ## Variants
 
-**Compiles to.**
+**Compiles to.** The short form is an object literal with its tag; the full form calls the constructor that the `enum`
+defines.
 
-- `.Card({ last4 })` becomes `({ _tag: "Card" as const, last4 })`, and `.Cash()` becomes `({ _tag: "Cash" as const })`.
-- `Payment.Card(…)` calls the constructor that the `enum` defines.
+```ts effect
+const a: Payment = .Card({ last4: "4242" })
+const b: Payment = .Cash()
+const c = Payment.Card({ last4: "4242" })
+```
+
+```ts output
+const a: Payment = ({ _tag: "Card" as const, last4: "4242"  })
+const b: Payment = ({ _tag: "Cash" as const })
+const c = Payment.Card({ last4: "4242" })
+```
 
 **Rules.** A bare `.Cash` as a value and `.Cash()` as a pattern are errors.
 
@@ -546,32 +925,59 @@ if ("Card" === p._tag) {
 
 **Syntax.** `struct`, `error`, `enum`, schema-backed `type`, `where`, getters.
 
-**Compiles to.**
-```ts
-class Order extends $Schema.Class<Order>("<key>/Order")({
-  id: $Schema.String,
-  total: $Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)),
-  payment: Payment,
-  note: $Schema.optional($Schema.String),
-}) {
-  static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(Order))(input)
-  static encode = (value: Order) => $Schema.encodeEffect($Schema.toCodecJson(Order))(value)
-  get label() { … }                                      // getters, copied; a getter's body is plain code
+**Compiles to.** A `struct` is a `Schema.Class`, an `error` a `Schema.TaggedError` and an `enum` a
+`Schema.TaggedUnion` with a constructor for each variant. A schema-backed `type` is a schema constant with the type of
+the same name. Each gets `decode` and `encode` over the JSON form; a getter is copied into the class.
+
+```ts effect
+import { Schema } from "effect"
+
+enum Payment {
+  Card { last4: string }
+  Cash
 }
-class NotFound extends $Schema.TaggedError<NotFound>()("NotFound", { id: $Schema.String }) {
-  …decode, encode…
-  override get message() { … }
+type Reason = "limit" | "fraud"
+struct Order {
+  id: string
+  total: number where Schema.isGreaterThanOrEqualTo(0)
+  payment: Payment
+  note?: string
+  get label() { return `order ${this.id}` }
 }
+error Declined {
+  reason: Reason
+  get message() { return `declined: ${this.reason}` }
+}
+```
+
+```ts output
 const $Enum_Payment = $Schema.TaggedUnion({ Card: { last4: $Schema.String }, Cash: {} })
 type Payment = typeof $Enum_Payment.Type
-const Payment = globalThis.Object.assign($Enum_Payment, { Card: (fields) => …, Cash: () => …, decode, encode })
-const $Type_Reason = $Schema.Literals(["limit", "fraud"]).annotate({ identifier: "Reason" })
+const Payment = globalThis.Object.assign($Enum_Payment, {
+  Card: (fields: Parameters<typeof $Enum_Payment.cases.Card.make>[0]) => $Enum_Payment.cases.Card.make(fields),
+  Cash: () => $Enum_Payment.cases.Cash.make({}),
+  …
+})
+const $Type_Reason = $Schema.Literals(["limit", "fraud"]).annotate({ identifier: "app/src/main/Reason" })
 type Reason = typeof $Type_Reason.Type
-const Reason = globalThis.Object.assign($Type_Reason, { decode, encode })
+```
+
+```ts output
+class Order extends $Schema.Class<Order>("app/src/main/Order")({ id: $Schema.String, total: $Schema.Number.check(Schema.isGreaterThanOrEqualTo(0)), payment: Payment, note: $Schema.optional($Schema.String) }) {
+  static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(Order))(input)
+  static encode = (value: Order) => $Schema.encodeEffect($Schema.toCodecJson(Order))(value)
+  get label() { return `order ${this.id}` }
+}
+class Declined extends $Schema.TaggedError<Declined>()("Declined", { reason: Reason }) {
+  …
+  override get message() { return `declined: ${this.reason}` }
+}
 ```
 
 - A reference to a declaration further down becomes `$Schema.suspend(() => X)`.
 - A reference inside a cycle also gets the type `$Schema.Codec<X, $Encoded_X>`, with a generated `$Encoded_X`.
+- The identifier of a `struct` or schema-backed `type` starts with the file's [key](#services-and-layers); an `error`'s
+  tag is its name.
 
 **Rules.**
 
@@ -581,6 +987,14 @@ const Reason = globalThis.Object.assign($Type_Reason, { decode, encode })
 - There are no methods, setters or `static` members.
 - An `enum` variant cannot be named like a member of a schema (`Type`, `Encoded`, …).
 - A cycle cannot go through a `type` alias.
+
+```ts effect
+struct Shape { corners: Map<string, number> }
+```
+
+```text diagnostics
+1:25: effect1005: Generic types are not supported in fields
+```
 
 **Guarantees.**
 
@@ -604,19 +1018,44 @@ service Users { fn find(id: string): User throws NotFound }
 layer UsersMemory(seed: User[]): Users { const all = …; fn find(id) { … } }
 ```
 
-**Compiles to.**
-```ts
+**Compiles to.** A `service` is a `Context.Service` with a static accessor for each method, and a `layer` is
+`Layer.effect` over a generator that returns the service's methods. A layer with parameters is a function that
+returns the layer.
+
+```ts effect
+service Users {
+  fn find(id: string): User throws NotFound
+}
+layer UsersMemory(seed: User[]): Users {
+  const all = new Map(seed.map((u) => [u.id, u]))
+  fn find(id) {
+    const user = all.get(id)
+    if (user == undefined) { throw new NotFound({ id }) }
+    return user
+  }
+}
+```
+
+```ts output
 class Users extends $Context.Service<Users, {
   find(id: string): $Effect.Effect<User, NotFound, never>
-}>()("<key>/Users") {
+}>()("app/src/main/Users") {
   static find = (id: string) => Users.use(($s) => $s.find(id))
 }
 const UsersMemory = (seed: User[]) => $Layer.effect(Users, $Effect.gen(function*() {
-  const all = …
-  const find: Users["Service"]["find"] = $Effect.fn("Users.find")(function*(id) { … })
+  const all = new Map(seed.map((u) => [u.id, u]))
+  const find: Users["Service"]["find"] = $Effect.fn("Users.find")(function*(id) {
+    …
+  })
+  …
   return Users.of({ find })
 }))
 ```
+
+A service's key is the file's key and the service's name. The file's key is the `name` of the nearest `package.json`
+above the file, then the file's path from that directory without its extension: `app/src/main` here. Without a
+`name`, it is the path alone; without a `package.json`, the file's name. Every tool computes it the same way, so a
+file has the same keys in `tsc`, in a bundle and under `effect-lang`.
 
 **Rules.**
 
@@ -675,13 +1114,12 @@ What `tsc` reports differs from the corresponding TypeScript in these cases, and
 
 | Kind | Where | Pins |
 |---|---|---|
-| Specification | `tests/spec.rs` | each "Compiles to" block and each example of this document, as described in D3 |
+| Documentation | `tests/docs.rs`, `just grammar-test` | the examples of this document, the reference and the skill, as [Reading the examples](#reading-the-examples) describes |
 | Diagnostics | `tests/diagnostics.rs` | one `check` per compile error of this document, one `valid` per documented non-error |
 | Type errors | `tests/type-errors` | each "Guarantees" entry, with line and column |
 | Type check | `tests/fixtures` through `tsc` | that accepted code type-checks |
 | Runtime | `tests/*.test.ts` | the behaviour each section describes |
-| Formatter | `tests/format.rs` | layout, and that formatting changes no tree and no diagnostic |
-| Documentation | `tests/format.rs` | that every example in the reference and the skill compiles with no diagnostic |
+| Formatter | `tests/format.rs` | layout, and that formatting changes no tree and no diagnostic, on the fixtures and the examples |
 
 ### Fixes found by the coverage audit
 

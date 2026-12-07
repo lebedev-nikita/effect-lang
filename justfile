@@ -31,16 +31,17 @@ test: wasm install
 grammar: install
     cd editors/tree-sitter-effect && ./node_modules/.bin/tree-sitter generate
 
-# Check that the grammar parses every fixture without errors.
+# Check that the grammar parses every fixture and every example of the documentation without errors.
 [script("bash", "-euo", "pipefail")]
 grammar-test: install
     cd editors/tree-sitter-effect
     status=0
-    for f in ../../tests/fixtures/*.effect ../../tests/type-errors/*.effect; do
+    for f in ../../tests/fixtures/*.effect ../../tests/type-errors/*.effect ../../tests/cli/*.effect; do
       if ./node_modules/.bin/tree-sitter parse "$f" | grep -qE "ERROR|MISSING"; then
         echo "parse errors in $f"; status=1
       fi
     done
+    node test/examples.mts || status=1
     exit $status
 
 # Build the VS Code extension package.

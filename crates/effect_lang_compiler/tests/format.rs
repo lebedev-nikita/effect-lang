@@ -2,6 +2,8 @@
 //! it, up to whitespace, quotes, semicolons and trailing commas. Formatting twice changes nothing,
 //! and every comment survives.
 
+mod common;
+
 use std::path::Path;
 
 use effect_lang_compiler::format::{FormatOptions, TrailingComma, format};
@@ -177,58 +179,11 @@ fn sources() -> Vec<(String, String)> {
             ));
         }
     }
-    // The complete examples of the language reference.
-    let doc = std::fs::read_to_string(root.join("docs/language.md")).unwrap();
-    for (i, block) in doc.split("```ts\n").skip(1).enumerate() {
-        let code = &block[..block.find("```").unwrap()];
-        if !code.contains('…') && !code.contains("import * as $") && parse_module(code).1.is_empty()
-        {
-            out.push((format!("docs/language.md block {i}"), code.to_string()));
-        }
-    }
-    for (name, code) in skill_examples() {
-        out.push((name, code));
-    }
+    // The examples of the documentation.
+    out.extend(common::all_examples());
     out.push(("stress".into(), STRESS.to_string()));
     out.push(("edge cases".into(), EDGE.to_string()));
     out
-}
-
-/// The `effect` code blocks of the agent skill shipped with the compiler package.
-fn skill_examples() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/core/skills/effect-lang");
-    let mut files = vec![dir.join("SKILL.md")];
-    let mut refs: Vec<_> = std::fs::read_dir(dir.join("references"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .collect();
-    refs.sort();
-    files.extend(refs);
-    let mut out = Vec::new();
-    for f in files {
-        let text = std::fs::read_to_string(&f).unwrap();
-        for (i, block) in text.split("```effect\n").skip(1).enumerate() {
-            let code = &block[..block.find("```").unwrap()];
-            out.push((format!("{} block {i}", f.display()), code.to_string()));
-        }
-    }
-    out
-}
-
-/// Agents learn the language from the skill, so its examples must compile without diagnostics.
-#[test]
-fn skill_examples_compile() {
-    let examples = skill_examples();
-    assert!(examples.len() > 10);
-    for (name, code) in examples {
-        let out = compile(&code, &Options::default());
-        assert!(
-            out.diagnostics.is_empty(),
-            "{name}:\n{code}\n{:#?}",
-            out.diagnostics
-        );
-    }
 }
 
 fn variants() -> Vec<FormatOptions> {

@@ -7,7 +7,7 @@ keywords.
 Source files use the `.effect` extension. The compiler, its tools and the editor support are described in
 [architecture](architecture.md). The generated code targets `effect@4.2` and is checked with `typescript@7.1.1-rc`.
 
-```ts
+```ts effect
 error NotFound { id: string }
 
 struct User {
@@ -84,7 +84,7 @@ Semicolons are optional. A newline ends a statement, except:
 - inside a type, before a line that starts with `|`, `&`, `?` or `:`;
 - between the `}` of a `do` block and its `while`.
 
-```ts
+```ts effect body
 const user = Users.find(id)
   .pipe(Effect.retry({ times: 3 }))!     // continues the previous line
 const label = user.active
@@ -110,7 +110,7 @@ parentheses.
 valid as property names, so `text.match(re)` and `result.error` work. A library export with one of these names is
 renamed where it is imported or destructured:
 
-```ts
+```ts effect
 import { match as matchPattern } from "ts-pattern"
 const { error: failure } = result
 ```
@@ -130,7 +130,7 @@ Every function returns with `return`, as in TypeScript: `fn`, arrow functions wi
 declarations, methods and layer methods. An arrow function with an expression body returns that expression. A function
 that ends without `return` returns `undefined`.
 
-```ts
+```ts effect
 fn firstAvailable(ids: string[]) {
   for (const id of ids) {
     const item = Stock.check(id)!
@@ -150,7 +150,7 @@ is usually a missing `return`.
 `try`, `scope`, `each` and `match` give a value when it is used: on the right of `=`, after `return`, as an argument or
 operand, or on the last line of another block used as a value. The value is the last line of the block that ran.
 
-```ts
+```ts effect body
 const user = try {
   if (id == "root") { return admin }       // leaves the function
   const found = Users.find(id)!
@@ -175,7 +175,7 @@ parameter or an argument of an optional call (`o?.f(…)`). As the right side of
 
 The same constructs written as statements give no value, and their blocks are ordinary blocks:
 
-```ts
+```ts effect body
 try {
   Mail.send(user)!
 } catch .Timeout {
@@ -192,7 +192,7 @@ A variable assigned inside such a block has the assigned type after it, as after
 `if` is a statement, as in TypeScript; for a value, write `cond ? a : b`. Parentheses and braces are required, and
 `else if` chains are written as in TypeScript. Conditions use JavaScript truthiness.
 
-```ts
+```ts effect
 if (!user) { throw new NotFound({ id }) }
 const label = n == 1 ? "item" : "items"
 ```
@@ -212,7 +212,7 @@ In [effectful code](#effects), `par N` between the header and the body of `for �
 most `N` at a time. The limit is required; write `par Infinity` to run everything at once. `continue` ends the current
 iteration; `break` and `return` are not allowed in the body.
 
-```ts
+```ts effect body
 for (const id of ids) par 8 { Stock.reserve(id)! }
 ```
 
@@ -222,7 +222,7 @@ for (const id of ids) par 8 { Stock.reserve(id)! }
 as in [blocks used as values](#blocks-used-as-values). `continue` skips the element; `break` stops and keeps the
 elements collected so far.
 
-```ts
+```ts effect body
 const names = each (const id of ids) {
   const user = Users.find(id)!
   if (user.hidden) { continue }
@@ -235,7 +235,7 @@ The list must be used; to loop for the effects alone, write `for`. `each` works 
 In effectful code, `par N` runs the iterations concurrently, at most `N` at a time, and the list keeps the input order.
 Only `continue` is allowed in its body.
 
-```ts
+```ts effect body
 const items = each (const id of ids) par 8 { Stock.check(id)! }
 ```
 
@@ -246,7 +246,7 @@ Arms are separated by commas. An arm body is an expression, a block, or one of `
 [blocks used as values](#blocks-used-as-values) when the value of the `match` is used. Patterns are literals,
 short-form [variants](#variants) and `_`; a pattern that an earlier arm already matches is a compile error.
 
-```ts
+```ts effect
 const text = match (status) {
   200 => "ok",
   404 => "missing",
@@ -271,7 +271,7 @@ const value = match (cached) {
 Several patterns can share an arm, separated by `|`. Only the last of them binds or destructures, and the binding
 covers all of them: its type is the union of the variants.
 
-```ts
+```ts effect
 const kind = match (payment) {
   .Card | .Transfer(p) => `cashless: ${p._tag}`,
   .Cash => "cash",
@@ -291,7 +291,7 @@ function nested in them.
 `fn` declares a function that returns an effect. Postfix `!` runs an effect and yields its result; failures propagate to
 the caller.
 
-```ts
+```ts effect
 fn loadProfile(id: string) {
   const user = Users.find(id)!
   const orders = Orders.byUser(id)!
@@ -306,7 +306,7 @@ const pair = fn <A, B>(a: A, b: B) { return [a, b] as const }
 
 Without `!`, a call to an `fn` is a value that can be passed around and run later. The position of `!` shows what runs:
 
-```ts
+```ts effect body
 const user = Users.find(id).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 seconds"))!
 ```
 
@@ -331,7 +331,7 @@ fn notify(to: string): void { … }
 A recursive `fn`, and each cycle of `fn`s that call each other, needs a full signature with all three parts. Without
 one, TypeScript cannot infer the type and reports `TS7022` at the name.
 
-```ts
+```ts effect
 fn depth(t: Tree): number throws never uses never {
   return t is .Leaf ? 0 : 1 + Math.max(depth(t.left)!, depth(t.right)!)
 }
@@ -348,7 +348,7 @@ In a plain function, including an arrow function inside an `fn`, `throw` throws 
 dies. Called from TypeScript, such a function throws the value when it is an `Error`, and otherwise an `Error` with
 the value as its message and `cause`.
 
-```ts
+```ts effect
 if (rows.length == 0) { throw new NotFound({ id }) }
 const address = server.address() ?? panic("server is not listening")
 ```
@@ -359,7 +359,7 @@ const address = server.address() ?? panic("server is not listening")
 [`defer`](#defer-release-and-scope). Used as a value, `try` follows the rules of
 [blocks used as values](#blocks-used-as-values).
 
-```ts
+```ts effect body
 const user = try { Users.find(id)! }
   catch .NotFound { guest }                                         // by tag
   catch (e: .Banned) { throw new Refused({ reason: e.reason }) }    // bind the error
@@ -393,7 +393,7 @@ How a library function is called depends on what it returns.
 | A value, and may throw | `try call()` | `UnknownError` |
 | A value, and does not throw | `call()` | Nothing |
 
-```ts
+```ts effect
 fn loadConfig(path: string) {
   const text = await readFile(path, "utf8")
   const json = try JSON.parse(text)
@@ -414,7 +414,7 @@ a call that returns a promise or an effect is not detected at the call; the unex
 Inside the operand of `await`, `await.signal` is the cancellation signal of the running computation. Pass it to APIs
 that accept an `AbortSignal`; otherwise a timeout stops waiting but the request keeps running.
 
-```ts
+```ts effect body
 const res = await fetch(url, { signal: await.signal })
 ```
 
@@ -423,7 +423,7 @@ const res = await fetch(url, { signal: await.signal })
 `defer` runs a statement when the enclosing block exits, however it exits. In a loop body it runs on every iteration;
 in a `layer` body it runs when the layer shuts down.
 
-```ts
+```ts effect
 fn build(dir: string) {
   const tmp = makeTempDir()!
   defer removeDir(tmp)!
@@ -434,7 +434,7 @@ fn build(dir: string) {
 `release` declares a resource that outlives the function: it is released when the caller's scope closes. The clause
 follows a `const` declaration, on the same line or at the start of the next one, and takes a statement or a block.
 
-```ts
+```ts effect
 fn openFile(path: string) {
   const handle = await fs.open(path, "w") release await handle.close()
   return handle
@@ -455,7 +455,7 @@ and `release` share the scope, so they run in reverse order of the statements th
 `scope` closes everything acquired inside it when the block exits. Used as a value, its block follows the rules of
 [blocks used as values](#blocks-used-as-values).
 
-```ts
+```ts effect body
 const text = scope {
   const file = openFile(path)!
   readAll(file)!
@@ -468,7 +468,7 @@ const text = scope {
 number of effects is fixed by the code. For collections, use [`for … par`](#loops) or [`each … par`](#each). Other
 combinators come from Effect.
 
-```ts
+```ts effect body
 const [user, orders] = par(Users.find(id), Orders.byUser(id))!
 const fiber = worker().pipe(Effect.forkChild)!
 ```
@@ -478,7 +478,7 @@ const fiber = worker().pipe(Effect.forkChild)!
 Effect combinators are applied with `.pipe(…)`, as in Effect. A `.pipe(…)` after a function body applies to the whole
 function, with the parameters in scope.
 
-```ts
+```ts effect
 fn loadName(id: string) {
   const user = Users.find(id)!
   return user.name
@@ -497,7 +497,7 @@ Declarations can appear in any order, and can refer to themselves or to each oth
 file, because `tsc` rejects a cycle that spans files, and it must go through a `struct`, `enum` or `error`: a `type`
 alias cannot be part of it.
 
-```ts
+```ts effect
 enum Payment {
   Card { last4: string }
   Transfer { iban: string }
@@ -529,7 +529,7 @@ A `struct` or `error` value is created with `new`. Every `struct`, `enum`, `erro
 form, in which `Date` is an ISO string, `bigint` and `URL` are strings, and an optional field that holds `undefined` is
 `null`; `decode` accepts a missing key or `null` for it.
 
-```ts
+```ts effect body
 const decoded = Order.decode(json)!
 const json = Order.encode(decoded)!
 const order = new Order({ id: "o1", total: 10, payment: .Cash(), tags: [] })
@@ -543,7 +543,7 @@ the language; write a function that takes the value. A getter cannot share its n
 it cannot replace `name`, `stack`, `cause` or another member that every error has. Variants of an `enum` have only
 fields.
 
-```ts
+```ts effect
 struct Money {
   amount: number
   currency: "EUR" | "USD"
@@ -568,7 +568,7 @@ error NotFound {
 rejected by `decode` and by `new`. The checks apply to the whole field type: `tags: string[] where
 Schema.isMinLength(1)` requires a non-empty array.
 
-```ts
+```ts effect
 import { Schema } from "effect"
 
 struct User {
@@ -593,7 +593,9 @@ written in the signature itself, or its library type is imported with `import ty
 A schema-backed `type`, like a `struct`, `enum` or `error`, is also a value, so a name such as `SyntaxError` or `Map`
 hides the JavaScript global in that file.
 
-```ts
+```ts effect
+struct Circle { radius: number }
+struct Square { side: number }
 type Reason = "limit" | "fraud"
 type Shape = Circle | Square
 
@@ -604,7 +606,7 @@ error Refused { reason: Reason, shape: Shape }
 
 A variant is always created with a call, with or without fields. It has a full form and a short form.
 
-```ts
+```ts effect
 const a: Payment = Payment.Card({ last4: "4242" })
 const b: Payment = .Card({ last4: "4242" })
 const c: Payment = Payment.Cash()
@@ -625,7 +627,7 @@ in parentheses, as in `catch (e: .Declined)`.
 any tagged value, including errors. After optional chaining, `order?.payment is .Cash` is `false` when `order` or
 `payment` is missing.
 
-```ts
+```ts effect body
 if (p is .Cash) { return "cash" }
 if (p is not .Card) { return `transfer to ${p.iban}` }
 return `card ${p.last4}`
@@ -697,7 +699,7 @@ layer UsersSeeded(seed: User[]): Users {
 
 A program is run at its edge by providing layers:
 
-```ts
+```ts effect
 const AppLive = Layer.mergeAll(UsersPg, OrdersPg)
 
 main().pipe(Effect.provide(AppLive), Effect.runPromise)
@@ -708,7 +710,7 @@ main().pipe(Effect.provide(AppLive), Effect.runPromise)
 Imports, including `import type`, are written as in TypeScript. Effect itself is imported like any other library.
 Libraries built on Effect need only `!`; their services appear in `uses` and are provided by their own layers.
 
-```ts
+```ts effect
 import { Effect } from "effect"
 import { HttpClient } from "effect/http"
 
@@ -722,7 +724,7 @@ fn status(url: string) {
 When a library calls your code, an ordinary callback is an arrow function. A callback that needs effects is an `fn`
 started through a runtime, one line per entry point:
 
-```ts
+```ts effect
 const runtime = ManagedRuntime.make(AppLive)
 const server = createServer((req, res) => { runtime.runFork(onRequest(req, res)) })
 ```
@@ -736,101 +738,6 @@ classes and schemas.
 
 ## What the compiler emits
 
-| Effect Lang | TypeScript with Effect 4 |
-|---|---|
-| `fn f(a) { … }` | `const f = Effect.fn("f")(function*(a) { … })` |
-| `fn (a) { … }` | `Effect.fnUntraced(function*(a) { … })` |
-| `e!` | `yield* $run(e)`, where `$run` returns its argument and only checks its type |
-| `await p` | `yield* Effect.tryPromise((signal) => p)` |
-| `try call()` | `yield* Effect.try(() => call())` |
-| `throw e` | `return yield* Effect.fail(e)` |
-| `panic(x)` | `yield* Effect.die(x)`; in a plain function, `$panic(x)`, which throws a marked exception |
-| `try { … } catch .A { … } catch (e) { … }` | A nested `Effect.gen` piped through `Effect.catchTags` and `Effect.catch` |
-| `defer s` | `Effect.scopedWith` around the enclosing block and `Scope.addFinalizer` |
-| `const x = a release r` | `yield* Effect.acquireRelease(a, (x) => Effect.orDie(r))` |
-| `scope { … }` | `yield* Effect.scoped(Effect.gen(…))` |
-| `for (const x of xs) par n { … }` | `yield* Effect.forEach(xs, …, { concurrency: n, discard: true })` |
-| `each (const x of xs) { … }` | A temporary array and a `for … of` that pushes each value |
-| `each (const x of xs) par n { … }` | `yield* Effect.forEach(xs, …, { concurrency: n })` |
-| `par(a, b)` | `Effect.all([a, b], { concurrency: "unbounded" })` |
-| `fn f() { … }.pipe(a, b)` | Extra arguments of `Effect.fn` |
-| `: A throws E uses R` | `Effect.fn.Return<A, E, R>`, or a `satisfies` check for a partial signature |
-| `decode`, `encode` | `Schema.decodeUnknownEffect` and `Schema.encodeEffect` over `Schema.toCodecJson(T)` |
-| `T where a, b` | `T.check(a, b)` on the field's schema |
-| `struct` | `Schema.Class` |
-| `enum` | `Schema.TaggedUnion` plus constructors |
-| `error` | `Schema.TaggedError` |
-| A getter in a `struct` or `error` | The same getter in the class; `override get message()` for an error |
-| A field that refers back to its own declaration | `Schema.suspend(() => T)` with a generated type for the encoded form |
-| Schema-backed `type T` | A schema constant `T` and `type T = typeof T.Type` |
-| `service` | `Context.Service` plus static accessor methods |
-| `layer L: S { … }` | `Layer.effect(S, Effect.gen(…))` |
-| `layer L(a: A): S { … }` | A function that returns `Layer.effect(S, Effect.gen(…))` |
-| `x is .T` | `x._tag === "T"` |
-| `x is .A \| .B` | `$is(x, ["A", "B"])`, a type guard defined in the file |
-| `.T({ a })`, `.T()` | `{ _tag: "T", a }`, `{ _tag: "T" }` |
-| `E.T()` | A constructor function generated for each variant of `E` |
-| `match` | An `if` chain that ends in an `absurd` check |
-| `match` as a value, or `cond ? a : b` whose branch needs statements | Statements that assign a temporary |
-
-`try`, `catch`, `scope` and a block containing `defer` become a nested generator. A `return`, `break` or `continue`
-inside them is passed out through an object that tells how the block ended, which the enclosing function checks,
-unless the construct is the function's result or its last statement. The same object carries the outer variables that
-the block assigns, so that `tsc` knows their types after it.
-
-## End-to-end example
-
-`effect-lang emit` prints this for the example at the top of this document:
-
-```ts
-import * as $Context from "effect/Context"
-import * as $Effect from "effect/Effect"
-import * as $Layer from "effect/Layer"
-import * as $Predicate from "effect/Predicate"
-import * as $Schema from "effect/Schema"
-const $run = <A,>(a: A): [A] extends [$Effect.Effect<any, any, any>] ? A : { "'!' expects an effect, but got": A } => a as never
-type $Tag<E> = E extends { readonly _tag: infer K extends string } ? K : never
-
-class NotFound extends $Schema.TaggedError<NotFound>()("NotFound", { id: $Schema.String }) {
-  static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(NotFound))(input)
-  static encode = (value: NotFound) => $Schema.encodeEffect($Schema.toCodecJson(NotFound))(value)
-}
-
-class User extends $Schema.Class<User>("User")({ id: $Schema.String, name: $Schema.String, role: $Schema.Literals(["admin", "member"]) }) {
-  static decode = (input: unknown) => $Schema.decodeUnknownEffect($Schema.toCodecJson(User))(input)
-  static encode = (value: User) => $Schema.encodeEffect($Schema.toCodecJson(User))(value)
-}
-
-class Users extends $Context.Service<Users, {
-  find(id: string): $Effect.Effect<User, NotFound, never>
-}>()("Users") {
-  static find = (id: string) => Users.use(($s) => $s.find(id))
-}
-
-const UsersMemory = $Layer.effect(Users, $Effect.gen(function*() {
-  const users = new Map([["1", new User({ id: "1", name: "Ann", role: "admin" })]])
-
-  const find: Users["Service"]["find"] = $Effect.fn("Users.find")(function*(id) {
-    const user = users.get(id)
-    if (!user) { return yield* $Effect.fail(new NotFound({ id })) }
-    return user
-  })
-
-  return Users.of({ find })
-}))
-
-const greeting = $Effect.fn("greeting")(function*(id: string) {
-  const $1 = yield* $Effect.gen(function*() { return { $k: "next" as const, $v: yield* $run(Users.find(id)) } }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
-    if ($Predicate.isTagged($e, "NotFound" satisfies $Tag<typeof $e>)) {
-      return { $k: "return" as const, $v: "hello, stranger" }
-    } else {
-      return yield* $Effect.fail($e)
-    }
-  })))
-  if ($1.$k === "return") return $1.$v
-  const user = $1.$v
-  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
-})
-
-export {}
-```
+[The specification](spec.md) shows, for every construct, the TypeScript it compiles to, and the example at the top of
+this document in full; its examples are checked against the compiler. `effect-lang emit <file>` prints the TypeScript
+generated for a file.
