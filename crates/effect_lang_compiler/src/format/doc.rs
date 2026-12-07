@@ -41,6 +41,13 @@ pub enum Doc {
     /// Contents and separators in turn: a separator breaks only when the next contents do not fit
     /// on the line, as for an array of numbers.
     Fill(Vec<Doc>),
+    /// Contents whose groups decide for themselves whether they fit, also inside a group printed
+    /// flat: an expression inside a template literal, which can follow a line break of the
+    /// template's text, where Prettier breaks the enclosing groups. With `true`, the groups fit
+    /// as if the line had no end, so that they break only for the line breaks they must have.
+    Interpolation(Box<Doc>, bool),
+    /// Contents indented from the start of the line instead of from the enclosing indentation.
+    Root(Box<Doc>),
 }
 
 #[derive(Debug, Clone)]
@@ -98,6 +105,8 @@ pub fn remove_lines(d: &Doc) -> Doc {
         Doc::Group(g) => remove_lines(&g.contents),
         Doc::IfBreak(_, f, _) => remove_lines(f),
         Doc::LineSuffix(x) => Doc::LineSuffix(Box::new(remove_lines(x))),
+        Doc::Interpolation(x, u) => Doc::Interpolation(Box::new(remove_lines(x)), *u),
+        Doc::Root(x) => Doc::Root(Box::new(remove_lines(x))),
     }
 }
 
@@ -182,7 +191,11 @@ pub fn will_break(d: &Doc) -> bool {
     match d {
         Doc::Text(_) => false,
         Doc::Concat(v) | Doc::Fill(v) => v.iter().any(will_break),
-        Doc::Indent(d) | Doc::Align(_, d) | Doc::IndentIfBreak(d, _) => will_break(d),
+        Doc::Indent(d)
+        | Doc::Align(_, d)
+        | Doc::IndentIfBreak(d, _)
+        | Doc::Interpolation(d, _)
+        | Doc::Root(d) => will_break(d),
         Doc::Group(g) => g.broken || will_break(&g.contents),
         Doc::IfBreak(b, f, _) => will_break(b) || will_break(f),
         Doc::Line(k) => matches!(k, LineKind::Hard | LineKind::Literal),
@@ -204,7 +217,11 @@ pub fn propagate_breaks(d: &mut Doc) -> bool {
             }
             any
         }
-        Doc::Indent(d) | Doc::Align(_, d) | Doc::IndentIfBreak(d, _) => propagate_breaks(d),
+        Doc::Indent(d)
+        | Doc::Align(_, d)
+        | Doc::IndentIfBreak(d, _)
+        | Doc::Interpolation(d, _)
+        | Doc::Root(d) => propagate_breaks(d),
         Doc::IfBreak(b, f, _) => {
             let a = propagate_breaks(b);
             let c = propagate_breaks(f);
@@ -259,6 +276,21 @@ struct Cmd<'d> {
     doc: &'d Doc,
     /// For a fill, the index of the first part still to print.
     from: usize,
+    /// Inside an unbounded [`Doc::Interpolation`].
+    unbounded: bool,
+}
+
+impl<'d> Cmd<'d> {
+    /// A command for a part of this one's document.
+    fn child(self, ind: Ind, mode: Mode, doc: &'d Doc) -> Cmd<'d> {
+        Cmd {
+            ind,
+            mode,
+            doc,
+            from: 0,
+            unbounded: self.unbounded,
+        }
+    }
 }
 
 pub struct Layout {
@@ -280,6 +312,7 @@ pub fn print(doc: &Doc, layout: &Layout) -> String {
         mode: Mode::Break,
         doc,
         from: 0,
+        unbounded: false,
     }];
     let mut suffixes: Vec<Cmd> = Vec::new();
     let mut modes: HashMap<GroupId, Mode> = HashMap::new();
@@ -291,7 +324,14 @@ pub fn print(doc: &Doc, layout: &Layout) -> String {
             mode,
             doc,
             from,
+            unbounded,
         } = cmd;
+        // The room left on the line, for groups to fit in.
+        let rem = if unbounded {
+            isize::MAX
+        } else {
+            layout.width as isize - pos as isize
+        };
         match doc {
             Doc::Text(s) => {
                 out.push_str(s);
@@ -302,82 +342,49 @@ pub fn print(doc: &Doc, layout: &Layout) -> String {
             }
             Doc::Concat(v) => {
                 for d in v.iter().rev() {
-                    cmds.push(Cmd {
-                        ind,
-                        mode,
-                        doc: d,
-                        from: 0,
-                    });
+                    cmds.push(cmd.child(ind, mode, d));
                 }
             }
-            Doc::Align(n, d) => cmds.push(Cmd {
-                ind: Ind {
+            Doc::Align(n, d) => cmds.push(cmd.child(
+                Ind {
                     align: ind.align + n,
                     ..ind
                 },
                 mode,
-                doc: d,
-                from: 0,
-            }),
-            Doc::Indent(d) => cmds.push(Cmd {
-                ind: ind.deeper(),
-                mode,
-                doc: d,
-                from: 0,
-            }),
+                d,
+            )),
+            Doc::Indent(d) => cmds.push(cmd.child(ind.deeper(), mode, d)),
             Doc::IndentIfBreak(d, id) => {
                 let broken = modes.get(id) == Some(&Mode::Break);
-                cmds.push(Cmd {
-                    ind: if broken { ind.deeper() } else { ind },
-                    mode,
-                    doc: d,
-                    from: 0,
-                });
+                cmds.push(cmd.child(if broken { ind.deeper() } else { ind }, mode, d));
             }
+            Doc::Interpolation(d, u) => cmds.push(Cmd {
+                unbounded: unbounded || *u,
+                ..cmd.child(ind, Mode::Break, d)
+            }),
+            Doc::Root(d) => cmds.push(cmd.child(Ind::default(), mode, d)),
             Doc::Group(g) => {
                 let pushed = if mode == Mode::Flat && !remeasure {
-                    Cmd {
+                    cmd.child(
                         ind,
-                        mode: if g.broken { Mode::Break } else { Mode::Flat },
-                        doc: &g.contents,
-                        from: 0,
-                    }
+                        if g.broken { Mode::Break } else { Mode::Flat },
+                        &g.contents,
+                    )
                 } else {
                     remeasure = false;
-                    let rem = layout.width as isize - pos as isize;
-                    let flat = Cmd {
-                        ind,
-                        mode: Mode::Flat,
-                        doc: &g.contents,
-                        from: 0,
-                    };
+                    let flat = cmd.child(ind, Mode::Flat, &g.contents);
                     if !g.broken && fits(flat, &cmds, rem, &modes, false) {
                         flat
                     } else if g.states.is_empty() {
-                        Cmd {
-                            ind,
-                            mode: Mode::Break,
-                            doc: &g.contents,
-                            from: 0,
-                        }
+                        cmd.child(ind, Mode::Break, &g.contents)
                     } else {
-                        let most = Cmd {
-                            ind,
-                            mode: Mode::Break,
-                            doc: g.states.last().unwrap(),
-                            from: 0,
-                        };
+                        let most = cmd.child(ind, Mode::Break, g.states.last().unwrap());
                         if g.broken {
                             most
                         } else {
                             g.states[1..]
                                 .iter()
-                                .map(|s| Cmd {
-                                    ind,
-                                    mode: Mode::Flat,
-                                    doc: s,
-                                    from: 0,
-                                })
+                                .map(|s| cmd.child(ind, Mode::Flat, s))
                                 .find(|c| fits(*c, &cmds, rem, &modes, false))
                                 .unwrap_or(most)
                         }
@@ -390,31 +397,13 @@ pub fn print(doc: &Doc, layout: &Layout) -> String {
             }
             Doc::IfBreak(b, f, id) => {
                 let m = id.and_then(|id| modes.get(&id).copied()).unwrap_or(mode);
-                cmds.push(Cmd {
-                    ind,
-                    mode,
-                    doc: if m == Mode::Break { b } else { f },
-                    from: 0,
-                });
+                cmds.push(cmd.child(ind, mode, if m == Mode::Break { b } else { f }));
             }
-            Doc::LineSuffix(d) => suffixes.push(Cmd {
-                ind,
-                mode,
-                doc: d,
-                from: 0,
-            }),
+            Doc::LineSuffix(d) => suffixes.push(cmd.child(ind, mode, d)),
             Doc::BreakParent => {}
             Doc::Fill(parts) => {
                 let parts = &parts[from..];
-                let rem = layout.width as isize - pos as isize;
-                fn at(ind: Ind, doc: &Doc, mode: Mode) -> Cmd<'_> {
-                    Cmd {
-                        ind,
-                        mode,
-                        doc,
-                        from: 0,
-                    }
-                }
+                let at = |ind: Ind, doc, mode| cmd.child(ind, mode, doc);
                 let Some(content) = parts.first() else {
                     continue;
                 };
@@ -438,12 +427,22 @@ pub fn print(doc: &Doc, layout: &Layout) -> String {
                     continue;
                 }
                 let pair = Doc::Concat(vec![content.clone(), sep.clone(), parts[2].clone()]);
-                let pair_fits = fits(at(ind, &pair, Mode::Flat), &[], rem, &modes, true);
+                let pair_fits = fits(
+                    Cmd {
+                        ind,
+                        mode: Mode::Flat,
+                        doc: &pair,
+                        from: 0,
+                        unbounded,
+                    },
+                    &[],
+                    rem,
+                    &modes,
+                    true,
+                );
                 cmds.push(Cmd {
-                    ind,
-                    mode,
-                    doc,
                     from: from + 2,
+                    ..cmd
                 });
                 cmds.push(at(
                     ind,
@@ -533,7 +532,11 @@ fn fits(
                     stack.push((mode, d));
                 }
             }
-            Doc::Indent(d) | Doc::Align(_, d) | Doc::IndentIfBreak(d, _) => stack.push((mode, d)),
+            Doc::Indent(d)
+            | Doc::Align(_, d)
+            | Doc::IndentIfBreak(d, _)
+            | Doc::Interpolation(d, _)
+            | Doc::Root(d) => stack.push((mode, d)),
             Doc::Group(g) => {
                 if must_be_flat && g.broken {
                     return false;

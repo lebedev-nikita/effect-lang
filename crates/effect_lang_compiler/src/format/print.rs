@@ -9,7 +9,7 @@ use super::TrailingComma;
 use super::doc::*;
 use crate::ast::*;
 use crate::cat;
-use crate::scanner::{Token, TokenKind};
+use crate::scanner::{Token, TokenKind, tokenize};
 
 pub(super) struct Comment {
     pub start: u32,
@@ -1241,10 +1241,10 @@ impl<'a> Printer<'a> {
         match &e.kind {
             ExprKind::Ident => self.src_doc(e.span),
             ExprKind::Lit => self.literal(e.span),
-            ExprKind::Template(t) => self.template(t.span),
+            ExprKind::Template(t) => self.template(t),
             ExprKind::TaggedTemplate(tag, t) => {
                 let tag = self.expr(tag);
-                cat![tag, self.template(t.span)]
+                cat![tag, self.template(t)]
             }
             ExprKind::Array(elems) => self.array(e.span, elems),
             ExprKind::Object(props) => self.object(e.span, props),
@@ -1368,10 +1368,81 @@ impl<'a> Printer<'a> {
         }
     }
 
-    fn template(&mut self, s: Span) -> Doc {
-        // Template literals are printed as written, with the code inside `${…}`.
-        self.mark_used(s);
-        self.src_doc(s)
+    /// A template literal. Its text stays as written; the expressions inside `${…}` are printed
+    /// as Oxfmt prints them. One written on one line stays on one line, unless it has a line
+    /// break it must have. One written over several lines is printed as any other code, and a
+    /// conditional, an operator, a member or `as` also breaks after `${` and before `}` when it
+    /// does not fit. Lines are indented from the enclosing code, or from the start of the
+    /// template's line when `${` is on a line of the template's own. An expression with a comment
+    /// is printed as written, because the comments of the file do not include it.
+    fn template(&mut self, t: &Template) -> Doc {
+        let mut parts = Vec::new();
+        let mut from = t.span.start;
+        for (open, e, close) in &t.exprs {
+            let text = self.text(Span::new(from, open.start));
+            parts.push(Doc::from(text));
+            if self.has_comment_inside(open.end, close.start) {
+                parts.push(self.src_doc(open.to(*close)));
+            } else {
+                let x = self.expr_ctx(e, BinCtx::NoIndent);
+                let one_line = !self.newline_between(open.end, close.start);
+                let d = if one_line {
+                    x
+                } else if matches!(
+                    e.kind,
+                    ExprKind::Cond { .. }
+                        | ExprKind::Binary { .. }
+                        | ExprKind::Member { .. }
+                        | ExprKind::Index { .. }
+                        | ExprKind::TypeOp { .. }
+                ) {
+                    group(cat![indent(cat![softline(), x]), softline()])
+                } else {
+                    x
+                };
+                let d = Doc::Interpolation(Box::new(d), one_line);
+                parts.push(cat!["${", self.align_to_line_of(text, d), "}"]);
+            }
+            from = close.end;
+        }
+        parts.push(Doc::from(self.text(Span::new(from, t.span.end))));
+        concat(parts)
+    }
+
+    /// `d` indented from the start of its line of the template, `text`, by the indentation of
+    /// that line, as Prettier does, when `${` is on a line of the template's own: at its start,
+    /// or after indentation. Otherwise from the enclosing code.
+    fn align_to_line_of(&self, text: &str, d: Doc) -> Doc {
+        let Some(nl) = text.rfind('\n') else {
+            return d;
+        };
+        let line = &text[nl + 1..];
+        let tab = self.opts.tab_width.max(1);
+        let size = line
+            .chars()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .fold(0, |n, c| if c == '\t' { n + tab - n % tab } else { n + 1 });
+        if size == 0 && !line.is_empty() {
+            return d;
+        }
+        let mut d = align(size % tab, d);
+        for _ in 0..size / tab {
+            d = indent(d);
+        }
+        Doc::Root(Box::new(d))
+    }
+
+    /// Whether `src[from..to]`, code inside `${…}`, has a comment between its tokens.
+    fn has_comment_inside(&self, from: u32, to: u32) -> bool {
+        let Ok(toks) = tokenize(self.src, from as usize, to as usize) else {
+            return true;
+        };
+        let mut at = from;
+        toks.iter().any(|t| {
+            let gap = &self.src[at as usize..t.start as usize];
+            at = t.end;
+            !gap.trim().is_empty()
+        })
     }
 
     /// Parentheses as written. Around an object or an array literal, also with `satisfies T` or
@@ -1566,14 +1637,15 @@ impl<'a> Printer<'a> {
 
     /// The part after `=>` of an arrow function or a `match` arm.
     fn arrow_body(&mut self, e: &Expr) -> Doc {
-        // A template stays on the line of `=>` only when it spans lines itself.
-        let template_on_own_line = match &e.kind {
-            ExprKind::Template(t) | ExprKind::TaggedTemplate(_, t) => {
-                self.text(t.span).contains('\n')
+        // A template stays on the line of `=>` only when it spans lines itself, as printed.
+        if let ExprKind::Template(_) | ExprKind::TaggedTemplate(..) = e.kind {
+            let d = self.expr(e);
+            if has_newline(&d) {
+                return cat![" ", d];
             }
-            _ => false,
-        };
-        if hugs(e) || template_on_own_line {
+            return group(indent(cat![line(), d]));
+        }
+        if hugs(e) {
             return cat![" ", self.expr(e)];
         }
         let d = self.expr_ctx(e, BinCtx::NoIndent);
@@ -1923,6 +1995,21 @@ impl<'a> Printer<'a> {
 }
 
 pub(super) use super::tokens::TokCtx;
+
+/// Whether the document always prints a line break, also inside the text of a template.
+fn has_newline(d: &Doc) -> bool {
+    match d {
+        Doc::Text(s) => s.contains('\n'),
+        Doc::Concat(v) | Doc::Fill(v) => v.iter().any(has_newline),
+        Doc::Indent(x)
+        | Doc::Align(_, x)
+        | Doc::IndentIfBreak(x, _)
+        | Doc::Interpolation(x, _)
+        | Doc::Root(x) => has_newline(x),
+        Doc::Group(g) => g.broken || has_newline(&g.contents),
+        Doc::IfBreak(..) | Doc::Line(_) | Doc::LineSuffix(_) | Doc::BreakParent => will_break(d),
+    }
+}
 
 fn is_number(src: &str, e: &Expr) -> bool {
     match &e.kind {

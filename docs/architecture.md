@@ -155,6 +155,11 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   used as a value, `try { load()! } catch (e) { 0 }`, stays on one line when each block holds one expression, it has
   no `finally` and no comment, it fits, and, as with an object, the author wrote no line break after `try {`;
   otherwise every block breaks.
+- **A template literal keeps its text, and the code inside `${…}` follows Oxfmt.** Written on one line, it stays on
+  one line however long; written over several lines, it breaks as other code does, and a conditional, an operator, a
+  member or `as` also breaks after `${`. Its lines are indented from the enclosing code, or from the start of the
+  template's line when `${` starts that line or follows its indentation. An expression with a comment, which the
+  scanner's list of comments does not include, is printed as written.
 - **Comments are attached to list items:** statements, members, arguments, properties and `match` arms. A statement
   with a comment anywhere else is printed as written, with its lines re-indented.
 - **`format()` checks its own result** (`format/verify.rs`) and returns an error instead of text that would change

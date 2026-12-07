@@ -8,11 +8,12 @@ use std::path::Path;
 
 use effect_lang_compiler::format::{FormatOptions, TrailingComma, format};
 use effect_lang_compiler::parser::parse_module;
-use effect_lang_compiler::scanner::{TokenKind, tokenize, tokenize_with_comments};
+use effect_lang_compiler::scanner::{TokenKind, template_parts, tokenize, tokenize_with_comments};
 use effect_lang_compiler::{Options, compile};
 
 /// The token texts of `src[start..end]`, without separators, with strings compared by value and
-/// a single arrow parameter compared without its parentheses.
+/// a single arrow parameter compared without its parentheses. The text of a template literal is
+/// compared as written, and the code inside its `${…}` as tokens.
 fn tokens(src: &str, start: usize, end: usize) -> String {
     // A span that is only an operator, such as `/`, can read as the start of a regex alone.
     let Ok(toks) = tokenize(src, start, end) else {
@@ -26,6 +27,17 @@ fn tokens(src: &str, start: usize, end: usize) -> String {
             if t.kind == TokenKind::String {
                 let inner = &text[1..text.len() - 1];
                 format!("<{}>", inner.replace("\\'", "'").replace("\\\"", "\""))
+            } else if t.kind == TokenKind::Template {
+                let (start, end) = (t.start as usize, t.end as usize);
+                let mut out = String::new();
+                let mut from = start;
+                for (dollar, a, b) in template_parts(src, start, end).unwrap() {
+                    out.push_str(&src[from..dollar + 2]);
+                    out.push_str(&tokens(src, a, b));
+                    from = b;
+                }
+                out.push_str(&src[from..end]);
+                out
             } else {
                 text.to_string()
             }
@@ -409,6 +421,46 @@ fn parentheses_hug_a_literal() {
 }
 
 #[test]
+fn template_expressions_follow_oxfmt() {
+    let width80 = || FormatOptions {
+        print_width: 80,
+        ..FormatOptions::default()
+    };
+    // The code inside `${…}` is printed and indented as any other code; the text of the
+    // template stays as written.
+    assert_eq!(
+        fmt_with(
+            "fn insert(row: Row) {\n  if (row.ok) {\n    sql`INSERT INTO rows ${sql.insert({\n  id: row.id,\n})} AND ${  a.b  } ${f(  x,y )}`!\n  }\n}\n",
+            width80()
+        ),
+        "fn insert(row: Row) {\n  if (row.ok) {\n    sql`INSERT INTO rows ${sql.insert({\n      id: row.id,\n    })} AND ${a.b} ${f(x, y)}`!\n  }\n}\n"
+    );
+    // Written on one line, it stays there however long; written over several lines, it breaks
+    // as any other code, after `${` for a conditional or an operator.
+    let long = "const h = `H ${someCall(argumentNumberOne, argumentNumberTwo, argumentNumberThree, four)} end`\n";
+    assert_eq!(fmt_with(long, width80()), long);
+    assert_eq!(
+        fmt_with(
+            "const b = `B ${\n  cond ? someLongFunctionName(argumentNumberOne) : otherFunctionName(argumentNumberTwo, three)\n} end`\nconst l = `L ${\n  x\n} end`",
+            width80()
+        ),
+        "const b = `B ${\n  cond\n    ? someLongFunctionName(argumentNumberOne)\n    : otherFunctionName(argumentNumberTwo, three)\n} end`\nconst l = `L ${x} end`\n"
+    );
+    // When `${` is on a line of the template's own, the code is indented from the start of
+    // that line, also inside a group that fits up to the template's first line break.
+    assert_eq!(
+        fmt_with(
+            "fn f() {\n  return `## Materials\n${Object.entries(MATERIAL_FILES[set])\n  .map(([name, title]) => `- ${name}: ${title}`)\n  .join(\";\\n\")}.\n`\n}\nconst q = sql`\n    WHERE ${where({\n  id: row.id,\n})} AND x`",
+            width80()
+        ),
+        "fn f() {\n  return `## Materials\n${Object.entries(MATERIAL_FILES[set])\n  .map(([name, title]) => `- ${name}: ${title}`)\n  .join(\";\\n\")}.\n`\n}\nconst q = sql`\n    WHERE ${where({\n      id: row.id,\n    })} AND x`\n"
+    );
+    // An expression with a comment stays as written.
+    let comment = "const c = `a ${ /* note */ x } b ${\n  y\n} c`\n";
+    assert_eq!(fmt(comment), "const c = `a ${ /* note */ x } b ${y} c`\n");
+}
+
+#[test]
 fn one_line_try() {
     // A `try` used as a value stays on one line when each block holds one expression, it fits,
     // and, as with an object in Prettier, the author wrote it so: no line break after `try {`.
@@ -682,6 +734,21 @@ store.write(path, fn () { const text = render(path)!
   return text }())!
 const recovered = try { load(s)! } catch .NotFound { 0 } catch (e) { panic(e) }
 const rows = each (const id of ids) { ({ id, name: `row ${id}`, createdAt: new Date(), archived: false } satisfies Row) }
+fn insert(row: Row) {
+  if (row.ok) {
+    sql`INSERT INTO rows ${sql.insert({
+  id: row.id,
+  name: row.name,
+})} WHERE ${ cond
+  ? a : b } AND ${ /* kept */ c }`!
+    const prompt = `## Materials
+${Object.entries(files).map(([name, title]) => `- ${name}: ${title}`).join(";\n")}.
+    ${items.map((item) => {
+  return item.name
+}).join(", ")}
+`
+  }
+}
 
 export default chains
 // The end.

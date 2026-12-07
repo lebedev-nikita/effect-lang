@@ -49,11 +49,13 @@ pub(super) fn check(
 
 // -------------------------------------------------------------------- tokens
 
-/// A token, or a piece of the text of a template literal outside `${…}`, which is compared byte
-/// for byte; the expressions inside `${…}` are compared as tokens.
+/// A token, a piece of the text of a template literal outside `${…}`, which is compared byte for
+/// byte, or a comment inside `${…}`, which the comments of the file do not include. The
+/// expressions inside `${…}` are compared as tokens.
 #[derive(Clone, Copy)]
 struct Item {
     chunk: bool,
+    comment: bool,
     kind: TokenKind,
     start: u32,
     end: u32,
@@ -78,6 +80,7 @@ fn items(src: &str, tokens: &[Token]) -> Vec<Item> {
 fn push_token(src: &str, t: &Token, out: &mut Vec<Item>) {
     let item = |chunk, start, end, nl| Item {
         chunk,
+        comment: false,
         kind: t.kind,
         start,
         end,
@@ -97,8 +100,11 @@ fn push_token(src: &str, t: &Token, out: &mut Vec<Item>) {
                     t.nl && from == start,
                 ));
                 if let Ok(inner) = tokenize(src, expr_start, close) {
+                    let mut at = expr_start;
                     for t in &inner {
+                        push_comments(src, at, t.start as usize, out);
                         push_token(src, t, out);
+                        at = t.end as usize;
                     }
                 }
                 from = close;
@@ -109,8 +115,33 @@ fn push_token(src: &str, t: &Token, out: &mut Vec<Item>) {
     }
 }
 
+/// The comments in `src[from..to]`, a gap between two tokens.
+fn push_comments(src: &str, from: usize, to: usize, out: &mut Vec<Item>) {
+    let mut i = from;
+    while i < to {
+        let rest = &src[i..to];
+        let end = if rest.starts_with("//") {
+            i + rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            i + rest.find("*/").map_or(rest.len(), |k| k + 2)
+        } else {
+            i += rest.chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
+        out.push(Item {
+            chunk: false,
+            comment: true,
+            kind: TokenKind::Punct,
+            start: i as u32,
+            end: end as u32,
+            nl: false,
+        });
+        i = end;
+    }
+}
+
 fn is_separator(src: &str, x: Item) -> bool {
-    !x.chunk && matches!(x.text(src), "," | ";")
+    !x.chunk && !x.comment && matches!(x.text(src), "," | ";")
 }
 
 /// Whether a separator may be missing before `x`: at a line break, before a closing bracket, or
@@ -137,10 +168,13 @@ fn leading_bar(src: &str, items: &[Item], k: usize) -> bool {
 }
 
 fn same(a_src: &str, x: Item, b_src: &str, y: Item) -> bool {
-    if x.chunk != y.chunk || x.kind != y.kind {
+    if x.chunk != y.chunk || x.comment != y.comment || x.kind != y.kind {
         return false;
     }
     let (s, t) = (x.text(a_src), y.text(b_src));
+    if x.comment {
+        return s.lines().map(str::trim).eq(t.lines().map(str::trim));
+    }
     if !x.chunk && x.kind == TokenKind::String {
         return string_value(s) == string_value(t);
     }
@@ -427,6 +461,10 @@ mod tests {
             ),
             ("const f = x => x ? 1 : 2", "const f = (x) => (x ? 1 : 2)\n"),
             ("const t = `a ${ f(x,) } b`", "const t = `a ${f(x)} b`\n"),
+            (
+                "const t = `a ${ /* c */ x }`",
+                "const t = `a ${ /* c */ x }`\n",
+            ),
             ("a(); /* c */ b()", "a()\n/* c */ b()\n"),
         ];
         for (src, out) in ok {
@@ -451,6 +489,7 @@ mod tests {
         assert!(run("const t = `a ${x}`", "const t = `a  ${x}`\n").is_err());
         assert!(run("a() // one\n", "a() // two\n").is_err());
         assert!(run("a() // one\n", "a()\n").is_err());
+        assert!(run("const t = `a ${ /* c */ x }`", "const t = `a ${x}`\n").is_err());
         assert!(run("const x = a * (b + c)", "const x = a * b + c\n").is_err());
         // A line break that the newline rules read differently: `.B()` would start a variant.
         let (_, detail) = difference("const x = a.B()", "const x = a\n  .B()\n");
