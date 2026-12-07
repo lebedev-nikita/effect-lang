@@ -167,8 +167,8 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   a leading `|` of a union and the parentheses the printer adds; and its syntax tree, without spans and parentheses,
   must be the source's, which catches a line break that the newline rules read differently. The command leaves
   the file as it is and exits with 1, and the editors apply no edit; each shows where the result differs and asks
-  for a bug report. On a project of 47 files and 10,000 lines the check adds 13% to formatting natively and 27% to
-  `effect-lang fmt --check` in WebAssembly, half of it in writing the two trees with `Debug`.
+  for a bug report. On a project of 47 files and 10,000 lines the check adds a fifth to the time of formatting,
+  natively and in `effect-lang fmt --check`.
 - **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). `options_for_file` looks
   for the files in `CONFIG_FILES` from the file's directory upwards, through a reader that the CLI and the
   WebAssembly hosts supply. JSON, JSONC and JSON5 files are read in full; JavaScript and
