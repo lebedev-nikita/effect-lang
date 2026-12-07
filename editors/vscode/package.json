@@ -4,6 +4,7 @@
   "description": "Effect Lang language support: highlighting, formatting, and type checking through TypeScript 7.1 content mappers",
   "version": "0.1.0",
   "publisher": "lebedev-nikita",
+  "icon": "icon.png",
   "private": true,
   "license": "MIT",
   "author": {

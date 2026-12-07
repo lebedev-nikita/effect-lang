@@ -1,14 +1,38 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.svg">
+  <img src="assets/icon.svg" width="64" height="64" alt="">
+</picture>
 
 # Effect Lang
+
+[![npm](https://img.shields.io/npm/v/@effect-lang/core)](https://www.npmjs.com/package/@effect-lang/core)
+[![CI](https://github.com/lebedev-nikita/effect-lang/actions/workflows/ci.yml/badge.svg)](https://github.com/lebedev-nikita/effect-lang/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Effect Lang is a language that compiles to TypeScript with [Effect](https://effect.website) 4. It keeps TypeScript's
 expressions, types and npm packages, and replaces the generators, `pipe` chains and class boilerplate of Effect code
 with keywords.
 
 ```ts
+error NotFound { id: string }
+
+struct User {
+  id: string
+  name: string
+}
+
 service Users {
   fn find(id: string): User throws NotFound
+}
+
+layer UsersMemory: Users {
+  const users = new Map([["1", new User({ id: "1", name: "Ann" })]])
+
+  fn find(id) {
+    const user = users.get(id)
+    if (!user) { throw new NotFound({ id }) }
+    return user
+  }
 }
 
 fn greeting(id: string) {
@@ -19,91 +43,195 @@ fn greeting(id: string) {
 }
 ```
 
-TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`.
+The same module written by hand:
+
+```ts
+import { Context, Effect, Layer, Schema } from "effect"
+
+class NotFound extends Schema.TaggedError<NotFound>()("NotFound", { id: Schema.String }) {}
+
+class User extends Schema.Class<User>("User")({
+  id: Schema.String,
+  name: Schema.String,
+}) {}
+
+class Users extends Context.Service<Users, {
+  find(id: string): Effect.Effect<User, NotFound>
+}>()("app/Users") {}
+
+const UsersMemory = Layer.effect(
+  Users,
+  Effect.gen(function* () {
+    const users = new Map([["1", new User({ id: "1", name: "Ann" })]])
+
+    const find = Effect.fn("Users.find")(function* (id: string) {
+      const user = users.get(id)
+      if (!user) { return yield* new NotFound({ id }) }
+      return user
+    })
+
+    return Users.of({ find })
+  }),
+)
+
+const greeting = Effect.fn("greeting")(function* (id: string) {
+  const users = yield* Users
+  const user = yield* users.find(id).pipe(
+    Effect.catchTag("NotFound", () => Effect.succeed(undefined)),
+  )
+  if (!user) { return "hello, stranger" }
+  return `hello, ${user.name}`
+})
+```
+
+In both, TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`. The compiler only rewrites the
+keywords into Effect code and knows no types; TypeScript 7.1 checks the result and reports errors, hover and
+completion at the lines of the `.effect` file.
+
+![A .effect file in VS Code, where hovering a service method shows the type TypeScript infers for it](assets/vscode.png)
 
 Effect Lang is an unofficial prototype and a proposal to the Effect team. It is not affiliated with or endorsed by
 Effect. Source files use the `.effect` extension to show what an official format could look like; the idea and the
 extension are theirs to take.
 
-## Status
+## Quick start
 
-The compiler, the TypeScript integration, the Vite plugin, the `effect-lang` command and the editor extensions work.
-The packages are on npm under `@effect-lang`; the editor extensions are not published yet. Type checking relies on
-content mappers from TypeScript 7.1, which is still a release candidate.
-
-- [Language reference](docs/language.md): the syntax, with examples.
-- [Specification](docs/spec.md): what each construct compiles to, which errors it gives, and the tests that pin it.
-- [Architecture](docs/architecture.md): how the compiler and its tools fit together, and what is not done.
-
-## Build
-
-You need [Rust](https://rustup.rs), [Vite+](https://viteplus.dev) and [mise](https://mise.jdx.dev), which installs
-the other pinned tools:
-
-```sh
-mise install
-rustup target add wasm32-unknown-unknown wasm32-wasip2
-just install
-just test
-```
-
-`just` lists the other recipes: `emit` prints the TypeScript generated for a file, `fmt` formats the repository's
-`.effect` files, `vscode` packages the VS Code extension, and `example` builds a library from `.effect` files.
-
-## Use in a project
-
-Install the packages and Effect; TypeScript 7.1 is `typescript@rc` until it is released:
+Install Effect, the toolchain and TypeScript 7.1, which is `typescript@rc` until it is released:
 
 ```sh
 bun add effect
-bun add -d @effect-lang/core @effect-lang/vite-plugin typescript@rc
+bun add -d @effect-lang/core typescript@rc
 ```
 
-`@effect-lang/core` is the compiler, the `effect-lang` command and the content mapper; the Vite plugin is needed only to
-build or test with Vite.
+Name the package as a content mapper in `tsconfig.json`, so that TypeScript type-checks `.effect` files:
 
-1. Type-check with TypeScript 7.1: add the content mapper to `tsconfig.json` and run `tsc --runExternalCode`.
+```json
+{
+  "compilerOptions": {
+    "module": "nodenext",
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "contentMappers": [{ "package": "@effect-lang/core", "extensions": [".effect"] }]
+}
+```
 
-   ```json
-   "contentMappers": [{ "package": "@effect-lang/core", "extensions": [".effect"] }]
-   ```
+Write `hello.effect`:
 
-2. Compile with Vite+, Vite or Vitest: add the plugin to `vite.config.ts`. For `vp pack`, list it under `pack.plugins`
-   as well.
+```ts
+import { Effect } from "effect"
 
-   ```ts
-   import effectLang from "@effect-lang/vite-plugin";
+error Empty {}
 
-   export default defineConfig({ plugins: [effectLang()] });
-   ```
+fn greet(name: string) {
+  if (name == "") { throw new Empty({}) }
+  return `hello, ${name}`
+}
 
-3. Run: `effect-lang app.effect` runs a program the way `tsx` runs TypeScript: each `.effect` file is compiled in
-   memory when it loads. It runs under the runtime that runs the command, Node 22.18 or later,
-   Deno or Bun.
+fn main(names: string[]) {
+  for (const name of names) {
+    const line = try { greet(name)! } catch .Empty { "hello, whoever you are" }
+    console.log(line)
+  }
+}
 
-   ```sh
-   effect-lang app.effect [arguments]               # without type checking
-   effect-lang --check app.effect                   # tsc first, through the content mapper
-   effect-lang watch app.effect                     # again after each change
-   node --import @effect-lang/core/register app.ts  # a TypeScript entry point that imports .effect files
-   ```
+Effect.runPromise(main(["Ann", ""]))
+```
 
-   Under Bun, stack traces show lines of the generated code, because Bun ignores the source maps of plugins
-   ([oven-sh/bun#6173](https://github.com/oven-sh/bun/issues/6173)).
+Type-check it and run it:
 
-4. Edit: in VS Code, install the `.vsix` that `just vscode` builds, next to the TypeScript 7 extension. In Zed,
-   install `editors/zed` as a dev extension. Both run the project's TypeScript 7 language server.
+```sh
+bunx effect-lang --check hello.effect
+```
 
-5. Format: `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier. Both editor
-   extensions format with the project's `@effect-lang/core`. To turn that off, set `effectLang.format.enable` to `false` in VS Code, or add
-   `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed.
+```
+hello, Ann
+hello, whoever you are
+```
 
-   There is no configuration file of its own. `printWidth`, `tabWidth`, `useTabs`, `semi`, `singleQuote` and
-   `trailingComma` come from the nearest Oxfmt or Prettier configuration, including Vite+'s `fmt` block and `overrides`
-   for `*.effect`. An option the configuration does not set keeps its default: no semicolons, double quotes, trailing
-   commas everywhere, and a width of 80 with Prettier or 100 otherwise.
+## Documentation
 
-6. Teach your coding agent: `@effect-lang/core`, which every package depends on, ships an Agent Skill for
-   [TanStack Intent](https://tanstack.com/intent). `npx @tanstack/intent install` adds loading guidance to
-   `AGENTS.md`, and `npx @tanstack/intent load @effect-lang/core#effect-lang` prints the skill. The skill teaches the
-   language from scratch and bundles a script that compiles `.effect` files.
+- [Language reference](docs/language.md): the syntax, with examples.
+- [Specification](docs/spec.md): what each construct compiles to, which errors it gives, and the tests that pin it.
+- [Examples](examples): a program with services, layers and typed errors, and a library built from `.effect` files.
+- [Architecture](docs/architecture.md): how the compiler and its tools fit together, and what is not done.
+
+## Tools
+
+`@effect-lang/core` is the compiler, the `effect-lang` command, the content mapper, the formatter and an agent skill.
+`@effect-lang/vite-plugin` is needed only to build or test with Vite.
+
+### Type checking
+
+With the content mapper in `tsconfig.json`, `tsc --runExternalCode` checks `.effect` files along with the project's
+TypeScript. [`@effect-lang/core`](packages/core/README.md#type-checking) describes the options for a library that
+emits declarations.
+
+### Running programs
+
+`effect-lang app.effect` runs a program the way `tsx` runs TypeScript: each `.effect` file is compiled in memory when
+it loads. It runs under the runtime that runs the command: Node 22.18 or later, Deno or Bun.
+
+```sh
+effect-lang app.effect [arguments]               # without type checking
+effect-lang --check app.effect                   # tsc first, through the content mapper
+effect-lang watch app.effect                     # again after each change
+effect-lang emit app.effect                      # print the generated TypeScript
+node --import @effect-lang/core/register app.ts  # a TypeScript entry point that imports .effect files
+```
+
+Under Bun, stack traces show lines of the generated code, because Bun ignores the source maps of plugins
+([oven-sh/bun#6173](https://github.com/oven-sh/bun/issues/6173)).
+
+### Vite, Vitest and Vite+
+
+Add the plugin to `vite.config.ts`, and TypeScript and test files can import `.effect` modules. For `vp pack`, list it
+under `pack.plugins` as well.
+
+```sh
+bun add -d @effect-lang/vite-plugin
+```
+
+```ts
+import effectLang from "@effect-lang/vite-plugin";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [effectLang()] });
+```
+
+### Editors
+
+The extensions highlight and format `.effect` files and run the project's TypeScript 7 language server on them. They
+are not published yet:
+
+- **VS Code**: install the `.vsix` that `just vscode` builds, next to the
+  [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview).
+- **Zed**: install `editors/zed` as a dev extension.
+
+### Formatting
+
+`effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier, and both editor extensions
+format with the project's `@effect-lang/core`. To turn that off, set `effectLang.format.enable` to `false` in VS Code,
+or add `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed.
+
+There is no configuration file of its own. `printWidth`, `tabWidth`, `useTabs`, `semi`, `singleQuote` and
+`trailingComma` come from the nearest Oxfmt or Prettier configuration, including Vite+'s `fmt` block and `overrides`
+for `*.effect`. An option the configuration does not set keeps its default: no semicolons, double quotes, trailing
+commas everywhere, and a width of 80 with Prettier or 100 otherwise.
+
+### Coding agents
+
+`@effect-lang/core` ships an Agent Skill for [TanStack Intent](https://tanstack.com/intent) that teaches the language
+from scratch. `npx @tanstack/intent install` adds loading guidance to `AGENTS.md`, and
+`npx @tanstack/intent load @effect-lang/core#effect-lang` prints the skill.
+
+## Status
+
+The compiler, the TypeScript integration, the Vite plugin, the `effect-lang` command and the editor extensions work.
+Type checking relies on content mappers from TypeScript 7.1, which is still a release candidate. The
+[architecture](docs/architecture.md#limitations) lists what is not done.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) describes how to build the repository and what a change needs.
