@@ -1,5 +1,8 @@
 set dotenv-load
 
+# The built command. A clean install links no bin for it, because it is built after the install.
+effect_lang := "node packages/cli/dist/bin/effect-lang.js"
+
 [private]
 default:
     @just --list --unsorted
@@ -25,7 +28,7 @@ packages: install wasm
 
 # Print the TypeScript generated for a .effect file; --map also prints the span map.
 emit file *args: packages
-    vp exec effect-lang emit {{ file }} {{ args }}
+    {{ effect_lang }} emit {{ file }} {{ args }}
 
 # Type-check the test fixtures through the content mapper.
 typecheck: packages
@@ -68,12 +71,12 @@ example: packages
 
 # Format .effect files in place.
 fmt: packages
-    vp exec effect-lang fmt tests examples
+    {{ effect_lang }} fmt tests examples
     cargo fmt --all
 
 # Check formatting, lints and types.
 check: packages
-    vp exec effect-lang fmt --check tests examples
+    {{ effect_lang }} fmt --check tests examples
     cargo fmt --all --check
     cargo clippy --workspace -- -D warnings
     cd packages/core && vp exec intent maintainer validate
