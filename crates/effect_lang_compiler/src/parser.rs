@@ -2326,7 +2326,9 @@ impl<'a> Parser<'a> {
                         other => {
                             return Err(syntax(
                                 "A catch without tags binds a name, as in catch (e); fields are \
-                                 destructured after tags: catch ({ id }: .NotFound)",
+                                 destructured after tags: catch ({ id }: .NotFound), or \
+                                 catch ({ cause }: .UnknownError) for the exception that \
+                                 UnknownError wraps",
                                 other.span(),
                             ));
                         }

@@ -556,6 +556,14 @@ try { Mail.send(user)! }
 1:1: effect1001: 'try' needs at least one 'catch'
 ```
 
+```ts effect body
+const text = try { await fetchText(url) } catch ({ cause }) { throw new FetchFailed({ cause }) }
+```
+
+```text diagnostics
+1:50: effect1001: A catch without tags binds a name, as in catch (e); fields are destructured after tags: catch ({ id }: .NotFound), or catch ({ cause }: .UnknownError) for the exception that UnknownError wraps
+```
+
 **Guarantees.**
 
 - A tagged `catch` removes its tags from the error type.

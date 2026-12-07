@@ -357,6 +357,16 @@ fn messages_for_near_misses() {
         SYNTAX,
         "{ x }",
     );
+    let out = compile(
+        "fn f() {\n  return try { await g() } catch ({ cause }) { 0 }\n}",
+        &Options::default(),
+    );
+    assert_eq!(
+        out.diagnostics[0].message,
+        "A catch without tags binds a name, as in catch (e); fields are destructured after tags: \
+         catch ({ id }: .NotFound), or catch ({ cause }: .UnknownError) for the exception that \
+         UnknownError wraps"
+    );
     check(
         "fn f(xs: number[], n: number) {\n  for (const x of xs) par n + 1 { g(x)! }\n}",
         SYNTAX,
