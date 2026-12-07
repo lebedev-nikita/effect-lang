@@ -53,7 +53,11 @@ pub enum Value {
     Num(f64),
     Str(String),
     Arr(Vec<Value>),
-    Obj(Vec<(String, Value)>),
+    Obj {
+        props: Vec<(String, Value)>,
+        /// The source text of entries that are not `key: value`, such as `...shared`.
+        unread: Vec<String>,
+    },
     /// Anything that is not a literal, such as a variable or a call.
     Other,
 }
@@ -61,7 +65,7 @@ pub enum Value {
 impl Value {
     fn get(&self, key: &str) -> Option<&Value> {
         match self {
-            Value::Obj(props) => props.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v),
+            Value::Obj { props, .. } => props.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
@@ -87,6 +91,51 @@ pub struct Config {
     pub tool: Tool,
     options: Value,
     overrides: Vec<Override>,
+    /// What the file sets that could not be read, such as a spread in the `fmt` block.
+    pub warnings: Vec<String>,
+}
+
+/// The keys this formatter reads from an options object, and from an override.
+const OPTIONS: &[&str] = &[
+    "printWidth",
+    "tabWidth",
+    "useTabs",
+    "semi",
+    "singleQuote",
+    "trailingComma",
+    "overrides",
+];
+const OVERRIDE: &[&str] = &["files", "excludeFiles", "options"];
+
+/// A warning for each entry of the options object `v` that could not be read: one that is not
+/// `key: value`, such as a spread, or one of `keys` whose value is not a literal. `place` names
+/// the object.
+fn warnings(v: &Value, keys: &[&str], place: &str) -> Vec<String> {
+    let Value::Obj { props, unread } = v else {
+        return vec![];
+    };
+    let mut out: Vec<String> = unread
+        .iter()
+        .map(|e| format!("ignoring `{e}` in {place}: only literal options are read"))
+        .collect();
+    for (k, v) in props {
+        if keys.contains(&k.as_str()) && *v == Value::Other {
+            out.push(format!(
+                "ignoring `{k}` in {place}: only literal options are read"
+            ));
+        }
+    }
+    if keys == OPTIONS
+        && let Some(Value::Arr(items)) = v.get("overrides")
+    {
+        for ov in items {
+            out.extend(warnings(ov, OVERRIDE, "an override"));
+            if let Some(options) = ov.get("options") {
+                out.extend(warnings(options, OPTIONS, "the options of an override"));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -174,6 +223,7 @@ pub fn options_for_file(
             };
             match parse(name, &text) {
                 Ok(Some(config)) => {
+                    problems.extend(config.warnings.iter().map(|w| format!("{file}: {w}")));
                     let rel = path[dir.len()..].trim_start_matches('/');
                     return (config.options_for(rel), problems);
                 }
@@ -203,9 +253,10 @@ pub fn parse(file_name: &str, text: &str) -> Result<Option<Config>, String> {
     let script = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"]
         .iter()
         .any(|e| file_name.ends_with(e));
+    let mut place = "the options";
     let root = if file_name == "package.json" {
         match js_value_at_start(text)?.get("prettier") {
-            Some(v @ Value::Obj(_)) => v.clone(),
+            Some(v @ Value::Obj { .. }) => v.clone(),
             Some(Value::Str(name)) => {
                 return Err(format!(
                     "the shared configuration \"{name}\" is not supported"
@@ -215,10 +266,14 @@ pub fn parse(file_name: &str, text: &str) -> Result<Option<Config>, String> {
         }
     } else if file_name.starts_with("vite.config") {
         match vite_fmt(text)? {
-            Some(v) => v,
+            Some(v) => {
+                place = "the fmt block";
+                v
+            }
             None => return Ok(None),
         }
     } else if script {
+        place = "the default export";
         default_export(text)?.ok_or("the default export is not an object literal")?
     } else if file_name.ends_with(".yaml")
         || file_name.ends_with(".yml")
@@ -230,7 +285,7 @@ pub fn parse(file_name: &str, text: &str) -> Result<Option<Config>, String> {
     } else {
         js_value_at_start(text)?
     };
-    if !matches!(root, Value::Obj(_)) {
+    if !matches!(root, Value::Obj { .. }) {
         return Err("the options are not an object".into());
     }
     let overrides = match root.get("overrides") {
@@ -252,6 +307,7 @@ pub fn parse(file_name: &str, text: &str) -> Result<Option<Config>, String> {
     };
     Ok(Some(Config {
         tool,
+        warnings: warnings(&root, OPTIONS, place),
         options: root,
         overrides,
     }))
@@ -278,6 +334,16 @@ impl<'a> Reader<'a> {
 
     fn kind(&self, i: usize) -> TokenKind {
         self.toks[i.min(self.toks.len() - 1)].kind
+    }
+
+    /// The source text of tokens `from..to`, shortened to its first line.
+    fn source(&self, from: usize, to: usize) -> String {
+        let (a, b) = (self.toks[from].start, self.toks[to - 1].end);
+        let text = &self.src[a as usize..b as usize];
+        match text.split_once('\n') {
+            Some((first, _)) => format!("{}…", first.trim_end()),
+            None => text.to_string(),
+        }
     }
 
     fn is(&self, text: &str) -> bool {
@@ -308,6 +374,7 @@ impl<'a> Reader<'a> {
             (TokenKind::Punct, "{") => {
                 self.i += 1;
                 let mut props = Vec::new();
+                let mut unread = Vec::new();
                 while !self.is("}") && self.kind(self.i) != TokenKind::Eof {
                     let key = match self.kind(self.i) {
                         TokenKind::Ident | TokenKind::Number => Some(self.text(self.i).to_string()),
@@ -320,7 +387,13 @@ impl<'a> Reader<'a> {
                             let v = self.value();
                             props.push((key, v));
                         }
-                        _ => self.skip(),
+                        _ => {
+                            let start = self.i;
+                            self.skip();
+                            if self.i > start {
+                                unread.push(self.source(start, self.i));
+                            }
+                        }
                     }
                     if self.is(",") {
                         self.i += 1;
@@ -332,7 +405,7 @@ impl<'a> Reader<'a> {
                     }
                 }
                 self.i += 1;
-                Value::Obj(props)
+                Value::Obj { props, unread }
             }
             (TokenKind::Punct, "[") => {
                 self.i += 1;
@@ -412,7 +485,7 @@ impl<'a> Reader<'a> {
             }
             self.i = i;
             return match self.value() {
-                v @ Value::Obj(_) => Some(v),
+                v @ Value::Obj { .. } => Some(v),
                 _ => None,
             };
         }
@@ -477,7 +550,7 @@ fn default_export(text: &str) -> Result<Option<Value>, String> {
 fn vite_fmt(text: &str) -> Result<Option<Value>, String> {
     if let Some(root) = default_export(text)? {
         match root.get("fmt") {
-            Some(v @ Value::Obj(_)) => return Ok(Some(v.clone())),
+            Some(v @ Value::Obj { .. }) => return Ok(Some(v.clone())),
             Some(_) => return Err("the fmt block is not an object literal".into()),
             None => {}
         }
@@ -521,7 +594,10 @@ fn simple_lines(text: &str, sep: char) -> Value {
         };
         props.push((k.trim().trim_matches('"').to_string(), value));
     }
-    Value::Obj(props)
+    Value::Obj {
+        props,
+        unread: vec![],
+    }
 }
 
 // -------------------------------------------------------------------- globs
@@ -595,6 +671,18 @@ mod tests {
         let (o, problems) = super::options_for_file("/p/sub/a.effect", &mut read);
         assert_eq!(o.print_width, 60);
         assert!(problems.is_empty());
+        let mut read = |f: &str| {
+            (f == "/q/vite.config.ts")
+                .then(|| "export default { fmt: { ...shared, semi: true } }".to_string())
+        };
+        let (o, problems) = super::options_for_file("/q/a.effect", &mut read);
+        assert!(o.semi);
+        assert_eq!(
+            problems,
+            [
+                "/q/vite.config.ts: ignoring `...shared` in the fmt block: only literal options are read"
+            ]
+        );
         let (o, _) = super::options_for_file("/p/other/a.effect", &mut read);
         assert_eq!((o.print_width, o.semi), (100, false));
         let (o, _) = super::options_for_file("C:\\q\\a.effect", &mut read);
@@ -658,6 +746,29 @@ mod tests {
         assert_eq!((o.print_width, o.single_quote), (120, true));
         let none = "export default defineConfig({ test: {} })";
         assert_eq!(parse("vite.config.ts", none).unwrap(), None);
+        // What the reader cannot read is dropped with a warning, and the rest applies.
+        let spread = "import { formatConfig } from './format.js'\nconst width = 80\nexport default defineConfig({\n  plugins: [x()],\n  fmt: { ...formatConfig, printWidth: width, singleQuote: true, semi },\n})\n";
+        let c = parse("vite.config.ts", spread).unwrap().unwrap();
+        assert!(c.options_for("a.effect").single_quote);
+        assert_eq!(
+            c.warnings,
+            [
+                "ignoring `...formatConfig` in the fmt block: only literal options are read",
+                "ignoring `semi` in the fmt block: only literal options are read",
+                "ignoring `printWidth` in the fmt block: only literal options are read",
+            ]
+        );
+        let overrides = "export default { overrides: [{ files: '*.effect', options: shared }, { files: ['*.ts'], options: { ...more } }] }";
+        assert_eq!(
+            parse("prettier.config.js", overrides)
+                .unwrap()
+                .unwrap()
+                .warnings,
+            [
+                "ignoring `options` in an override: only literal options are read",
+                "ignoring `...more` in the options of an override: only literal options are read",
+            ]
+        );
         let js = "const config = { tabWidth: 4 }\nexport default config\n";
         assert_eq!(
             parse("prettier.config.js", js)

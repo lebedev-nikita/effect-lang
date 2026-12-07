@@ -163,8 +163,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 - **Options come from the project's Prettier or Oxfmt configuration** (`format/config.rs`). `options_for_file` looks
   for the files in `CONFIG_FILES` from the file's directory upwards, through a reader that the CLI and the
   WebAssembly hosts supply. JSON, JSONC and JSON5 files are read in full; JavaScript and
-  TypeScript configurations, including the `fmt` block of `vite.config.ts`, only where their values are literals; YAML
-  and TOML files only at the top level, without `overrides`.
+  TypeScript configurations, including the `fmt` block of `vite.config.ts`, only where their values are literals, with
+  a warning for each entry of the options that is not, such as `...shared`; YAML and TOML files only at the top
+  level, without `overrides`.
 
 ### Rules the lowering follows
 
