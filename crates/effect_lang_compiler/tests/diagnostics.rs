@@ -329,6 +329,47 @@ fn helpers_in_layers() {
     valid("import { C } from \"./c.effect\"\nlayer L: C {\n  fn anything() { return 1 }\n}");
 }
 
+// spec: services
+#[test]
+fn methods_that_hide_module_names() {
+    let service =
+        "service F {\n  fn lstat(path: string): number\n  fn size(path: string): number\n}\n";
+    // The method calls itself where the import was meant.
+    check(
+        &format!(
+            "import {{ lstat }} from \"node:fs\"\n{service}layer L: F {{\n  fn lstat(path) {{ return try lstat(path).size }}\n  fn size(path) {{ return 1 }}\n}}"
+        ),
+        MISPLACED,
+        "lstat(path) {",
+    );
+    // Another method, a callback and a template refer to it too, as does a shorthand property.
+    check(
+        &format!(
+            "import {{ lstat }} from \"node:fs\"\n{service}layer L: F {{\n  fn lstat(path) {{ return 1 }}\n  fn size(path) {{ return [path].map((p) => `${{lstat(p)}}`).length }}\n}}"
+        ),
+        MISPLACED,
+        "lstat(path) {",
+    );
+    check(
+        &format!(
+            "const lstat = (p: string) => p.length\n{service}layer L: F {{\n  fn lstat(path) {{ return 1 }}\n  fn size(path) {{ return {{ lstat }}.lstat(path)! }}\n}}"
+        ),
+        MISPLACED,
+        "lstat(path) {",
+    );
+    check(
+        &format!(
+            "fn lstat(p: string) {{ return p.length }}\n{service}layer L: F {{\n  fn lstat(path) {{ return 1 }}\n  fn size(path) {{ return lstat(path)! }}\n}}"
+        ),
+        MISPLACED,
+        "lstat(path) {",
+    );
+    // A name the layer body does not mention, or mentions only as a member or a key, is allowed.
+    valid(&format!(
+        "import {{ lstat }} from \"node:fs\"\n{service}layer L: F {{\n  fn lstat(path) {{ return 1 }}\n  fn size(path) {{ return {{ lstat: 1 }}.lstat + path.length }}\n}}\nexport const both = [lstat, L]"
+    ));
+}
+
 // spec: services, data
 #[test]
 fn layers_and_enums() {

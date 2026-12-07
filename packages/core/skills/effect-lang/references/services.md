@@ -73,7 +73,8 @@ export const main = renameAll(["1"], "!").pipe(Effect.provide(UsersLive), Effect
   it cannot `return`. Effects it runs, such as reading another service, become the layer's own dependencies.
 - **Every named `fn` declared directly in the body is a method**, and parameter types come from the service. Every
   method of the service must be implemented. A helper is `const helper = fn (…) { … }`. A method cannot have the name
-  of a layer parameter or of a variable of the body.
+  of a layer parameter or of a variable of the body, nor that of an import or a declaration of the module that the
+  body uses: in the body, the name is the method. Rename the import with `as`.
 - **A method that needs another service** gets it from the body, which runs once: `const log = Log!` in the body, then
   `log.info(…)!` in the method. The service becomes a dependency of the layer. Calling `Log.info(…)!` inside the method
   instead needs `uses Log` in the service's signature of that method.

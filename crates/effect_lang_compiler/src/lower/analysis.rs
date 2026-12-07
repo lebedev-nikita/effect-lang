@@ -325,3 +325,199 @@ pub(super) fn find_effect(x: &Expr) -> Option<Span> {
     });
     found
 }
+
+/// The names that `stmts` refer to, at any depth and inside functions too: identifiers and
+/// shorthand properties, but not members (`x.name`), keys (`{ name: … }`) or the names that
+/// declarations bind.
+pub(super) fn references(stmts: &[Stmt], out: &mut Vec<Span>) {
+    for s in stmts {
+        stmt_references(s, out);
+    }
+}
+
+fn stmt_references(s: &Stmt, out: &mut Vec<Span>) {
+    match &s.kind {
+        StmtKind::Expr(e)
+        | StmtKind::Throw { arg: e, .. }
+        | StmtKind::Return { arg: Some(e), .. }
+        | StmtKind::ExportDefault { expr: e, .. } => expr_references(e, out),
+        StmtKind::Var { decls, release, .. } => {
+            for d in decls {
+                pattern_references(&d.pattern, out);
+                if let Some(i) = &d.init {
+                    expr_references(i, out);
+                }
+            }
+            if let Some(r) = release {
+                stmt_references(&r.body, out);
+            }
+        }
+        StmtKind::Fn(f) => fn_references(f, out),
+        StmtKind::Function(f) => func_references(f, out),
+        StmtKind::If(n) => if_references(n, out),
+        StmtKind::ForOf(f) => {
+            expr_references(&f.iter, out);
+            for_of_references(f, out);
+        }
+        StmtKind::ForC {
+            init,
+            test,
+            update,
+            body,
+            ..
+        } => {
+            if let Some(i) = init {
+                stmt_references(i, out);
+            }
+            for e in test.iter().chain(update) {
+                expr_references(e, out);
+            }
+            references(&body.stmts, out);
+        }
+        StmtKind::While { cond, body, .. } | StmtKind::DoWhile { cond, body, .. } => {
+            expr_references(cond, out);
+            references(&body.stmts, out);
+        }
+        StmtKind::Try(t) => try_references(t, out),
+        StmtKind::Match(m) => {
+            expr_references(&m.scrutinee, out);
+            arm_references(m, out);
+        }
+        StmtKind::Scope { body, .. } | StmtKind::Block(body) => references(&body.stmts, out),
+        StmtKind::Defer { body, .. } => stmt_references(body, out),
+        StmtKind::Export { decl, .. } => stmt_references(decl, out),
+        _ => {}
+    }
+}
+
+fn expr_references(e: &Expr, out: &mut Vec<Span>) {
+    walk_expr(e, &mut |x| match &x.kind {
+        ExprKind::Ident => out.push(x.span),
+        ExprKind::Object(props) => {
+            for p in props {
+                match p {
+                    Prop::Shorthand(s) => out.push(*s),
+                    Prop::KeyValue {
+                        key: PropKey::Computed(_, k),
+                        ..
+                    } => expr_references(k, out),
+                    Prop::Method { key, func, .. } => {
+                        if let PropKey::Computed(_, k) = key {
+                            expr_references(k, out);
+                        }
+                        func_references(func, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ExprKind::Arrow(f) | ExprKind::Function(f) => func_references(f, out),
+        ExprKind::Fn(f) => fn_references(f, out),
+        ExprKind::Match(m) => arm_references(m, out),
+        ExprKind::Try(t) => try_references(t, out),
+        ExprKind::Scope { body, .. } => references(&body.stmts, out),
+        ExprKind::Each(f) => for_of_references(f, out),
+        _ => {}
+    });
+}
+
+fn pattern_references(p: &Pattern, out: &mut Vec<Span>) {
+    match p {
+        Pattern::Ident(_) => {}
+        Pattern::Object { props, .. } => {
+            for prop in props {
+                if let PropKey::Computed(_, k) = &prop.key {
+                    expr_references(k, out);
+                }
+                if let Some(v) = &prop.value {
+                    pattern_references(v, out);
+                }
+                if let Some(d) = &prop.default {
+                    expr_references(d, out);
+                }
+            }
+        }
+        Pattern::Array { elems, .. } => {
+            for el in elems.iter().flatten() {
+                pattern_references(&el.pattern, out);
+                if let Some(d) = &el.default {
+                    expr_references(d, out);
+                }
+            }
+        }
+    }
+}
+
+fn params_references(params: &Params, out: &mut Vec<Span>) {
+    for p in &params.list {
+        pattern_references(&p.pattern, out);
+        if let Some(d) = &p.default {
+            expr_references(d, out);
+        }
+    }
+}
+
+fn func_references(f: &Func, out: &mut Vec<Span>) {
+    params_references(&f.params, out);
+    match &f.body {
+        Body::Expr(e) => expr_references(e, out),
+        Body::Block(b) => references(&b.stmts, out),
+    }
+}
+
+fn fn_references(f: &FnDef, out: &mut Vec<Span>) {
+    params_references(&f.params, out);
+    references(&f.body.stmts, out);
+    if let Some((_, args, _)) = &f.pipe {
+        for a in args {
+            expr_references(&a.expr, out);
+        }
+    }
+}
+
+fn if_references(n: &IfNode, out: &mut Vec<Span>) {
+    expr_references(&n.cond, out);
+    references(&n.then.stmts, out);
+    match &n.els {
+        Some((_, Else::Block(b))) => references(&b.stmts, out),
+        Some((_, Else::If(i))) => if_references(i, out),
+        None => {}
+    }
+}
+
+/// The parts of a `for … of` or `each` after its list.
+fn for_of_references(f: &ForOf, out: &mut Vec<Span>) {
+    pattern_references(&f.pattern, out);
+    if let Some((_, limit)) = &f.par {
+        expr_references(limit, out);
+    }
+    references(&f.body.stmts, out);
+}
+
+fn try_references(t: &TryNode, out: &mut Vec<Span>) {
+    references(&t.body.stmts, out);
+    for c in &t.catches {
+        if let CatchKind::Tags { bind: Some(b), .. } = &c.kind {
+            pattern_references(b, out);
+        }
+        references(&c.body.stmts, out);
+    }
+    if let Some((_, b)) = &t.finally {
+        references(&b.stmts, out);
+    }
+}
+
+/// The arms of a `match`, after its subject.
+fn arm_references(m: &MatchNode, out: &mut Vec<Span>) {
+    for a in &m.arms {
+        for p in &a.pats {
+            if let Pat::Variant { bind: Some(b), .. } = p {
+                pattern_references(b, out);
+            }
+        }
+        match &a.body {
+            ArmBody::Expr(e) => expr_references(e, out),
+            body => references(body.stmts().unwrap_or_default(), out),
+        }
+    }
+}

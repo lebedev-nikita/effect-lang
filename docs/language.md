@@ -679,7 +679,10 @@ fn rename(id: string, name: string) {
   service becomes a dependency of the layer.
 - **A layer body** runs once, when the layer is built. It cannot `return`.
 - **Every named `fn`** declared directly in a layer body is a method of the service. Write a helper as
-  `const helper = fn (…) { … }`; a named `fn` that the service does not declare is an error. A method cannot have the name of a parameter of the layer or a variable of its body.
+  `const helper = fn (…) { … }`; a named `fn` that the service does not declare is an error. A method cannot have the
+  name of a parameter of the layer or a variable of its body. Nor can it have the name of an import or a declaration
+  of the module that the layer body uses: in the body, that name is the method, so a method `lstat` that calls the
+  imported `lstat` would call itself. Rename the import with `as`.
 - **Method names** that collide with a static member of the generated service class, such as `use`, `of`, `make` and
   `name`, are rejected by the compiler.
 

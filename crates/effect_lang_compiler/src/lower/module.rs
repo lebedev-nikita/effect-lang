@@ -9,6 +9,25 @@ impl<'a> Lowerer<'a> {
         let mut aliases: Vec<(String, Vec<String>)> = Vec::new();
         let mut plain: HashSet<String> = HashSet::new();
         for s in &module.stmts {
+            let mut bound = Vec::new();
+            match &top_decl(s).kind {
+                StmtKind::Var { decls, .. } => {
+                    for d in decls {
+                        d.pattern.bindings(&mut bound);
+                    }
+                }
+                StmtKind::Fn(FnDef { name: Some(n), .. })
+                | StmtKind::Function(Func { name: Some(n), .. }) => bound.push(*n),
+                StmtKind::Struct(DataDecl { name, .. })
+                | StmtKind::Error(DataDecl { name, .. })
+                | StmtKind::Enum(EnumDecl { name, .. })
+                | StmtKind::Service(ServiceDecl { name, .. })
+                | StmtKind::Layer(LayerDecl { name, .. }) => bound.push(*name),
+                _ => {}
+            }
+            let src = self.src;
+            self.declared
+                .extend(bound.iter().map(|n| n.text(src).to_string()));
             match &top_decl(s).kind {
                 StmtKind::Import(i) => {
                     for (b, ty) in &i.bindings {

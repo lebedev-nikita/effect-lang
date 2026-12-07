@@ -1,4 +1,5 @@
 import { Effect, Layer, Ref } from "effect"
+import { basename } from "node:path"
 
 export error NotFound {
   id: string
@@ -124,3 +125,17 @@ export layer GreeterWithLog: Greeter {
     return `hello, ${name}`
   }
 }
+
+// A method may have the name of an import that the layer body does not mention; the module still
+// uses the import. One that the body mentions is an error, since there the name is the method.
+export service Paths {
+  fn basename(path: string): string
+}
+
+export layer PathsPosix: Paths {
+  fn basename(path) {
+    return path.split("/").pop() ?? path
+  }
+}
+
+export const fileName = (path: string) => basename(path)

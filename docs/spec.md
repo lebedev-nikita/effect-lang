@@ -1020,8 +1020,24 @@ file has the same keys in `tsc`, in a bundle and under `effect-lang`.
 
 - A layer body cannot `return`.
 - A method cannot share a name with a layer parameter or a variable of the body.
+- A method cannot share a name with an import or a declaration of the module when the layer body refers to that name,
+  because there the name is the method. A name the body does not mention is allowed.
 - For a service of the same file, a named `fn` that the service does not declare is an error.
 - A service method cannot be named `use`.
+
+```ts effect
+import { lstat } from "node:fs/promises"
+
+layer FileMetaLive: FileMeta {
+  fn lstat(path) {
+    return await lstat(path)
+  }
+}
+```
+
+```text diagnostics
+4:6: effect1002: The method 'lstat' has the name of an import, so 'lstat' in the layer body is the method; rename one of them
+```
 
 **Guarantees.**
 

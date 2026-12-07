@@ -49,3 +49,12 @@ test("a layer body takes a service as a value", async () => {
   );
   expect(result).toEqual({ greeting: "hello, Ann", lines: ["greeted Ann"] });
 });
+
+// spec: services
+test("a method may have the name of an import that the layer body does not mention", async () => {
+  const name = await Effect.runPromise(
+    S.Paths.basename("a/b.txt").pipe(Effect.provide(S.PathsPosix)),
+  );
+  expect(name).toBe("b.txt");
+  expect(S.fileName("c/d.txt")).toBe("d.txt");
+});
