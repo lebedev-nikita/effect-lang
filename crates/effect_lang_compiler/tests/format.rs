@@ -370,6 +370,20 @@ fn getters_and_catch() {
 }
 
 #[test]
+fn each_header_breaks_as_oxfmt_breaks_for() {
+    // The header of `each` breaks as Oxfmt breaks `for (const row of f(…)!) {`, the same
+    // TypeScript with a non-null assertion: inside the iterable, which hugs its last argument or
+    // breaks its arguments or its member chain, and never before `of` or `)`.
+    let width80 = || FormatOptions {
+        print_width: 80,
+        ..FormatOptions::default()
+    };
+    let src = "fn list(ids: string[]) {\n  const rows = each (const row of Rows.findManyByIdentifiers(ids, { includeArchived: true })!) {\n    row.name\n  }\n  for (const row of Rows.findManyByIdentifiersWithAVeryLongName(identifiers, options)!) {\n    row.name\n  }\n  each (const row of someService.rows.findManyByIdentifiers(ids)!.filter((r) => r.ok)) {\n    row.name\n  }\n}\n";
+    let oxfmt = "fn list(ids: string[]) {\n  const rows = each (const row of Rows.findManyByIdentifiers(ids, {\n    includeArchived: true,\n  })!) {\n    row.name\n  }\n  for (const row of Rows.findManyByIdentifiersWithAVeryLongName(\n    identifiers,\n    options,\n  )!) {\n    row.name\n  }\n  each (const row of someService.rows\n    .findManyByIdentifiers(ids)!\n    .filter((r) => r.ok)) {\n    row.name\n  }\n}\n";
+    assert_eq!(fmt_with(src, width80()), oxfmt);
+}
+
+#[test]
 fn one_line_try() {
     // A `try` used as a value stays on one line when each block holds one expression, it fits,
     // and, as with an object in Prettier, the author wrote it so: no line break after `try {`.
