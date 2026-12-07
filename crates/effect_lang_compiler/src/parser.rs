@@ -5,7 +5,7 @@
 
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, MISPLACED, PResult, REMOVED, RESERVED, SCHEMA, SYNTAX};
-use crate::scanner::{Token, TokenKind, template_parts, tokenize};
+use crate::scanner::{Token, TokenKind, loose_equalities, template_parts, tokenize};
 
 /// Names that cannot be bound by user code.
 pub const RESERVED_WORDS: &[&str] = &[
@@ -75,12 +75,26 @@ pub fn parse_module(src: &str) -> (Module, Vec<Diagnostic>) {
             );
         }
     };
+    // TypeScript's loose equality is reported wherever it is, and parsed as an operator.
+    let diags = loose_equalities(src, &toks)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(start, end)| {
+            let op = &src[start as usize..end as usize];
+            Diagnostic::new(
+                REMOVED,
+                format!("'{op}' is not part of the language; use '{op}='"),
+                start,
+                end,
+            )
+        })
+        .collect();
     let mut p = Parser {
         src,
         toks,
         pos: 0,
         nl: vec![true],
-        diags: vec![],
+        diags,
     };
     let mut stmts = Vec::new();
     let mut skipped = Vec::new();
@@ -603,7 +617,8 @@ impl<'a> Parser<'a> {
                             break;
                         }
                     }
-                    ";" | "&&" | "||" | "==" | "!=" | "=" | "+" | "-" | "*" | "/" | "!"
+                    ";" | "&&" | "||" | "===" | "!==" | "==" | "!=" | "=" | "+" | "-" | "*"
+                    | "/" | "!"
                         if brackets == 0 =>
                     {
                         break;
@@ -1098,7 +1113,7 @@ impl<'a> Parser<'a> {
             "|" => 4,
             "^" => 5,
             "&" => 6,
-            "==" | "!=" => 7,
+            "===" | "!==" | "==" | "!=" => 7,
             "<" | "<=" => 8,
             "<<" => 9,
             "+" | "-" => 10,
@@ -3133,7 +3148,8 @@ mod tests {
             Some("<(x: { a: string; b: number }) => void>")
         );
         // Outside brackets, `;` and `=` still end a comparison.
-        let m = parse("a < b; c > (d)\nconst e = (a < b) == (c > (d))\nif (a < b) { c = d > (e) }");
+        let m =
+            parse("a < b; c > (d)\nconst e = (a < b) === (c > (d))\nif (a < b) { c = d > (e) }");
         assert_eq!(m.stmts.len(), 4);
         let StmtKind::Expr(e) = &m.stmts[0].kind else {
             panic!("not an expression")

@@ -1,7 +1,7 @@
 export error Empty {}
 
 export fn greet(name: string) throws Empty {
-  if (name == "") {
+  if (name === "") {
     throw new Empty({})
   }
   return `hello, ${name}`

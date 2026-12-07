@@ -1,7 +1,7 @@
 export error Unknown { who: string }
 
 export fn greet(who: string) {
-  if (who == "nobody") {
+  if (who === "nobody") {
     throw new Unknown({ who })
   }
   return `hello, ${who}`

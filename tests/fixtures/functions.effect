@@ -107,9 +107,9 @@ export fn factorial(n: number): number throws never uses never {
 }
 
 export fn isEven(n: number): boolean throws never uses never {
-  return n == 0 ? true : isOdd(n - 1)!
+  return n === 0 ? true : isOdd(n - 1)!
 }
 
 export fn isOdd(n: number): boolean throws never uses never {
-  return n == 0 ? false : isEven(n - 1)!
+  return n === 0 ? false : isEven(n - 1)!
 }

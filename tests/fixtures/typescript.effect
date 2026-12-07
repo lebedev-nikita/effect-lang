@@ -61,7 +61,11 @@ export function triple(x: number) {
   return x * 3
 }
 
-export const label = (n: number) => (n == 1 ? "item" : "items")
+export const label = (n: number) => (n === 1 ? "item" : "items")
+
+// Equality is TypeScript's strict `===` and `!==`; the loose `==` and `!=` are not part of the language.
+export const isNull = (value: unknown) => value === null
+export const differs = (a: unknown, b: unknown) => a !== b
 
 // Type arguments of a call can hold object types with `;`; outside brackets, `<` and `>` compare.
 export function identity<T>(value: T) {
@@ -97,5 +101,5 @@ export fn truthy(value: string | undefined) {
   if (value) {
     return value.length
   }
-  return value == undefined ? -1 : 0
+  return value === undefined ? -1 : 0
 }

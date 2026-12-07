@@ -30,7 +30,7 @@ module.exports = grammar(TypeScript, {
     [$.asserts, $.type_predicate],
   ]),
 
-  // `is` binds like a relational operator, more tightly than `==`, `|` and `&&`.
+  // `is` binds like a relational operator, more tightly than `===`, `|` and `&&`.
   precedences: ($, previous) => previous.concat([
     [
       'member',

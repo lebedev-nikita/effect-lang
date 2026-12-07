@@ -62,7 +62,7 @@ fn reserved_names_suggest_as_only_in_imports() {
 // spec: typescript, try
 #[test]
 fn removed_typescript_syntax() {
-    check("const a = b === c", REMOVED, "===");
+    check("const a = b == c", REMOVED, "==");
     check("var x = 1", REMOVED, "var");
     check("switch (x) {}", REMOVED, "switch");
     check("class X {}", REMOVED, "class");
@@ -120,7 +120,7 @@ fn type_arguments_and_comparisons() {
     valid("const m = new Map<string, { a: string; b: number }>()");
     valid("const u = f<Array<{ a: string; b: number }>>(1)");
     valid("const a = b < c; const d = e > (f)");
-    valid("const a = (b < c) == (d > (e))");
+    valid("const a = (b < c) === (d > (e))");
 }
 
 // spec: loops
@@ -149,7 +149,7 @@ fn effects_outside_effectful_code() {
 // spec: variants
 #[test]
 fn variants() {
-    check("fn f(p: P) {\n  return p == .Cash()\n}", MISPLACED, "==");
+    check("fn f(p: P) {\n  return p === .Cash()\n}", MISPLACED, "===");
     check("const c = .Cash", MISPLACED, ".Cash");
     check(
         "const d = (p: P) => match (p) {\n  .Cash() => 1,\n}",
@@ -296,13 +296,13 @@ fn valid_code_has_no_diagnostics() {
     valid("if (name) { log(name) }\nwhile (queue.length) { queue.pop() }\n");
     valid("let a = 0\nlet b = 0\na = b = 1\nconst n = a++\n");
     valid(
-        "fn f(id: string) {\n  const user = try {\n    if (id == \"root\") { return admin }\n    const found = find(id)!\n    found.active ? found : guest\n  } catch .NotFound {\n    return null\n  }\n  return user\n}\n",
+        "fn f(id: string) {\n  const user = try {\n    if (id === \"root\") { return admin }\n    const found = find(id)!\n    found.active ? found : guest\n  } catch .NotFound {\n    return null\n  }\n  return user\n}\n",
     );
     valid(
         "fn f(ids: string[]) {\n  return each (const id of ids) par 4 {\n    const user = find(id)!\n    if (user.hidden) { continue }\n    user.name\n  }\n}\n",
     );
     valid(
-        "const names = (ids: string[]) => each (const id of ids) {\n  if (!id) { continue }\n  if (id == \"stop\") { break }\n  id.toUpperCase()\n}\n",
+        "const names = (ids: string[]) => each (const id of ids) {\n  if (!id) { continue }\n  if (id === \"stop\") { break }\n  id.toUpperCase()\n}\n",
     );
     valid(
         "fn f(path: string) {\n  return scope {\n    const file = open(path)!\n    each (const line of file.lines) { line.trim() }\n  }\n}\n",
@@ -610,7 +610,7 @@ fn places_that_cannot_hold_blocks() {
     // A block in the object of an optional chain runs every time, so it is allowed.
     valid("const f = (k: number) => match (k) { 0 => undefined, _ => [\"a\"] }?.[0]");
     valid(
-        "const f = (k: number) => {\n  let i = 0\n  do {\n    i++\n    if (i == 1) { continue }\n  } while (match (i) { 3 => false, _ => true })\n  return i\n}",
+        "const f = (k: number) => {\n  let i = 0\n  do {\n    i++\n    if (i === 1) { continue }\n  } while (match (i) { 3 => false, _ => true })\n  return i\n}",
     );
 }
 
@@ -682,7 +682,7 @@ fn blocks_do_not_assign_outer_variables() {
     );
     // A name declared in the block, at any depth, or shadowing an outer one can be assigned.
     valid(&wrap(
-        "try { let k = 0; if (k == 0) { k = g()! } } catch (e) { let n = 1; n += 1 }",
+        "try { let k = 0; if (k === 0) { k = g()! } } catch (e) { let n = 1; n += 1 }",
     ));
     valid(&wrap("try { g()! } catch (n) { n = null }"));
     valid(&wrap(
@@ -726,8 +726,32 @@ fn defer_stands_directly_in_a_body() {
 
 // spec: typescript
 #[test]
+fn loose_equality_is_removed_everywhere() {
+    let reported = |src: &str| -> Vec<String> {
+        let out = compile(src, &Options::default());
+        out.diagnostics
+            .iter()
+            .map(|d| format!("{} {}", &src[d.start as usize..d.end as usize], d.message))
+            .collect()
+    };
+    assert_eq!(
+        reported(
+            "const a = x == null\nconst b = `${y != undefined}`\nfn f(p: P) {\n  if (p == .Cash()) { return 1 }\n  return `${`${a == b}`}`\n}"
+        ),
+        vec![
+            "== '==' is not part of the language; use '==='",
+            "!= '!=' is not part of the language; use '!=='",
+            "== '==' is not part of the language; use '==='",
+            "== '==' is not part of the language; use '==='",
+        ]
+    );
+    valid("const a = b === c && d !== e\nconst f = `${g === null} ${h !== undefined}`");
+}
+
+// spec: typescript
+#[test]
 fn more_removed_typescript() {
-    check("const a = b !== c", REMOVED, "!==");
+    check("const a = b != c", REMOVED, "!=");
     check("function* g() { yield 1 }", REMOVED, "function*");
     check("namespace N { const x = 1 }", REMOVED, "namespace");
     check("declare const x: number", REMOVED, "declare");
@@ -831,9 +855,9 @@ fn misplaced_release_and_return() {
 fn variant_names_and_comparisons() {
     use effect_lang_compiler::diagnostics::SYNTAX;
     check(
-        "enum P { Cash }\nconst f = (p: P) => p != .Cash()",
+        "enum P { Cash }\nconst f = (p: P) => p !== .Cash()",
         MISPLACED,
-        "!=",
+        "!==",
     );
     check("enum P { card }", SYNTAX, "card");
     check("enum P { Encoded }", RESERVED, "Encoded");

@@ -605,7 +605,7 @@ export fn long(first: string, second: number, third: { a: string, b: number }): 
   const chained = Users.find(first).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 seconds"))!
   const obj = { a: 1, b: "two", // two
     c: [1, 2, 3] }
-  const cond = first.length > 10 && second > 100 || third.a == "something long enough to wrap"
+  const cond = first.length > 10 && second > 100 || third.a === "something long enough to wrap"
   const t = first ? .Cash() : second > 1 ? .Card({ last4: "4242" }) : .Transfer({ iban: first })
   /* before */ const x = 1 /* after */
   setTimeout(() => {
@@ -723,7 +723,7 @@ const flat = (s: Shape) => s is .Dot | .Line && s is not .Box
 fn sizes(xs: Shape[]) {
   for (const s of xs) {
     const n = match (s) { .Dot => continue, .Line(l) => l.length, .Box => break }
-    if (n == 0) { return }
+    if (n === 0) { return }
   }
   return try { find()! } catch ({ id }: .Gone | .Missing) { id } catch .Other | .Late { 0 } catch (e) { 1 }
 }

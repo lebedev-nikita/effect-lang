@@ -51,7 +51,7 @@ export fn keyBeforeValue(log: string[], k: number) {
 // Inside a block used as a value, statements are allowed before the last line.
 export fn early(id: string) {
   const user = try {
-    if (id == "root") {
+    if (id === "root") {
       return "admin"
     }
     const found = find(id)!
@@ -99,11 +99,11 @@ export fn lastFound(ids: string[]) {
     } catch .Timeout {
       "timeout"
     }
-    if (last == "timeout") {
+    if (last === "timeout") {
       break
     }
     seen += 1
-    if (id == "stop") {
+    if (id === "stop") {
       break
     }
   }

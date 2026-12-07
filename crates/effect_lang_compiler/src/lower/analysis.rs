@@ -295,7 +295,7 @@ pub(super) fn assigns(src: &str, span: Span, name: &str) -> bool {
         let (a, b) = (text(&w[0]), text(&w[1]));
         (a == name
             && (matches!(b, "++" | "--")
-                || (b.ends_with('=') && !matches!(b, "==" | "!=" | "<=" | ">="))))
+                || (b.ends_with('=') && !matches!(b, "===" | "!==" | "==" | "!=" | "<=" | ">="))))
             || (matches!(a, "++" | "--") && b == name)
     })
 }

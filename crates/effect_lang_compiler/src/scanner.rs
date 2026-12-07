@@ -3,7 +3,7 @@
 //! The scanner keeps every `>` as a separate token so that the parser can close nested type
 //! argument lists; it joins adjacent `>` tokens into shift and comparison operators itself.
 
-use crate::diagnostics::{Diagnostic, PResult, REMOVED, SYNTAX};
+use crate::diagnostics::{Diagnostic, PResult, SYNTAX};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenKind {
@@ -26,10 +26,10 @@ pub struct Token {
 }
 
 const PUNCTUATORS: &[&str] = &[
-    "...", "**=", "<<=", "&&=", "||=", "??=", "=>", "==", "!=", "**", "++", "--", "+=", "-=", "*=",
-    "/=", "%=", "<<", "<=", "&&", "||", "??", "?.", "&=", "|=", "^=", "{", "}", "(", ")", "[", "]",
-    ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".", "@",
-    "#",
+    "===", "!==", "...", "**=", "<<=", "&&=", "||=", "??=", "=>", "==", "!=", "**", "++", "--",
+    "+=", "-=", "*=", "/=", "%=", "<<", "<=", "&&", "||", "??", "?.", "&=", "|=", "^=", "{", "}",
+    "(", ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "?",
+    ":", "=", ".", "@", "#",
 ];
 
 /// Words after which a `/` starts a regular expression rather than a division.
@@ -307,14 +307,6 @@ fn scan(
                     i + 1,
                 ));
             };
-            if (*p == "==" || *p == "!=") && s.at(i + 2) == b'=' {
-                return Err(Diagnostic::new(
-                    REMOVED,
-                    format!("'{p}=' is not part of the language; '{p}' is already strict"),
-                    i as u32,
-                    i as u32 + 3,
-                ));
-            }
             // `?.5` is `?` followed by a number, not optional chaining.
             if *p == "?." && s.at(i + 2).is_ascii_digit() {
                 (TokenKind::Punct, i + 1)
@@ -363,6 +355,25 @@ pub fn template_parts(src: &str, start: usize, end: usize) -> PResult<Vec<(usize
         }
     }
     Ok(parts)
+}
+
+/// The spans of the `==` and `!=` operators in `tokens`, and in the `${…}` of the template literals
+/// among them, as `(start, end)` offsets: TypeScript's loose equality, which the language rejects.
+pub fn loose_equalities(src: &str, tokens: &[Token]) -> PResult<Vec<(u32, u32)>> {
+    let mut spans = Vec::new();
+    for t in tokens {
+        let text = &src[t.start as usize..t.end as usize];
+        match t.kind {
+            TokenKind::Punct if matches!(text, "==" | "!=") => spans.push((t.start, t.end)),
+            TokenKind::Template => {
+                for (_, a, b) in template_parts(src, t.start as usize, t.end as usize)? {
+                    spans.extend(loose_equalities(src, &tokenize(src, a, b)?)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(spans)
 }
 
 fn utf8_len(first: u8) -> usize {
@@ -440,9 +451,24 @@ mod tests {
     }
 
     #[test]
-    fn rejects_triple_equals() {
-        let err = tokenize("a === b", 0, 7).unwrap_err();
-        assert_eq!(err.code, REMOVED);
+    fn strict_equality_is_one_token() {
+        assert_eq!(
+            texts("a === b !== c == d != e"),
+            vec!["a", "===", "b", "!==", "c", "==", "d", "!=", "e"]
+        );
+        assert_eq!(texts("x!==y"), vec!["x", "!==", "y"]);
+    }
+
+    #[test]
+    fn finds_loose_equalities_in_code_and_template_expressions() {
+        let src = "a == b // c == d\n\"e != f\" != `g == ${h != `${i == j}`} /k==l/`";
+        let toks = tokenize(src, 0, src.len()).unwrap();
+        let found: Vec<&str> = loose_equalities(src, &toks)
+            .unwrap()
+            .iter()
+            .map(|&(a, b)| &src[a as usize..b as usize])
+            .collect();
+        assert_eq!(found, vec!["==", "!=", "!=", "=="]);
     }
 
     #[test]

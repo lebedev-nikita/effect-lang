@@ -43,7 +43,7 @@ const missingArm = (p: Payment) => match (p) {
 // spec: signatures
 fn declaredErrors(id: string) throws NotFound {
   // error ^ TS1360 at 38
-  if (id == "") {
+  if (id === "") {
     throw new Timeout({})
   }
   return id

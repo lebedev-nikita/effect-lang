@@ -122,7 +122,7 @@ fn loadName(id: string) {
   `each` or `Effect.forEach`.
 - **An `fn` call without `!` is a value**: an effect that has not run. `!` goes where the effect is complete:
   `Users.find(id).pipe(Effect.timeout("5 seconds"))!`.
-- **`!` stays on the line of its operand**, and comparing a result needs a space: `load()! == x`.
+- **`!` stays on the line of its operand**, and comparing a result needs a space: `load()! === x`.
 - **`!` keeps short circuits**: on the right of `&&`, `||` and `??`, and in a branch of `? :`, the effect runs only
   when the operator evaluates it, as in TypeScript: `verbose && Log.info(text)!`, `cached ?? load(id)!`.
 - **An effect value from a block** is an `fn` called where it stands, `fn () { … }()`. It replaces `Effect.gen` and a
@@ -163,7 +163,7 @@ works on every declaration: `export fn`, `export struct`, `export layer` and so 
 
 | TypeScript                                             | Effect Lang                                                                                                                                                                                                                                                      |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `===`, `!==`                                           | `==`, `!=`, with the same strict meaning. They compare references; compare data with `Equal.equals`.                                                                                                                                                             |
+| `==`, `!=`                                             | Removed: `===` and `!==` are the equality operators. They compare references; compare data with `Equal.equals`.                                                                                                                                                  |
 | `x!` (non-null)                                        | `!` runs an effect. Use `??` or `?.`.                                                                                                                                                                                                                            |
 | `x as T`, `<T>x`                                       | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. For typed keys, `Record.keys(o)` and `Record.map(o, f)` from Effect replace `Object.keys(o) as K[]`.                                                                  |
 | `async`, generators                                    | `fn` with `!` and `await`.                                                                                                                                                                                                                                       |
@@ -207,7 +207,7 @@ or operand, or on the last line of another such block. The value is the last lin
 ```effect
 fn pick(id: string) {
   const user = try {
-    if (id == "root") { return admin }
+    if (id === "root") { return admin }
     const found = Users.find(id)!
     found.active ? found : guest
   } catch .NotFound {
@@ -293,13 +293,13 @@ const b = Payment.Cash()
 - `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm, and only
   its last pattern binds, for all of them: `.Card | .Transfer(p) => p._tag`. Without `_`, a missing case is a `tsc`
   error at `match`.
-- `match (action.type)` over a string or a literal union narrows `action` in each arm, as `if (action.type == "add")`
+- `match (action.type)` over a string or a literal union narrows `action` in each arm, as `if (action.type === "add")`
   would. It replaces a lookup table with a type guard, and an `if` chain.
 - An arm body is an expression, a block, or a bare `throw`, `return`, `break` or `continue`:
   `.None => throw new Missing()`. `const`, `let` and other statements need a block.
 - `x is .Name`, `x is .A | .B` and `x is not .A | .B` test tags and narrow the type, for enums and errors alike. They
   test the tag alone; bind fields in a `match` arm. After `?.`, `o?.payment is .Cash` is `false` when a link is
-  missing. Compare variants with `is`, never `==`.
+  missing. Compare variants with `is`, never `===`.
 - Patterns and `is` work on any value with a `_tag`, including Effect's `Option` (`.Some({ value })`, `.None`) and
   `Result` (`.Success({ success })`, `.Failure({ failure })`). Create those with `Option.some(x)`, `Option.none()`,
   `Result.succeed(x)` and `Result.fail(e)`, not with `.Some(…)`: the short form builds a plain object. In effectful code,
@@ -395,7 +395,7 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   a variant.
 - **A statement that continues on a line starting with `(` or `[`.** Such a line is a new statement; keep the bracket
   on the line above.
-- **TypeScript syntax that is gone**: `===`, `x as T`, `catch (e: NotFound)` without the dot, `class`, `switch`,
+- **TypeScript syntax that is gone**: `==` and `!=`, `x as T`, `catch (e: NotFound)` without the dot, `class`, `switch`,
   braceless `if`. See
   [differences from TypeScript](#differences-from-typescript).
 - **A helper in a layer body declared as `fn helper()`** is taken for a service method and rejected. Write

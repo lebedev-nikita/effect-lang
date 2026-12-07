@@ -31,10 +31,10 @@ export fn eachWithCleanup(items: string[], log: string[]) {
   for (const item of items) {
     scope {
       defer log.push(`done ${item}`)
-      if (item == "skip") {
+      if (item === "skip") {
         continue
       }
-      if (item == "stop") {
+      if (item === "stop") {
         break
       }
       log.push(`work ${item}`)

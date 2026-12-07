@@ -34,7 +34,7 @@ fn greeting(id: string) {
   const user = try { Users.find(id)! } catch .NotFound {
     return "hello, stranger"
   }
-  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 }
 ```
 
@@ -60,7 +60,7 @@ TypeScript. `export` works on every Effect Lang declaration. The differences:
 
 | TypeScript | Effect Lang |
 |---|---|
-| `===`, `!==` | `==`, `!=` with the same strict meaning. `===` and `!==` are syntax errors. |
+| `==`, `!=` | Removed. `===` and `!==` are the equality operators. |
 | `switch` | `match` |
 | `var` | Removed. `const` and `let` are unchanged. |
 | `for (k in obj)` | Removed. Use `Object.keys(obj)`. |
@@ -98,8 +98,8 @@ complete statement, so it needs no leading `;`. A `.` followed by an uppercase
 letter is an [enum variant](#variants), so variant names must start with an uppercase letter. Names of members of the
 schema behind an `enum`, such as `Type`, `Encoded`, `Iso`, `Rebuild` and `DecodingServices`, cannot name a variant.
 
-Postfix `!` must be on the same line as its operand. `!=` is always the inequality operator, so comparing the result of
-a run needs a space: `load()! == x`. A variant after `?` needs a space too: `paid ? .Card(card) : .Cash()`, because
+Postfix `!` must be on the same line as its operand. `!==` is always the inequality operator, so comparing the result
+of a run needs a space: `load()! === x`. A variant after `?` needs a space too: `paid ? .Card(card) : .Cash()`, because
 `?.` is optional chaining.
 
 A `{` at the start of a statement, or after `=>`, opens a block. To write an object literal there, wrap it in
@@ -121,8 +121,8 @@ Every identifier that starts with `$` is also reserved; the compiler uses that p
 
 ### Equality
 
-`==` and `!=` compile to `===` and `!==`. They never compare by content: two objects are equal only if they are the same
-object. Compare data by content with `Equal.equals(a, b)` from Effect.
+`===` and `!==` work as in TypeScript; the loose `==` and `!=` are compile errors. Equality never compares by content:
+two objects are equal only if they are the same object. Compare data by content with `Equal.equals(a, b)` from Effect.
 
 ### `return`
 
@@ -152,7 +152,7 @@ operand, or on the last line of another block used as a value. The value is the 
 
 ```ts effect body
 const user = try {
-  if (id == "root") { return admin }       // leaves the function
+  if (id === "root") { return admin }       // leaves the function
   const found = Users.find(id)!
   found.active ? found : guest             // the value of the try
 } catch .NotFound {
@@ -200,7 +200,7 @@ failed += try { Mail.send(id)!; 0 } catch .Timeout { 1 }
 
 ```ts effect
 if (!user) { throw new NotFound({ id }) }
-const label = n == 1 ? "item" : "items"
+const label = n === 1 ? "item" : "items"
 ```
 
 ### Loops
@@ -363,7 +363,7 @@ the value as its message and `cause`. Code outside the language can catch that e
 function that may throw is called with `try call()` and a promise with `await`.
 
 ```ts effect
-if (rows.length == 0) { throw new NotFound({ id }) }
+if (rows.length === 0) { throw new NotFound({ id }) }
 const address = server.address() ?? panic("server is not listening")
 ```
 
@@ -595,7 +595,7 @@ struct User {
 }
 
 type Email = string where Schema.isPattern(/^[^@\s]+@[^@\s]+$/)
-type Even = number where Schema.makeFilter((n: number) => n % 2 == 0 || "must be even")
+type Even = number where Schema.makeFilter((n: number) => n % 2 === 0 || "must be even")
 ```
 
 ### `type`
@@ -653,8 +653,8 @@ return `card ${p.last4}`
 const cashless = (p: Payment) => p is .Card | .Transfer
 ```
 
-Writing `==` or `!=` next to a short-form variant is a compile error. Comparing variants in any other way, such as
-`p == Payment.Cash()` or `a == b`, compares references like any [equality](#equality) and is not detected.
+Writing `===` or `!==` next to a short-form variant is a compile error. Comparing variants in any other way, such as
+`p === Payment.Cash()` or `a === b`, compares references like any [equality](#equality) and is not detected.
 
 ## Services and layers
 
@@ -671,7 +671,7 @@ layer UsersPg: Users {
 
   fn find(id) {                           // parameter types come from the service
     const rows = sql`select * from users where id = ${id}`!
-    if (rows.length == 0) { throw new NotFound({ id }) }
+    if (rows.length === 0) { throw new NotFound({ id }) }
     return User.decode(rows[0])!
   }
 

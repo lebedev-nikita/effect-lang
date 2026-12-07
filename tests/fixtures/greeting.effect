@@ -32,7 +32,7 @@ export fn greeting(id: string) {
   } catch .NotFound {
     return "hello, stranger"
   }
-  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 }
 
 export const run = (id: string) => greeting(id).pipe(Effect.provide(UsersMemory), Effect.runPromise)

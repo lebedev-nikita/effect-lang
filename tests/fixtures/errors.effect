@@ -18,16 +18,16 @@ export error Refused {
 }
 
 export fn find(id: string) {
-  if (id == "missing") {
+  if (id === "missing") {
     throw new NotFound({ id })
   }
-  if (id == "banned") {
+  if (id === "banned") {
     throw new Banned({ reason: "spam" })
   }
-  if (id == "slow") {
+  if (id === "slow") {
     throw new Timeout({ after: 5 })
   }
-  if (id == "boom") {
+  if (id === "boom") {
     panic("boom")
   }
   return `user ${id}`
@@ -190,7 +190,7 @@ export const lookupFailsOnlyWithRefused: [Effect.Error<ReturnType<typeof lookup>
 
 // A plain function's `throw` is a JavaScript exception, which `catch (e)` catches.
 const nonEmpty = (text: string) => {
-  if (text == "") {
+  if (text === "") {
     throw new Error("empty")
   }
   return text

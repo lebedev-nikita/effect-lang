@@ -33,7 +33,8 @@ writes it, which is readable but not always well indented.
 
 1. **TypeScript unless listed.** Valid TypeScript that this document does not mention compiles to itself, copied with a
    source mapping. The constructs that TypeScript has and the language removes are listed in
-   [Removed TypeScript](#removed-typescript).
+   [Removed TypeScript](#removed-typescript), and each of them is rejected rather than given another meaning. The one
+   exception is postfix `!`, which runs an effect; `tsc` rejects it on a value that is not an effect.
 2. **Effects are explicit.** Only `!` runs an effect, and only the body of an `fn` or a `layer` runs effects. Nothing else
    yields.
 3. **A block that runs on its own gives a value.** `try`, `catch`, `scope`, `defer`, `release`, `for … par` and `each … par`
@@ -82,7 +83,7 @@ fn greeting(id: string) {
   const user = try { Users.find(id)! } catch .NotFound {
     return "hello, stranger"
   }
-  return user.role == "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
+  return user.role === "admin" ? `hello, admin ${user.name}` : `hello, ${user.name}`
 }
 ```
 
@@ -162,7 +163,7 @@ exception), `$s1` (a scope) and `$signal`.
 
 The following are compile errors, each with a message that names the replacement:
 
-- `===` and `!==`;
+- `==` and `!=`, TypeScript's loose equality; `===` and `!==` are the equality operators;
 - `x!` as a non-null assertion, and `x as T` and `<T>x` as type assertions (`as const` and `satisfies` stay);
 - `switch`, `var`, `for (k in o)`, labels, `class`, generators, `async` functions;
 - `namespace`, `declare`, decorators and overload signatures;
@@ -170,11 +171,11 @@ The following are compile errors, each with a message that names the replacement
 - an expression statement whose only effect is its value, such as `x * 2`.
 
 ```ts effect
-export const same = (a: number, b: number) => a === b
+export const missing = (x: string | null | undefined) => x == null
 ```
 
 ```text diagnostics
-1:49: effect1004: '===' is not part of the language; '==' is already strict
+1:60: effect1004: '==' is not part of the language; use '==='
 ```
 
 ```ts effect body
@@ -183,16 +184,6 @@ if (ready) return
 
 ```text diagnostics
 1:12: effect1004: The body of 'if' needs braces
-```
-
-**Compiles to.** `==` becomes `===` and `!=` becomes `!==`.
-
-```ts effect
-export const same = (a: number, b: number) => a == b && a != 0
-```
-
-```ts output
-export const same = (a: number, b: number) => a === b && a !== 0
 ```
 
 Newline rules, reserved names and the other lexical rules are syntax only; [the reference](language.md#lexical-rules)
@@ -391,7 +382,7 @@ const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 
 ```ts effect
 fn find(id: string) {
-  if (id == "") { throw new NotFound({ id }) }
+  if (id === "") { throw new NotFound({ id }) }
   return lookup(id) ?? panic("lookup returned nothing")
 }
 function positive(n: number) {
@@ -617,7 +608,7 @@ failed += try { Mail.send(id)!; 0 } catch .Timeout { 1 }
 const stats = { sent: 0 }
 for (const id of ids) par 4 { Mail.send(id)!; stats.sent += 1 }
 for (let attempt = 1; ; attempt++) {
-  try { return Api.fetch(url)! } catch .Timeout { if (attempt == 3) { throw new GaveUp({}) } }
+  try { return Api.fetch(url)! } catch .Timeout { if (attempt === 3) { throw new GaveUp({}) } }
 }
 ```
 
@@ -646,7 +637,7 @@ $v }`, and the enclosing code dispatches on `$k`:
 ```ts effect
 fn load(id: string) {
   const user = try {
-    if (id == "root") { return "admin" }
+    if (id === "root") { return "admin" }
     Users.find(id)!
   } catch .NotFound {
     guest
@@ -838,7 +829,7 @@ for (const path of paths) {
 fn names(ids: string[]) {
   const sequential = each (const id of ids) { Users.find(id)!.name }
   const parallel = each (const id of ids) par 8 {
-    if (id == "") { continue }
+    if (id === "") { continue }
     Users.find(id)!.name
   }
   for (const id of ids) par Infinity { Users.touch(id)! }
@@ -926,7 +917,7 @@ const isOther = (p?: Payment) => !$is(p?.method, ["Card", "Transfer"])
 - A pattern that an earlier arm already matches is an error.
 - Only the last of several patterns binds.
 - `is` takes no binding.
-- `==` next to a short variant is an error.
+- `===` or `!==` next to a short variant is an error.
 
 **Guarantees.**
 
@@ -1058,7 +1049,7 @@ layer UsersMemory(seed: User[]): Users {
   const all = new Map(seed.map((u) => [u.id, u]))
   fn find(id) {
     const user = all.get(id)
-    if (user == undefined) { throw new NotFound({ id }) }
+    if (user === undefined) { throw new NotFound({ id }) }
     return user
   }
 }

@@ -66,7 +66,7 @@ struct Account {
 }
 
 type Email = string where Schema.isPattern(/^[^@\s]+@[^@\s]+$/)
-type Even = number where Schema.makeFilter((n: number) => n % 2 == 0 || "must be even")
+type Even = number where Schema.makeFilter((n: number) => n % 2 === 0 || "must be even")
 ```
 
 ## Values

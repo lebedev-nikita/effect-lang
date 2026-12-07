@@ -93,9 +93,7 @@ impl<'a> Lowerer<'a> {
                         .as_ref()
                         .is_none_or(|(a, _)| a.iter().all(|x| self.is_plain(&x.expr)))
             }
-            ExprKind::Binary { left, op, right } => {
-                !matches!(self.t(*op), "==" | "!=") && self.is_plain(left) && self.is_plain(right)
-            }
+            ExprKind::Binary { left, right, .. } => self.is_plain(left) && self.is_plain(right),
             ExprKind::Assign { left, right, .. } => self.is_plain(left) && self.is_plain(right),
             ExprKind::Cond {
                 test, then, els, ..
@@ -475,7 +473,7 @@ impl<'a> Lowerer<'a> {
 
     pub(super) fn binary(&mut self, e: &Expr, left: &Expr, op: Span, right: &Expr) -> Code {
         let op_text = self.t(op);
-        if matches!(op_text, "==" | "!=")
+        if matches!(op_text, "===" | "!==")
             && (matches!(left.kind, ExprKind::Variant { .. })
                 || matches!(right.kind, ExprKind::Variant { .. }))
         {
@@ -485,19 +483,7 @@ impl<'a> Lowerer<'a> {
                 op,
             );
         }
-        let op_code = match op_text {
-            "==" => {
-                let mut c = Code::new();
-                c.push_atom("===", op);
-                c
-            }
-            "!=" => {
-                let mut c = Code::new();
-                c.push_atom("!==", op);
-                c
-            }
-            _ => Code::src(op),
-        };
+        let op_code = Code::src(op);
         if matches!(op_text, "&&" | "||" | "??") {
             let l = self.expr(left);
             self.pre.push(Vec::new());
