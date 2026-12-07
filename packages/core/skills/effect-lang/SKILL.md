@@ -363,10 +363,10 @@ fn firstLine(path: string) {
 and `User.encode(user)!` convert to and from JSON. A `service` declares methods; a `layer` implements them; calling
 `Users.find(id)!` adds `Users` to the caller's dependencies.
 
-- Before declaring data with constraints (`where`), schema-backed `type` aliases, recursive types, or JSON
-  conversion, read [data](references/data.md).
-- Before writing a `service` or `layer`, providing layers, or calling effects from a library callback, read
-  [services and layers](references/services.md).
+- Before declaring data with constraints (`where`), schema-backed `type` aliases, recursive types, JSON conversion,
+  or a schema for plain objects, read [data](references/data.md).
+- Before writing a `service` or `layer`, using a library's service, providing layers, or calling effects from a
+  library callback, read [services and layers](references/services.md).
 
 ## Common mistakes
 
@@ -426,5 +426,5 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
    not type-check; `effect-lang --check script.effect` runs `tsc` first.
 
 The work is done when the compiler reports no diagnostics, `tsc` reports no errors in `.effect` files, and the tests
-pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, read
-[project setup](references/setup.md) first.
+pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, or runs `.effect` files with Bun,
+read [project setup](references/setup.md) first.

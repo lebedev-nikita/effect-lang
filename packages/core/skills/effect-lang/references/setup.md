@@ -72,6 +72,27 @@ The program runs under the runtime that runs the command: `node`, `deno run --al
 stops it before anything runs, with the line and column. Node and Deno report runtime errors at `.effect` lines;
 Bun reports lines of the generated code.
 
+## Bun
+
+`bun script.effect`, `bun app.ts` and `bun test` load `.effect` files through a preload in `bunfig.toml` at the
+project's root; `bun test` reads only its own line:
+
+```toml
+preload = ["@effect-lang/core/register"]
+
+[test]
+preload = ["@effect-lang/core/register"]
+```
+
+Bun reads `bunfig.toml` from the current directory, so `cd /tmp && bun ~/app/script.effect` fails with a syntax error
+from Bun itself, such as `Expected ";" but found "{"`. The command loads the compiler itself and runs from any
+directory: `bun ~/app/node_modules/@effect-lang/core/dist/bin/effect-lang.js script.effect`, or
+`bunx --bun effect-lang script.effect` inside the project.
+
+A stack trace under Bun names the `.effect` file with the line and column of the generated code, because Bun ignores
+the source maps of plugins ([oven-sh/bun#6173](https://github.com/oven-sh/bun/issues/6173)). `effect-lang emit` prints
+that code with the same lines.
+
 ## The loader's cache
 
 `effect-lang` and `@effect-lang/core/register` keep what they compile in `node_modules/.cache/effect-lang` of the
@@ -117,3 +138,5 @@ editor. The VS Code and Zed extensions format with the project's `@effect-lang/c
 - **Vite or Vitest cannot load a `.effect` import**: the plugin is missing from the configuration that runs.
 - **The plugin stops the build with `effect1001` to `effect1006`**: the file has a compile error; the message gives the
   line and column.
+- **Bun reports a syntax error in a `.effect` file that the compiler accepts**: Bun did not load the preload; see
+  [Bun](#bun).

@@ -91,6 +91,34 @@ fn roundTrip(json: unknown) {
 - Variants are created with a call: `Payment.Cash()`, or `.Cash()` where the type is known. Each variant is a plain
   object with a `_tag`.
 
+## `struct` or `Schema.Struct`
+
+A `struct` is a `Schema.Class`, so its values are instances, made with `new` or `decode`. `encode` of a plain object
+with the right fields, `User.encode({ id: "1", name: "Ann" })`, passes `tsc` and fails at run time with `SchemaError`.
+Declare a `struct` for data the program creates. For plain objects, such as database rows or a library's options,
+write a `Schema.Struct` in a `.ts` module and import it without `type`; then it is a field type too. One declared in
+the `.effect` file works as a schema but is not a field type (`effect1005`).
+
+```ts
+// row.ts
+import { Schema } from "effect";
+
+export const Row = Schema.Struct({ id: Schema.String, total: Schema.Number });
+export type Row = typeof Row.Type;
+```
+
+```effect
+import { Schema } from "effect"
+import { Row } from "./row.ts"
+
+struct Page { rows: Row[], next?: string }
+
+fn firstPage(json: unknown) {
+  const rows = Schema.decodeUnknownEffect(Schema.Array(Row))(json)!
+  return Page.encode(new Page({ rows }))!
+}
+```
+
 ## Getters
 
 A `struct` or `error` can have getters: plain code that computes a value from the fields with `this`. They take no

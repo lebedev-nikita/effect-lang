@@ -1092,7 +1092,9 @@ file has the same keys in `tsc`, in a bundle and under `effect-lang`.
 - A method cannot share a name with an import or a declaration of the module when the layer body refers to that name,
   because there the name is the method. A name the body does not mention is allowed.
 - For a service of the same file, a named `fn` that the service does not declare is an error.
-- A service method cannot be named `use`.
+- A service method cannot have the name of a member of the generated class: `use`, `useSync`, `of`, `context`, `key`,
+  `make`, `name`, `length`, `prototype`, `caller`, `arguments`, `apply`, `call`, `bind`, `toString`, `pipe`, `Service`
+  or `Identifier`.
 
 ```ts effect
 import { lstat } from "node:fs/promises"
