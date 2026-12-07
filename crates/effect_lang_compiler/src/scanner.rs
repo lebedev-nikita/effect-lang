@@ -379,6 +379,20 @@ fn regex_allowed(tokens: &[Token], src: &str) -> bool {
         return true;
     };
     let text = &src[prev.start as usize..prev.end as usize];
+    // A `!` right after the end of an operand is the postfix `!` that runs an effect, so a `/`
+    // after it divides: `total()! / count()!`.
+    if text == "!" && !prev.nl && tokens.len() >= 2 {
+        let before = tokens[tokens.len() - 2];
+        let b = &src[before.start as usize..before.end as usize];
+        let ends_operand = match before.kind {
+            TokenKind::Punct => matches!(b, ")" | "]" | "}" | "!"),
+            TokenKind::Ident => !REGEX_AFTER_WORD.contains(&b),
+            _ => true,
+        };
+        if ends_operand && before.end == prev.start {
+            return false;
+        }
+    }
     match prev.kind {
         TokenKind::Punct => !matches!(text, ")" | "]" | "}"),
         TokenKind::Ident => REGEX_AFTER_WORD.contains(&text),
@@ -397,6 +411,16 @@ mod tests {
             .filter(|t| t.kind != TokenKind::Eof)
             .map(|t| src[t.start as usize..t.end as usize].to_string())
             .collect()
+    }
+
+    #[test]
+    fn division_after_a_run() {
+        assert_eq!(
+            texts("a()! / b()!"),
+            vec!["a", "(", ")", "!", "/", "b", "(", ")", "!"]
+        );
+        assert_eq!(texts("n! / 2 / 5"), vec!["n", "!", "/", "2", "/", "5"]);
+        assert_eq!(texts("x = !/a/.test(s)")[3], "/a/");
     }
 
     #[test]

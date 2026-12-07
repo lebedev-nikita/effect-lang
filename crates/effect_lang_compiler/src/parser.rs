@@ -87,7 +87,7 @@ pub fn parse_module(src: &str) -> (Module, Vec<Diagnostic>) {
             break;
         }
         let start = p.pos;
-        match p.stmt().and_then(|s| p.end_stmt().map(|_| s)) {
+        match p.stmt().and_then(|s| p.end_stmt_after(&s).map(|_| s)) {
             Ok(s) => stmts.push(s),
             Err(d) => {
                 p.diags.push(d);
@@ -257,6 +257,37 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// At the name after `?.`: an uppercase name, a call, and then `:`, as in `c ?.B() : x`.
+    fn variant_after_question(&self) -> bool {
+        let t = self.tok();
+        if t.kind != TokenKind::Ident
+            || !self
+                .text_of(t)
+                .starts_with(|c: char| c.is_ascii_uppercase())
+        {
+            return false;
+        }
+        let mut i = self.pos + 1;
+        if self.toks.get(i).is_some_and(|t| self.text_of(*t) == "(") {
+            let mut depth = 0;
+            while let Some(t) = self.toks.get(i) {
+                match self.text_of(*t) {
+                    "(" | "[" | "{" => depth += 1,
+                    ")" | "]" | "}" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            i += 1;
+        }
+        self.toks.get(i).is_some_and(|t| self.text_of(*t) == ":")
+    }
+
     /// The token after the current one starts with an uppercase letter.
     fn next_is_upper(&self) -> bool {
         let n = self.peek(1);
@@ -268,6 +299,46 @@ impl<'a> Parser<'a> {
     }
 
     /// Requires the current statement to end here.
+    /// A statement that ends with a block, such as `if`, needs no separator before the next one
+    /// on the same line: `if (x) { return 1 } return 2`.
+    fn end_stmt_after(&mut self, s: &Stmt) -> PResult<()> {
+        let ends_with_block = |k: &StmtKind| {
+            matches!(
+                k,
+                StmtKind::Fn(_)
+                    | StmtKind::Function(_)
+                    | StmtKind::If(_)
+                    | StmtKind::ForOf(_)
+                    | StmtKind::ForC { .. }
+                    | StmtKind::While { .. }
+                    | StmtKind::Try(_)
+                    | StmtKind::Match(_)
+                    | StmtKind::Scope { .. }
+                    | StmtKind::Block(_)
+                    | StmtKind::Interface { .. }
+                    | StmtKind::Struct(_)
+                    | StmtKind::Enum(_)
+                    | StmtKind::Error(_)
+                    | StmtKind::Service(_)
+                    | StmtKind::Layer(_)
+            )
+        };
+        let kind = match &s.kind {
+            StmtKind::Export { decl, .. } => &decl.kind,
+            k => k,
+        };
+        if ends_with_block(kind)
+            && self.toks[self.pos - 1].end == s.span.end
+            && self.text_of(self.toks[self.pos - 1]) == "}"
+        {
+            while self.is(";") {
+                self.bump();
+            }
+            return Ok(());
+        }
+        self.end_stmt()
+    }
+
     fn end_stmt(&mut self) -> PResult<()> {
         if self.is(";") {
             while self.is(";") {
@@ -902,9 +973,8 @@ impl<'a> Parser<'a> {
         let text = self.text_of(t);
         if t.kind == TokenKind::Ident {
             return match text {
-                "instanceof" | "in" | "is" | "as" | "satisfies" if !t.nl => {
-                    Some((text.to_string(), 8, 1))
-                }
+                "instanceof" | "in" => Some((text.to_string(), 8, 1)),
+                "is" | "as" | "satisfies" if !t.nl => Some((text.to_string(), 8, 1)),
                 _ => None,
             };
         }
@@ -1047,6 +1117,15 @@ impl<'a> Parser<'a> {
         };
         if is_op {
             let op = self.bump();
+            let next = self.tok();
+            if text == "!" && t.nl && (next.nl || next.kind == TokenKind::Eof || self.is("}")) {
+                return Err(Diagnostic::new(
+                    SYNTAX,
+                    "A '!' that runs an effect stays on the line of its operand; at the start of a line, '!' is a negation",
+                    op.start,
+                    op.end,
+                ));
+            }
             let arg = self.unary()?;
             let span = op.to(arg.span);
             return Ok(Expr {
@@ -1139,6 +1218,14 @@ impl<'a> Parser<'a> {
                     } else if self.is("[") {
                         e = self.index(e, q)?;
                     } else {
+                        if self.variant_after_question() {
+                            return Err(Diagnostic::new(
+                                SYNTAX,
+                                "A variant after '?' needs a space: 'cond ? .Name() : …'; '?.' is optional chaining",
+                                q.start,
+                                q.end,
+                            ));
+                        }
                         let name = self.ident()?;
                         let span = e.span.to(name);
                         e = Expr {
@@ -1580,6 +1667,14 @@ impl<'a> Parser<'a> {
                         kind: ExprKind::Arrow(Box::new(f)),
                     });
                 }
+                // An error in the body of what is surely an arrow function is the real one.
+                Err(d)
+                    if self.toks[save..self.pos]
+                        .iter()
+                        .any(|t| self.text_of(*t) == "=>") =>
+                {
+                    return Err(d);
+                }
                 Err(_) => {
                     self.pos = save;
                     self.diags.truncate(diags);
@@ -1688,9 +1783,7 @@ impl<'a> Parser<'a> {
                         && !p.peek_is(1, ":")
                         && !p.peek_is(1, ",")
                         && !p.peek_is(1, "}");
-                    if accessor {
-                        p.bump();
-                    }
+                    let accessor = if accessor { Some(p.bump()) } else { None };
                     if p.is("async") && !p.peek_is(1, "(") && !p.peek_is(1, ":") {
                         return Err(Diagnostic::new(
                             REMOVED,
@@ -1724,6 +1817,7 @@ impl<'a> Parser<'a> {
                         };
                         props.push(Prop::Method {
                             span,
+                            accessor,
                             key,
                             func: Box::new(func),
                         });
@@ -1824,6 +1918,15 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        if !self.is("{") {
+            return Err(Diagnostic::new(
+                REMOVED,
+                "Overload signatures are not part of the language; write one signature, or declare \
+                 the overloads in a .ts module",
+                kw.start,
+                self.prev_end(),
+            ));
+        }
         let body = self.block()?;
         Ok(Func {
             span: kw.to(body.span),
@@ -1852,7 +1955,7 @@ impl<'a> Parser<'a> {
                     return Err(syntax("'{' is not closed", open));
                 }
                 let s = p.stmt()?;
-                p.end_stmt()?;
+                p.end_stmt_after(&s)?;
                 stmts.push(s);
             }
             Ok(())
@@ -2166,7 +2269,10 @@ impl<'a> Parser<'a> {
             }
             (TokenKind::Punct, "{") => StmtKind::Block(self.block()?),
             (TokenKind::Ident, _) if self.peek_is(1, ":") => {
-                return removed("Labels are not part of the language");
+                return removed(
+                    "Labels are not part of the language; an object returned by an arrow function \
+                     goes in parentheses: () => ({ … })",
+                );
             }
             (TokenKind::Ident, "const" | "let") => self.var_stmt()?,
             (TokenKind::Ident, "var") => {
@@ -2223,7 +2329,7 @@ impl<'a> Parser<'a> {
             (TokenKind::Ident, "return") => {
                 let kw = self.bump();
                 let t = self.tok();
-                let arg = if t.nl || t.kind == TokenKind::Eof || self.is("}") {
+                let arg = if t.nl || t.kind == TokenKind::Eof || self.is("}") || self.is(";") {
                     None
                 } else {
                     Some(self.expr()?)
@@ -2438,7 +2544,13 @@ impl<'a> Parser<'a> {
             p.expect(";")?;
             let test = if p.is(";") { None } else { Some(p.expr()?) };
             p.expect(";")?;
-            let update = if p.is(")") { None } else { Some(p.expr()?) };
+            let mut update = Vec::new();
+            while !p.is(")") {
+                update.push(p.expr()?);
+                if p.eat(",").is_none() {
+                    break;
+                }
+            }
             Ok((init, test, update))
         })?;
         let close = self.expect(")")?;

@@ -141,3 +141,13 @@ export interface Checkout {
 }
 
 export const paysCash = (c?: Checkout) => c?.payment is .Cash
+
+export enum Expr {
+  Num { n: number }
+  Neg { e: Expr }
+}
+
+export const evaluate = (e: Expr): number => match (e) {
+  .Num({ n }) => n,
+  .Neg({ e }) => -evaluate(e),
+}

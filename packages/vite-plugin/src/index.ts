@@ -48,7 +48,7 @@ export default function effectLang(): Plugin {
         });
       }
       const js = await transformWithOxc(result.code, `${file}.ts`, { lang: "ts", sourcemap: true }, JSON.parse(result.map));
-      return { code: js.code, map: js.map };
+      return js.map === undefined ? { code: js.code } : { code: js.code, map: js.map };
     },
   };
 }

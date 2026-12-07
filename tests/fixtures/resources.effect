@@ -129,3 +129,13 @@ export fn releaseOnTheNextLine(log: string[]) {
   const handle = await openRaw("long-name.txt", log) release handle.log.push(`close ${handle.path}`)
   return handle.path
 }
+
+export fn scopeOrder(log: string[]) {
+  return scope {
+    const db = await openRaw("db", log) release log.push(`close ${db.path}`)
+    defer log.push("flush db")
+    const tx = await openRaw("tx", log) release log.push(`commit ${tx.path}`)
+    log.push("work")
+    tx.path
+  }
+}

@@ -66,3 +66,7 @@ test("is after optional chaining", () => {
   expect(D.paysCash({})).toBe(false);
   expect(D.paysCash({ payment: D.Payment.Cash() })).toBe(true);
 });
+
+test("a pattern may rebind the name of the matched value", () => {
+  expect(D.evaluate(D.Expr.Neg({ e: D.Expr.Num({ n: 2 }) }))).toBe(-2);
+});

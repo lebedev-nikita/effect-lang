@@ -290,3 +290,60 @@ fn newer_valid_forms() {
     );
     valid("enum P { A, B }\ninterface O { p?: P }\nconst f = (o?: O) => o?.p is .A");
 }
+
+#[test]
+fn typescript_forms_that_work() {
+    valid("const g = () => {\n  return;\n}");
+    valid("const f = (x: number) => { if (x > 1) { return 1 } return 2 }");
+    valid("const has = (k: string, o: object) => {\n  return k\n    in o\n}");
+    valid(
+        "const f = (n: number) => {\n  let s = 0\n  for (let i = 0, j = n; i < j; i++, j--) {\n    s += i\n  }\n  return s\n}",
+    );
+    valid("fn avg(a: E, b: E) {\n  return a! / b! / 2\n}");
+    valid("const only = (k: number) => match (k) {\n  _ => \"x\",\n}");
+}
+
+#[test]
+fn places_that_cannot_hold_blocks() {
+    check(
+        "const f = (k: number, t: string = match (k) { 1 => \"a\", _ => \"b\" }) => t",
+        MISPLACED,
+        "t: string",
+    );
+    check(
+        "fn f(o?: { g(x: number[]): void }, xs: number[]) {\n  o?.g(each (const x of xs) { x })\n}",
+        MISPLACED,
+        "o?.g",
+    );
+    check(
+        "fn f<T>(xs: T[]): T | undefined {\n  return xs[0]\n}",
+        MISPLACED,
+        "<T>",
+    );
+}
+
+#[test]
+fn messages_for_newline_mistakes() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check(
+        "enum P { A, B }\nconst f = (c: boolean): P => c ?.A() : .B()",
+        SYNTAX,
+        "?.A",
+    );
+    check(
+        "fn g() {\n  const x = eff()\n  !\n  return x\n}",
+        SYNTAX,
+        "!\n",
+    );
+    check("const h = () => { a: 1 }", REMOVED, "a: 1");
+    check(
+        "function over(a: string): string\nfunction over(a: any) {\n  return a\n}",
+        REMOVED,
+        "function over(a: string)",
+    );
+    check(
+        "fn f(xs: number[]) {\n  for (const x of xs) par 2 {\n    try {\n      if (g()! > 0) { break }\n    } catch .Boom {\n      g()!\n    }\n  }\n}",
+        MISPLACED,
+        "break }",
+    );
+}

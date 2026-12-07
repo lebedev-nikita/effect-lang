@@ -107,3 +107,7 @@ layer CounterExtra: Counter {
 fn recursive(n: number) {
   return n <= 0 ? 0 : recursive(n - 1)!
 }
+
+fn fullSignature(): string throws never uses never {
+  return 1
+}

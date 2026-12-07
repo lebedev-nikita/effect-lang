@@ -197,6 +197,8 @@ pub enum Prop {
     Spread(Span, Expr),
     Method {
         span: Span,
+        /// `get` or `set`.
+        accessor: Option<Span>,
         key: PropKey,
         func: Box<Func>,
     },
@@ -592,7 +594,8 @@ pub enum StmtKind {
         head: Span,
         init: Option<Box<Stmt>>,
         test: Option<Expr>,
-        update: Option<Expr>,
+        /// The update clause, whose expressions are separated by commas.
+        update: Vec<Expr>,
         body: Block,
     },
     While {

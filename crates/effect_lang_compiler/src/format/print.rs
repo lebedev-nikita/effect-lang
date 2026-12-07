@@ -440,7 +440,7 @@ impl<'a> Printer<'a> {
                 update,
                 body,
                 ..
-            } => self.for_c(init.as_deref(), test.as_ref(), update.as_ref(), body),
+            } => self.for_c(init.as_deref(), test.as_ref(), update, body),
             StmtKind::While { cond, body, .. } => {
                 cat![self.paren_head("while", cond), " ", self.block(body)]
             }
@@ -587,11 +587,11 @@ impl<'a> Printer<'a> {
         &mut self,
         init: Option<&Stmt>,
         test: Option<&Expr>,
-        update: Option<&Expr>,
+        update: &[Expr],
         body: &Block,
     ) -> Doc {
         let block = |p: &mut Self| p.block(body);
-        if init.is_none() && test.is_none() && update.is_none() {
+        if init.is_none() && test.is_none() && update.is_empty() {
             let b = block(self);
             return cat!["for (;;) ", b];
         }
@@ -606,7 +606,8 @@ impl<'a> Printer<'a> {
             None => NIL,
         };
         let t = test.map(|e| self.expr(e)).unwrap_or(NIL);
-        let u = update.map(|e| self.expr(e)).unwrap_or(NIL);
+        let u: Vec<Doc> = update.iter().map(|e| self.expr(e)).collect();
+        let u = join(Doc::from(", "), u);
         let head = group(cat![
             "for (",
             indent(cat![softline(), i, ";", line(), t, ";", line(), u]),
@@ -732,18 +733,23 @@ impl<'a> Printer<'a> {
         d
     }
 
+    /// `: A throws E uses R`; when it does not fit, `throws` and `uses` start lines of their own.
     fn signature(&mut self, s: &Signature) -> Doc {
-        let mut parts = Vec::new();
-        if let Some(r) = s.result {
-            parts.push(cat![": ", self.ty(r)]);
-        }
+        let result = match s.result {
+            Some(r) => cat![": ", self.ty(r)],
+            None => NIL,
+        };
+        let mut clauses = Vec::new();
         if let Some(t) = s.throws {
-            parts.push(cat![" throws ", self.ty(t)]);
+            clauses.push(cat![line(), "throws ", self.ty(t)]);
         }
         if let Some(u) = s.uses {
-            parts.push(cat![" uses ", self.ty(u)]);
+            clauses.push(cat![line(), "uses ", self.ty(u)]);
         }
-        concat(parts)
+        if clauses.is_empty() {
+            return result;
+        }
+        cat![result, group(indent(concat(clauses)))]
     }
 
     fn function(&mut self, f: &Func) -> Doc {
@@ -792,7 +798,7 @@ impl<'a> Printer<'a> {
         d = cat![d, ": ", self.ty(f.ty_span)];
         if !f.checks.is_empty() {
             let checks: Vec<Doc> = f.checks.iter().map(|c| self.expr(c)).collect();
-            d = cat![d, " where ", join(Doc::from(", "), checks)];
+            d = cat![d, where_clause(checks)];
         }
         d
     }
@@ -866,7 +872,7 @@ impl<'a> Printer<'a> {
         };
         if !a.checks.is_empty() {
             let checks: Vec<Doc> = a.checks.iter().map(|c| self.expr(c)).collect();
-            d = cat![d, " where ", join(Doc::from(", "), checks)];
+            d = cat![d, where_clause(checks)];
         }
         d
     }
@@ -1370,9 +1376,17 @@ impl<'a> Printer<'a> {
             }
             Prop::Shorthand(s) => self.src_doc(*s),
             Prop::Spread(_, e) => cat!["...", self.expr(e)],
-            Prop::Method { key, func, .. } => {
+            Prop::Method {
+                accessor,
+                key,
+                func,
+                ..
+            } => {
                 let k = self.prop_key(key);
-                let mut d = k;
+                let mut d = match accessor {
+                    Some(a) => cat![self.src_doc(*a), " ", k],
+                    None => k,
+                };
                 if let Some(tp) = func.type_params {
                     d = cat![d, self.ty(tp)];
                 }
@@ -2085,4 +2099,12 @@ pub fn normalize_string(raw: &str, single: bool) -> String {
     }
     out.push(enclosing);
     out
+}
+
+/// ` where a, b`, or, when it does not fit, one check per line after `where`.
+fn where_clause(checks: Vec<Doc>) -> Doc {
+    cat![
+        " where",
+        group(indent(cat![line(), join(cat![",", line()], checks)]))
+    ]
 }

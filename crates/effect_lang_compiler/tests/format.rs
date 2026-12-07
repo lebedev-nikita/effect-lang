@@ -12,7 +12,10 @@ use effect_lang_compiler::{Options, compile};
 /// The token texts of `src[start..end]`, without separators, with strings compared by value and
 /// a single arrow parameter compared without its parentheses.
 fn tokens(src: &str, start: usize, end: usize) -> String {
-    let toks = tokenize(src, start, end).expect("tokens");
+    // A span that is only an operator, such as `/`, can read as the start of a regex alone.
+    let Ok(toks) = tokenize(src, start, end) else {
+        return src[start..end].trim().to_string();
+    };
     let texts: Vec<String> = toks
         .iter()
         .filter(|t| t.kind != TokenKind::Eof)
@@ -399,6 +402,11 @@ export { a as b, c } from './c'
 export type Pick2<T, K extends keyof T> = { [P in K]: T[P] }
 export type IsString<T> = T extends string ? "yes" : T extends number ? "number" : "no"
 const id = <T,>(x: T): T => x
+const box = { get value() { return 1 }, set value(v: number) { console.log(v) }, method() { return 2 } }
+fn firstOf<A>(xs: readonly A[]) { return xs[0] }
+const pair = fn <A, B>(a: A, b: B) { return [a, b] as const }
+export const sum = (n: number) => { let s = 0; for (let i = 0, j = n; i < j; i++, j--) { s += i } return s }
+const g = () => { return; }
 
 fn chains(service: Service) {
   const s = service.method(argument).Inner.call(another).more(thirdArgument).final(fourthArgument, fifth)

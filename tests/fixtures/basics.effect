@@ -155,3 +155,45 @@ export fn firstOf<A>(xs: readonly A[]) {
 export const pair = fn <A, B>(a: A, b: B) {
   return [a, b] as const
 }
+
+export struct Symbol {
+  ticker: string
+}
+
+export fn half(n: number) {
+  return add(n, n)! / add(n, n)! / 2
+}
+
+export const onlyDefault = (k: number) => match (k) {
+  _ => `any ${k}`,
+}
+
+export fn assignsOnlyWhenNeeded(log: string[], start?: string) {
+  let v = start
+  v ??= match (log.length) {
+    0 => {
+      log.push("computed")
+      "fresh"
+    },
+    _ => "default",
+  }
+  return v
+}
+
+export fn objectOrder(log: string[]) {
+  const step = (name: string) => {
+    log.push(name)
+    return name
+  }
+  return {
+    first: step("first"),
+    second: match (1) {
+      _ => step("second"),
+    },
+  }
+}
+
+export const emptyBranch = (k: number) => match (k) {
+  0 => [],
+  _ => [k],
+}

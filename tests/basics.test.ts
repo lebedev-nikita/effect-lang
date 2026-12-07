@@ -73,3 +73,22 @@ test("generic fn", async () => {
   const p: readonly [string, number] = await Effect.runPromise(B.pair("a", 1));
   expect(p).toEqual(["a", 1]);
 });
+
+test("division after !, match with only _, and empty arrays from match", async () => {
+  expect(await Effect.runPromise(B.half(3))).toBe(0.5);
+  expect(B.onlyDefault(2)).toBe("any 2");
+  expect(B.emptyBranch(0)).toEqual([]);
+  expect(B.emptyBranch(2)).toEqual([2]);
+  expect(new B.Symbol({ ticker: "X" }).ticker).toBe("X");
+});
+
+test("blocks keep short-circuiting and evaluation order", async () => {
+  const log: string[] = [];
+  expect(await Effect.runPromise(B.assignsOnlyWhenNeeded(log, "cached"))).toBe("cached");
+  expect(log).toEqual([]);
+  expect(await Effect.runPromise(B.assignsOnlyWhenNeeded(log))).toBe("fresh");
+  expect(log).toEqual(["computed"]);
+  const order: string[] = [];
+  expect(await Effect.runPromise(B.objectOrder(order))).toEqual({ first: "first", second: "second" });
+  expect(order).toEqual(["first", "second"]);
+});

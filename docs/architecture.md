@@ -99,6 +99,13 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   mismatch of the whole generator, which has no place in the source. `x!` becomes `yield* $run(x)`: `$run` returns
   its argument, and its result type turns anything but an effect into an object that `yield*` rejects at the `!`. A
   `satisfies` check would change how TypeScript infers the operand, so it is not used.
+- **Other checks ride on generated code.** A call statement in effectful code becomes `$drop(call) satisfies void`,
+  whose type rejects an effect that would never run. A `catch` tag is written as `"Tag" satisfies $Tag<typeof $e>`,
+  which rejects a tag the block cannot fail with. A `match` test puts the pattern first, `"Tag" === x._tag`, so that an
+  impossible pattern is reported at the pattern. Such checks map onto the source construct, or onto an empty span at
+  its start when every token there is already mapped.
+- **Code after a syntax error is left out.** The parser skips a statement it cannot read; the lowering drops that
+  source, so `tsc` sees no syntax errors of its own besides the compiler's diagnostic.
 - **Nothing is mapped twice.** A copy of source text that already has a mapping is either unmapped or mapped onto a
   different span, because TypeScript ignores overlapping originals. The real keyword is emitted unmapped when a check
   uses it as an anchor.

@@ -49,3 +49,9 @@ test("defer and release with a service, and release on the next line", async () 
   expect(await run(Effect.scoped(R.releaseOnTheNextLine(log2)))).toBe("long-name.txt");
   expect(log2).toEqual(["open long-name.txt", "close long-name.txt"]);
 });
+
+test("defer and release in one scope run in reverse order", async () => {
+  const log: string[] = [];
+  expect(await run(R.scopeOrder(log))).toBe("tx");
+  expect(log).toEqual(["open db", "open tx", "work", "commit tx", "flush db", "close db"]);
+});

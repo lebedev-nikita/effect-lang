@@ -124,7 +124,12 @@ pub struct Lowerer<'a> {
     aliases_with_schema: HashSet<String>,
     current_data: Option<usize>,
     in_await: bool,
+    /// Inside the operand of `await` or the `try` marker.
+    in_marker: bool,
     key_base: String,
+    /// The statements of the `scope` body being lowered: `defer` there uses the scope's own
+    /// scope, so it runs in reverse order with the resources acquired with `release`.
+    scope_body: Option<(u32, u32)>,
 }
 
 #[derive(Clone)]
@@ -196,7 +201,9 @@ pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Di
         aliases_with_schema: HashSet::new(),
         current_data: None,
         in_await: false,
+        in_marker: false,
         key_base: opts.key_base.clone(),
+        scope_body: None,
     };
     l.analyze(module);
     // Code the parser skipped would only add TypeScript's syntax errors to the compiler's own.
@@ -276,6 +283,10 @@ impl<'a> Lowerer<'a> {
         if self.in_gen() {
             return true;
         }
+        // Inside the operand of `await` or `try`, the operand check has reported it.
+        if self.in_marker {
+            return false;
+        }
         let hint = if what == "'!'" {
             "; it runs an effect, and TypeScript's non-null assertion is not part of the language"
         } else {
@@ -344,8 +355,11 @@ impl<'a> Lowerer<'a> {
             let c = self.expr(e);
             if self.pre_len() > before && !out.is_empty() {
                 let mut hoisted = Vec::new();
-                for prev in out.iter_mut() {
-                    if !prev.is_simple(self.src) {
+                // A variable that the statements assign is read before them as well.
+                for (j, prev) in out.iter_mut().enumerate() {
+                    let reassigned = matches!(exprs[j].kind, ExprKind::Ident)
+                        && assigns(self.src, e.span, self.t(exprs[j].span));
+                    if !prev.is_simple(self.src) || reassigned {
                         let t = self.temp();
                         hoisted.push(Code::text(format!("const {t} = ")).with(prev.clone()));
                         *prev = Code::text(t);
@@ -549,7 +563,7 @@ impl<'a> Lowerer<'a> {
             c.push_text("const $read = <A,>(f: () => A): A => f()\n");
         }
         if self.used.none {
-            c.push_text("const $none: unique symbol = Symbol()\nconst $some = <A,>(xs: readonly (A | typeof $none)[]): A[] => xs.filter((x): x is A => x !== $none)\n");
+            c.push_text("const $none = { $none: true } as const\nconst $some = <A,>(xs: readonly (A | typeof $none)[]): A[] => xs.filter((x): x is A => x !== $none)\n");
         }
         c
     }
@@ -562,6 +576,13 @@ impl<'a> Lowerer<'a> {
         let has_defer = stmts
             .iter()
             .any(|s| matches!(s.kind, StmtKind::Defer { .. }));
+        if self.scope_body == Some((from, to)) {
+            self.scope_body = None;
+            if let Some(f) = self.frames.last_mut() {
+                f.scope_var = Some(String::new());
+            }
+            return self.plain_stmt_list(stmts, from, to, target);
+        }
         if has_defer && self.in_gen() && self.frame().kind != FrameKind::Layer {
             return self.deferred_list(stmts, from, to, target);
         }
@@ -626,6 +647,11 @@ impl<'a> Lowerer<'a> {
             StmtKind::Expr(e) if matches!(target, Target::Discard | Target::Tail) => self.stmt(s),
             StmtKind::Expr(e) => {
                 let c = self.top_expr(e);
+                let c = if matches!(target, Target::Assign(_)) {
+                    temp_value(e, c)
+                } else {
+                    c
+                };
                 self.apply_target(c, &target)
             }
             StmtKind::Match(m) => self.match_stmt(m, &target),
@@ -691,13 +717,19 @@ impl<'a> Lowerer<'a> {
 
     fn explicit_return(&mut self, value: Option<Code>, span: Span) -> Code {
         let kind = self.frame().kind;
+        // TypeScript reports a returned value of the wrong type at `return`.
+        let kw = if span == Span::default() {
+            Code::text("return")
+        } else {
+            Code::src(span)
+        };
         match kind {
             FrameKind::Fn | FrameKind::Plain => match value {
                 Some(v) => {
                     let v = self.with_result_type(v);
-                    Code::text("return ").with(v)
+                    kw.with_text(" ").with(v)
                 }
-                None => Code::text("return"),
+                None => kw,
             },
             FrameKind::BlockGen { wrap: true } => Code::text("return { $r: ")
                 .with(value.unwrap_or_else(|| Code::text("undefined")))
@@ -707,9 +739,9 @@ impl<'a> Lowerer<'a> {
             FrameKind::BlockGen { wrap: false } => match value {
                 Some(v) => {
                     let v = self.with_result_type(v);
-                    Code::text("return ").with(v)
+                    kw.with_text(" ").with(v)
                 }
-                None => Code::text("return"),
+                None => kw,
             },
             FrameKind::ParBody { collecting } => {
                 let what = if collecting {
@@ -743,6 +775,21 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Whether a `break` (or `continue`) here reaches a loop through enclosing nested generators.
+    fn loop_reachable(&self, brk: bool) -> bool {
+        for f in self.frames.iter().rev() {
+            if f.loops > 0 {
+                return true;
+            }
+            match f.kind {
+                FrameKind::BlockGen { .. } => {}
+                FrameKind::ParBody { .. } => return !brk,
+                _ => return false,
+            }
+        }
+        false
+    }
+
     fn jump(&mut self, brk: bool, span: Span) -> Code {
         let word = if brk { "break" } else { "continue" };
         let f = self.frame();
@@ -756,16 +803,37 @@ impl<'a> Lowerer<'a> {
             return c;
         }
         match f.kind {
-            FrameKind::BlockGen { wrap: true } => Code::text(if brk {
-                "return { $b: true }"
-            } else {
-                "return { $c: true }"
-            }),
+            FrameKind::BlockGen { wrap: true } => {
+                if !self.loop_reachable(brk) && span != Span::default() {
+                    let message = match self
+                        .frames
+                        .iter()
+                        .rev()
+                        .find(|f| matches!(f.kind, FrameKind::ParBody { .. }))
+                    {
+                        Some(Frame {
+                            kind: FrameKind::ParBody { collecting },
+                            ..
+                        }) => format!(
+                            "'{word}' is not allowed in the body of '{} … par'",
+                            if *collecting { "each" } else { "for" }
+                        ),
+                        _ => format!("'{word}' is only allowed in a loop"),
+                    };
+                    self.err(MISPLACED, message, span);
+                }
+                Code::text(if brk {
+                    "return { $b: true }"
+                } else {
+                    "return { $c: true }"
+                })
+            }
             FrameKind::ParBody { collecting: false } if !brk => Code::text("return"),
             FrameKind::ParBody { collecting: true } if !brk => {
                 self.used.none = true;
                 Code::text("return $none")
             }
+            FrameKind::ParBody { .. } if span == Span::default() => Code::text("return"),
             FrameKind::ParBody { collecting } => {
                 let what = if collecting { "each" } else { "for" };
                 self.err(
@@ -775,6 +843,8 @@ impl<'a> Lowerer<'a> {
                 );
                 Code::text("return")
             }
+            // The jump out of a nested generator repeats one that was already reported.
+            _ if span == Span::default() => Code::new(),
             _ => {
                 self.err(
                     MISPLACED,
@@ -821,14 +891,7 @@ impl<'a> Lowerer<'a> {
                 test,
                 update,
                 body,
-            } => self.for_c(
-                *kw,
-                *head,
-                init.as_deref(),
-                test.as_ref(),
-                update.as_ref(),
-                body,
-            ),
+            } => self.for_c(*kw, *head, init.as_deref(), test.as_ref(), update, body),
             StmtKind::While { kw, cond, body } => self.while_stmt(*kw, cond, body),
             StmtKind::DoWhile {
                 kw,
@@ -989,6 +1052,8 @@ impl<'a> Lowerer<'a> {
     }
 
     fn params(&mut self, p: &Params) -> Code {
+        // A default value has no statement before it to hold a block used as a value.
+        self.pre.push(Vec::new());
         let mut parts = Vec::new();
         for param in &p.list {
             parts.extend(self.pattern_defaults(&param.pattern));
@@ -996,7 +1061,18 @@ impl<'a> Lowerer<'a> {
                 let c = self.expr(d);
                 parts.push((d.span, c));
             }
+            if !self.pre.last().is_none_or(Vec::is_empty) {
+                self.err(
+                    MISPLACED,
+                    "A default value cannot be a try, scope, match or each; compute it in the body",
+                    param.span,
+                );
+                if let Some(p) = self.pre.last_mut() {
+                    p.clear();
+                }
+            }
         }
+        self.pre.pop();
         self.splice(p.span, parts)
     }
 
@@ -1073,6 +1149,7 @@ impl<'a> Lowerer<'a> {
         self.push_pre(Code::text(format!("let {v}")));
         let inner = self.deeper();
         let mut c = Code::text("if (").with(t).with_text(") {");
+        let (a, b) = (temp_value(then, a), temp_value(els, b));
         for (pre, value, close) in [(a_pre, a, "} else {"), (b_pre, b, "}")] {
             for p in pre {
                 c.push_text(format!("\n{inner}"));
@@ -1123,13 +1200,13 @@ impl<'a> Lowerer<'a> {
         head: Span,
         init: Option<&Stmt>,
         test: Option<&Expr>,
-        update: Option<&Expr>,
+        update: &[Expr],
         body: &Block,
     ) -> Code {
         let init_code = init.map(|s| self.stmt(s));
         let before = self.pre_len();
         let test_code = test.map(|e| self.expr(e));
-        let update_code = update.map(|e| self.expr(e));
+        let update_code: Vec<Code> = update.iter().map(|e| self.expr(e)).collect();
         if self.pre_len() > before {
             self.err(
                 MISPLACED,
@@ -1149,7 +1226,10 @@ impl<'a> Lowerer<'a> {
             c.push(t);
         }
         c.push_text("; ");
-        if let Some(u) = update_code {
+        for (i, u) in update_code.into_iter().enumerate() {
+            if i > 0 {
+                c.push_text(", ");
+            }
             c.push(u);
         }
         c.push_text(") ");
@@ -1243,7 +1323,17 @@ impl<'a> Lowerer<'a> {
 
     fn match_stmt(&mut self, m: &MatchNode, target: &Target) -> Code {
         let scrutinee = self.expr(&m.scrutinee);
-        let subject = if matches!(m.scrutinee.kind, ExprKind::Ident) {
+        // A binding with the subject's own name, as in `.Neg({ e }) => …` on `match (e)`, would
+        // read the subject in its own initializer, so such a subject goes through a temporary.
+        let name = self.t(m.scrutinee.span);
+        let rebound = m.arms.iter().flat_map(|a| &a.pats).any(|p| {
+            let mut spans = Vec::new();
+            if let Pat::Variant { bind: Some(b), .. } = p {
+                b.bindings(&mut spans);
+            }
+            spans.iter().any(|s| self.t(*s) == name)
+        });
+        let subject = if matches!(m.scrutinee.kind, ExprKind::Ident) && !rebound {
             scrutinee
         } else {
             let t = self.temp();
@@ -1295,9 +1385,7 @@ impl<'a> Lowerer<'a> {
                         arm.span,
                     );
                 }
-                if i > 0 {
-                    c.push_text("{");
-                }
+                c.push_text("{");
             } else {
                 let tests: Vec<Code> = arm
                     .pats
@@ -1330,6 +1418,11 @@ impl<'a> Lowerer<'a> {
             let body = match &arm.body {
                 ArmBody::Expr(e) if is_value(&arm_target) => {
                     let v = self.top_expr(e);
+                    let v = if matches!(arm_target, Target::Assign(_)) {
+                        temp_value(e, v)
+                    } else {
+                        v
+                    };
                     self.apply_target(v, &arm_target)
                 }
                 ArmBody::Expr(e) => {
@@ -1582,6 +1675,7 @@ impl<'a> Lowerer<'a> {
         }
         let esc = escapes_block(body);
         let wrap = self.needs_wrap(esc, target);
+        self.scope_body = Some((body.span.start + 1, body.span.end - 1));
         let inner = self.gen_body(
             body,
             wrap,
@@ -1604,6 +1698,7 @@ impl<'a> Lowerer<'a> {
         }
         let esc = escapes_block(body);
         let wrap = esc.any();
+        self.scope_body = Some((body.span.start + 1, body.span.end - 1));
         let inner = self.gen_body(body, wrap, Target::Return, Code::new(), Code::new());
         let scoped = self.effect("scoped");
         let mut gen_c = Code::new();
@@ -1663,7 +1758,14 @@ impl<'a> Lowerer<'a> {
         }
         let inner = self.finalizer_body(body);
         let or_die = self.effect("orDie");
-        if self.frame().kind == FrameKind::Layer {
+        let scope_var = self
+            .frames
+            .iter()
+            .rev()
+            .find_map(|f| f.scope_var.clone())
+            .unwrap_or_else(|| "$scope".to_string());
+        // In a layer or directly in a `scope` body, the scope is in the context.
+        if self.frame().kind == FrameKind::Layer || scope_var.is_empty() {
             let add = self.effect("addFinalizer");
             let as_void = self.effect("asVoid");
             let mut c = Code::new();
@@ -1672,12 +1774,6 @@ impl<'a> Lowerer<'a> {
             c.push_text(")))");
             return c;
         }
-        let scope_var = self
-            .frames
-            .iter()
-            .rev()
-            .find_map(|f| f.scope_var.clone())
-            .unwrap_or_else(|| "$scope".to_string());
         // `Effect.addFinalizer` keeps the services the finalizer needs; it finds the scope of the
         // enclosing block as a service.
         self.used.scope = true;
@@ -2155,7 +2251,15 @@ impl<'a> Lowerer<'a> {
                 };
                 let mut exprs: Vec<&Expr> = vec![head];
                 exprs.extend(args.iter().map(|a| &a.expr));
+                let before = self.pre_len();
                 let codes = self.exprs_in_order(&exprs);
+                if self.pre_len() > before && self.optional_chain(e) {
+                    self.err(
+                        MISPLACED,
+                        "An argument of an optional call runs only sometimes, so it cannot be a try, scope, match or each; bind it to a const first",
+                        e.span,
+                    );
+                }
                 let mut parts = vec![(head_span, codes[0].clone())];
                 for (a, c) in args.iter().zip(codes.into_iter().skip(1)) {
                     parts.push((a.expr.span, c));
@@ -2213,10 +2317,47 @@ impl<'a> Lowerer<'a> {
                 self.splice(e.span, vec![(arg.span, c)])
             }
             ExprKind::Binary { left, op, right } => self.binary(e, left, *op, right),
-            ExprKind::Assign { left, right, .. } => {
+            ExprKind::Assign { left, op, right } => {
                 let l = self.expr(left);
+                let op_text = self.t(*op);
+                if !matches!(op_text, "&&=" | "||=" | "??=") {
+                    let r = self.expr(right);
+                    return self.splice(e.span, vec![(left.span, l), (right.span, r)]);
+                }
+                self.pre.push(Vec::new());
                 let r = self.expr(right);
-                self.splice(e.span, vec![(left.span, l), (right.span, r)])
+                let right_pre = self.pre.pop().unwrap_or_default();
+                if right_pre.is_empty() {
+                    return self.splice(e.span, vec![(left.span, l), (right.span, r)]);
+                }
+                // The right side needs statements: run them only when the assignment happens.
+                if !matches!(left.kind, ExprKind::Ident) {
+                    self.err(
+                        MISPLACED,
+                        format!("Bind the value to a const before '{op_text}': its right side runs only sometimes"),
+                        *op,
+                    );
+                }
+                let name = l.render_text(self.src);
+                let test = match op_text {
+                    "&&=" => format!("if ({name}) {{"),
+                    "||=" => format!("if (!{name}) {{"),
+                    _ => format!("if ({name} === undefined || {name} === null) {{"),
+                };
+                let inner = self.deeper();
+                let mut c = Code::text(test);
+                for p in right_pre {
+                    c.push_text(format!("\n{inner}"));
+                    c.push(p);
+                }
+                c.push_text(format!("\n{inner}"));
+                c.push(l);
+                c.push_text(" = ");
+                c.push(r);
+                c.push_text(self.nl());
+                c.push_text("}");
+                self.push_pre(c);
+                Code::text(name)
             }
             ExprKind::Is {
                 expr,
@@ -2391,22 +2532,26 @@ impl<'a> Lowerer<'a> {
 
     /// The text between the braces of an object literal.
     fn object_inner(&mut self, span: Span, props: &[Prop]) -> Code {
-        let mut parts: Vec<(Span, Code)> = Vec::new();
+        // Keys and values run in the order they are written, also when one of them needs
+        // statements.
+        let mut exprs: Vec<&Expr> = Vec::new();
         for p in props {
             match p {
                 Prop::KeyValue { key, value } => {
                     if let PropKey::Computed(_, k) = key {
-                        let c = self.expr(k);
-                        parts.push((k.span, c));
+                        exprs.push(k);
                     }
-                    let c = self.expr(value);
-                    parts.push((value.span, c));
+                    exprs.push(value);
                 }
-                Prop::Shorthand(_) => {}
-                Prop::Spread(_, x) => {
-                    let c = self.expr(x);
-                    parts.push((x.span, c));
-                }
+                Prop::Spread(_, x) => exprs.push(x),
+                Prop::Shorthand(_) | Prop::Method { .. } => {}
+            }
+        }
+        let codes = self.exprs_in_order(&exprs);
+        let mut parts: Vec<(Span, Code)> = exprs.iter().map(|x| x.span).zip(codes).collect();
+        for p in props {
+            match p {
+                Prop::KeyValue { .. } | Prop::Shorthand(_) | Prop::Spread(..) => {}
                 Prop::Method { func, .. } => {
                     if let Body::Block(b) = &func.body {
                         let body = self.function_body(b);
@@ -2423,6 +2568,7 @@ impl<'a> Lowerer<'a> {
                 }
             }
         }
+        parts.sort_by_key(|(s, _)| s.start);
         self.splice(Span::new(span.start + 1, span.end - 1), parts)
     }
 
@@ -2452,10 +2598,10 @@ impl<'a> Lowerer<'a> {
     fn await_effect(&mut self, kw: Span, arg: &Expr) -> Code {
         self.check_marker_operand(arg);
         let uses_signal = contains_signal(arg);
-        let saved = self.in_await;
-        self.in_await = true;
+        let saved = (self.in_await, self.in_marker);
+        (self.in_await, self.in_marker) = (true, true);
         let inner = self.with_frame(Frame::new(FrameKind::Plain), |l| l.expr(arg));
-        self.in_await = saved;
+        (self.in_await, self.in_marker) = saved;
         let try_promise = self.effect("tryPromise");
         let mut c = Code::new();
         // The arrow is part of the atom so that an error about the operand lands on `await`.
@@ -2472,7 +2618,9 @@ impl<'a> Lowerer<'a> {
 
     fn try_mark_effect(&mut self, kw: Span, arg: &Expr) -> Code {
         self.check_marker_operand(arg);
+        let saved = std::mem::replace(&mut self.in_marker, true);
         let inner = self.with_frame(Frame::new(FrameKind::Plain), |l| l.expr(arg));
+        self.in_marker = saved;
         let try_fn = self.effect("try");
         let mut c = Code::new();
         c.push_atom(format!("{try_fn}(() => "), kw);
@@ -2544,9 +2692,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn function_body(&mut self, b: &Block) -> Code {
-        let saved_await = std::mem::replace(&mut self.in_await, false);
+        let saved = (self.in_await, self.in_marker);
+        (self.in_await, self.in_marker) = (false, false);
         let c = self.with_frame(Frame::new(FrameKind::Plain), |l| l.block(b, Target::Tail));
-        self.in_await = saved_await;
+        (self.in_await, self.in_marker) = saved;
         c
     }
 
@@ -2566,6 +2715,18 @@ impl<'a> Lowerer<'a> {
     fn fn_value(&mut self, f: &FnDef, method: Option<&str>) -> Code {
         let sig = &f.sig;
         let full = sig.result.is_some() && sig.throws.is_some() && sig.uses.is_some();
+        let partial = !full && (sig.result.is_some() || sig.throws.is_some() || sig.uses.is_some());
+        if let Some(tp) = f.type_params
+            && partial
+        {
+            // The checks of a partial signature stand outside the function, where its type
+            // parameters do not exist.
+            self.err(
+                MISPLACED,
+                "A generic fn declares all of its signature (: A throws E uses R) or none of it",
+                tp,
+            );
+        }
         let result_ty = sig.result.map(|r| self.t(r).trim().to_string());
         let frame = Frame {
             result_ty: if full { None } else { result_ty.clone() },
@@ -2573,6 +2734,7 @@ impl<'a> Lowerer<'a> {
         };
         let params = self.with_frame(Frame::new(FrameKind::Plain), |l| l.params(&f.params));
         let saved_await = std::mem::replace(&mut self.in_await, false);
+        let saved_marker = std::mem::replace(&mut self.in_marker, false);
         let body = self.with_frame(frame, |l| {
             let b = &f.body;
             let close = Span::new(b.span.end - 1, b.span.end);
@@ -2587,6 +2749,7 @@ impl<'a> Lowerer<'a> {
             c
         });
         self.in_await = saved_await;
+        self.in_marker = saved_marker;
 
         let mut c = Code::new();
         let label = match (method, f.name) {
@@ -2609,12 +2772,13 @@ impl<'a> Lowerer<'a> {
         c.push(params);
         if full {
             self.used.effect = true;
-            c.push_text(format!(
-                ": $Effect.fn.Return<{}, {}, {}>",
-                self.t(sig.result.unwrap()),
-                self.t(sig.throws.unwrap()),
-                self.t(sig.uses.unwrap())
-            ));
+            c.push_text(": $Effect.fn.Return<");
+            c.push_src(sig.result.unwrap());
+            c.push_text(", ");
+            c.push_src(sig.throws.unwrap());
+            c.push_text(", ");
+            c.push_src(sig.uses.unwrap());
+            c.push_text(">");
         }
         c.push_text(" ");
         c.push(body);
@@ -3429,7 +3593,7 @@ impl Assigned<'_> {
                 if let Some(i) = init {
                     self.stmt(i);
                 }
-                for e in [test, update].into_iter().flatten() {
+                for e in test.iter().chain(update) {
                     self.expr(e);
                 }
                 self.stmts(&body.stmts);
@@ -3709,6 +3873,30 @@ fn walk_expr<'e>(x: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
         ExprKind::Each(fo) => go(&fo.iter),
         _ => {}
     }
+}
+
+/// A value assigned to a temporary. An empty array would make the temporary an array of
+/// implicit `any`, so it is typed as an array of nothing, which other branches widen.
+fn temp_value(e: &Expr, c: Code) -> Code {
+    match &e.kind {
+        ExprKind::Array(els) if els.is_empty() => c.with_text(" as never[]"),
+        _ => c,
+    }
+}
+
+/// Whether the source in `span` assigns the variable `name`.
+fn assigns(src: &str, span: Span, name: &str) -> bool {
+    let Ok(toks) = crate::scanner::tokenize(src, span.start as usize, span.end as usize) else {
+        return true;
+    };
+    let text = |t: &crate::scanner::Token| &src[t.start as usize..t.end as usize];
+    toks.windows(2).any(|w| {
+        let (a, b) = (text(&w[0]), text(&w[1]));
+        (a == name
+            && (matches!(b, "++" | "--")
+                || (b.ends_with('=') && !matches!(b, "==" | "!=" | "<=" | ">="))))
+            || (matches!(a, "++" | "--") && b == name)
+    })
 }
 
 fn contains_signal(x: &Expr) -> bool {

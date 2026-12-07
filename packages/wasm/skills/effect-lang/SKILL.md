@@ -124,13 +124,15 @@ fn loadName(id: string) {
   cannot run effects; bind such a value to a `const` first. Inside the operand of `await`, `await.signal` is the
   cancellation signal: `await fetch(url, { signal: await.signal })`.
 - **`throw x`** fails with a typed error that appears in the function's type. **`panic(x)`** stops with a defect,
-  which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`.
+  which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`. Inside a plain arrow
+  function, even one in an `fn`, both throw a JavaScript exception instead.
 - **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
   and inferred when omitted; each part written is checked against the body. A declared result type is checked at
   every `return`. `throws never` and `uses never` declare none.
 - **A recursive `fn`**, and every cycle of `fn`s that call each other, needs all three parts of the signature:
   `fn depth(t: Tree): number throws never uses never { … }`. Otherwise `tsc` reports `TS7022` at the name.
-- **Type parameters** follow the name: `fn first<A>(xs: readonly A[]) { … }`, `fn <A>(x: A) { … }`.
+- **Type parameters** follow the name: `fn first<A>(xs: readonly A[]) { … }`, `fn <A>(x: A) { … }`. A generic `fn`
+  writes all three parts of its signature or none.
 - **`.pipe(…)` after a function body** applies combinators to the whole function, with the parameters in scope.
 - **A program runs at its edge**: `main().pipe(Effect.provide(AppLive), Effect.runPromise)`. From TypeScript, an
   exported `fn` is an ordinary function that returns an `Effect`; `Effect.runPromise` rejects with the typed error
@@ -149,7 +151,8 @@ works on every declaration: `export fn`, `export struct`, `export layer` and so 
 | `x as T`, `<T>x` | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. |
 | `async`, generators | `fn` with `!` and `await`. |
 | `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` has fields only: a class with methods, getters or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
-| Labels: `outer: for …` | Removed. |
+| Labels: `outer: for …`, overload signatures | Removed. |
+| The comma operator | Only in the update of a counting `for`: `i++, j--`. |
 | `switch` | `match` |
 | `var`, `for (k in o)` | `let`/`const`, `for (const k of Object.keys(o))` |
 | `if (x) y()` | Braces are required on every `if` and loop body. |
@@ -167,8 +170,8 @@ A newline ends a statement, except inside `(…)`, `[…]` or an object literal;
 `=`, `=>`, `,`, `.`, `?` or `:`; and before a line that starts with an operator, `?`, `:`, `?.`, `in`, `instanceof`,
 `catch`, `else`, `release`, or a `.` before a lowercase letter.
 
-- **A line that starts with `(`, `[`, `!`, `++`, `--`, or `.` before an uppercase letter starts a new statement.** It
-  never continues the line above, so it needs no leading `;`.
+- **A line that starts with `(`, `[`, `!`, `++`, `--`, or `.` before an uppercase letter starts a new statement**,
+  unless the line above ends with an operator, `,` or an opening bracket. It needs no leading `;`.
 - **`.Name` with an uppercase letter is an enum variant.** Break a member chain only before lowercase members.
 - **A variant after `?` needs a space**: `paid ? .Card(card) : .Cash()`; `?.` is optional chaining.
 - **`{` at the start of a statement or after `=>` opens a block.** Wrap an object literal there in parentheses:
@@ -198,7 +201,8 @@ fn pick(id: string) {
 ```
 
 The last line of a block used as a value is an expression, a `return`, `throw`, `break` or `continue`, a `panic(…)`,
-or another `try`, `scope`, `match` or `each`. An `if`, a loop or a declaration there is a compile error; branch with
+or another `try`, `scope`, `match` or `each`. Such a block cannot be a parameter's default value or an argument of an
+optional call `o?.f(…)`. An `if`, a loop or a declaration there is a compile error; branch with
 `?:` or `match`. Written as statements, these constructs give no value and their blocks are ordinary blocks.
 
 ## Errors: `try` and `catch`
@@ -323,7 +327,8 @@ fn firstLine(path: string) {
   exits; in a loop body, on every iteration; in a `layer` body, when the layer shuts down.
 - `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes, after the
   function's own `defer`s. The clause follows a single `const`, on the same line or at the start of the next, and
-  takes a statement or a block.
+  takes a statement or a block. Directly in a `scope` body, `defer` and `release` share the scope and run in reverse
+  order.
 - `scope { … }` closes everything acquired inside it when the block exits.
 - A failure in `defer` or `release` is a defect, and they cannot `return`.
 

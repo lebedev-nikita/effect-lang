@@ -69,6 +69,7 @@ TypeScript. `export` works on every Effect Lang declaration. The differences:
 | `async` functions, generators | Removed. `await` exists only in [effectful code](#effects). |
 | `class`, TS `enum`, `namespace`, `declare`, decorators | Removed. Use `struct`, `enum`, `error`, `service`. A class with methods, getters or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
 | Labelled statements (`outer: for …`) | Removed. |
+| Function overload signatures | Removed. Write one signature, or declare overloads in a `.ts` module. |
 | Braceless `if` and loop bodies | Braces are required. |
 | A statement that has no effect, such as `x * 2` | A compile error, usually a missing `return`. |
 
@@ -91,8 +92,9 @@ const label = user.active
   : "inactive"
 ```
 
-A line that starts with `(`, `[`, `!`, `++`, `--` or `.` followed by an uppercase letter starts a new statement. Unlike
-TypeScript, such a line never continues the previous one, so it needs no leading `;`. A `.` followed by an uppercase
+A line that starts with `(`, `[`, `!`, `++`, `--` or `.` followed by an uppercase letter starts a new statement, unless
+the line above ends with an operator, `,` or an opening bracket. Unlike TypeScript, such a line never continues a
+complete statement, so it needs no leading `;`. A `.` followed by an uppercase
 letter is an [enum variant](#variants), so variant names must start with an uppercase letter. Names of members of the
 schema behind an `enum`, such as `Type`, `Encoded`, `Iso`, `Rebuild` and `DecodingServices`, cannot name a variant.
 
@@ -166,6 +168,10 @@ Any statement can appear in such a block. Its last line must be one of:
 
 An `if`, a loop, a declaration or nothing at the end is a compile error. Branch on the value with `cond ? a : b` or
 `match`.
+
+Such a block runs where it stands, before the statement that contains it, so it cannot be the default value of a
+parameter or an argument of an optional call (`o?.f(…)`). As the right side of `&&`, `||`, `??`, `&&=`, `||=` and
+`??=`, it runs only when the operator evaluates it.
 
 The same constructs written as statements give no value, and their blocks are ordinary blocks:
 
@@ -283,7 +289,8 @@ fn loadProfile(id: string) {
 }
 
 const double = fn (x: number) { return x * 2 }     // anonymous form
-fn first<A>(xs: readonly A[]) { return xs[0] }      // type parameters follow the name
+fn first<A>(xs: readonly A[]) { return xs[0] }      // type parameters follow the name; a generic fn
+                                                    // writes all of its signature or none of it
 const pair = fn <A, B>(a: A, b: B) { return [a, b] as const }
 ```
 
@@ -323,7 +330,8 @@ fn depth(t: Tree): number throws never uses never {
 ### `throw` and `panic`
 
 `throw` fails with a typed error that appears in the function's type. `panic(value)` stops with a defect that appears in
-no type and is not caught by `catch`.
+no type and is not caught by `catch`. In a plain function, including an arrow function inside an `fn`, `throw` and
+`panic` throw a JavaScript exception; a `catch e` around the code that calls it catches that exception.
 
 ```ts
 if (rows.length == 0) { throw new NotFound({ id }) }
@@ -423,7 +431,8 @@ fn openPool(url: string) {
 }
 ```
 
-A failure inside `defer` or `release` is a defect, and `return` is not allowed there.
+A failure inside `defer` or `release` is a defect, and `return` is not allowed there. Directly in a `scope` body, `defer`
+and `release` share the scope, so they run in reverse order of the statements that registered them.
 
 `scope` closes everything acquired inside it when the block exits. Used as a value, its block follows the rules of
 [blocks used as values](#blocks-used-as-values).
@@ -672,7 +681,8 @@ const server = createServer((req, res) => { runtime.runFork(onRequest(req, res))
 ```
 
 In plain functions, `throw`, `try`, `catch e` and `finally` are JavaScript exceptions as in TypeScript, except that the
-`catch` binding is written without parentheses. Callback-style APIs are wrapped with `Effect.callback`.
+`catch` binding is written without parentheses. Callback-style APIs are wrapped with `Effect.callback`. The comma
+operator exists only in the update clause of a counting `for`: `for (let i = 0, j = n; i < j; i++, j--)`.
 
 From TypeScript, an exported `fn` is an ordinary function returning `Effect`, and exported data declarations are
 classes and schemas.
