@@ -184,8 +184,8 @@ try {
 ```
 
 A variable assigned inside such a block has the assigned type after it, as after a TypeScript `try`: a
-`let user: User | undefined` that every block of a `try` assigns is a `User` afterwards. One difference remains: a
-variable declared without a value and assigned on some paths only is not reported.
+`let user: User | undefined` that every block of a `try` assigns is a `User` afterwards. A `let user: User` that a
+`catch` leaves unassigned is reported where it is used, as `Variable 'user' is used before being assigned`.
 
 ### `if`
 

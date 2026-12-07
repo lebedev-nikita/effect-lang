@@ -1679,7 +1679,7 @@ impl<'a> Lowerer<'a> {
                 c.push(jump);
             } else {
                 c.push_text("{ ");
-                c.push(self.assign_carried(&k, carry, "; "));
+                c.push(self.assign_carried(&k, carry, word, "; "));
                 c.push_text("; ");
                 c.push(jump);
                 c.push_text(" }");
@@ -1687,7 +1687,7 @@ impl<'a> Lowerer<'a> {
         }
         if !carry.is_empty() {
             c.push_text(nl.clone());
-            c.push(self.assign_carried(&k, carry, &nl));
+            c.push(self.assign_carried(&k, carry, "next", &nl));
         }
         (c, k)
     }
@@ -1736,17 +1736,26 @@ impl<'a> Lowerer<'a> {
         if ends {
             Carry::default()
         } else {
-            assigned_outer(self.src, blocks)
+            assigned_outer(self.src, blocks).with_sure(self.src, blocks)
         }
     }
 
-    /// Statements after a nested generator that ended as `k`, which assign each outer variable
-    /// it assigns again, so that TypeScript sees the assignment that the closure hid.
-    fn assign_carried(&mut self, k: &str, carry: &Carry, sep: &str) -> Code {
+    /// Statements after a nested generator that ended as `k` in the way `kind`, which assign each
+    /// outer variable it assigns again, so that TypeScript sees the assignment that the closure
+    /// hid. A variable that some path to such a completion leaves unassigned is assigned under a
+    /// condition that TypeScript cannot decide, so that it stays possibly unassigned, as after a
+    /// TypeScript `try` whose `catch` does not assign it. At run time the condition holds, and the
+    /// assignment does not change the value.
+    fn assign_carried(&mut self, k: &str, carry: &Carry, kind: &str, sep: &str) -> Code {
         let mut parts = Vec::new();
         for n in &carry.typed {
             self.used.carry = true;
-            parts.push(format!("{n} = $carry({k}.{n}, () => {n})"));
+            let assign = format!("{n} = $carry({k}.{n}, () => {n})");
+            if carry.sure.of(kind).is_some_and(|s| s.contains(n)) {
+                parts.push(assign);
+            } else {
+                parts.push(format!("if (\"{n}\" in {k}) {assign}"));
+            }
         }
         for n in &carry.untyped {
             self.used.read = true;
@@ -1861,7 +1870,7 @@ impl<'a> Lowerer<'a> {
             return Code::text("undefined");
         }
         let esc = escapes_block(body);
-        let carry = assigned_outer(self.src, &[&body.stmts]);
+        let carry = assigned_outer(self.src, &[&body.stmts]).with_sure(self.src, &[&body.stmts]);
         let wrap = esc.any() || !carry.is_empty();
         self.scope_body = Some((body.span.start + 1, body.span.end - 1));
         let inner = self.gen_body(body, wrap, Target::Return, &carry, Code::new(), Code::new());
@@ -2060,7 +2069,7 @@ impl<'a> Lowerer<'a> {
             self.err(MISPLACED, "'try' needs at least one 'catch'", t.kw);
         }
         let esc = try_escapes(t);
-        let carry = assigned_outer(self.src, &try_blocks(t));
+        let carry = assigned_outer(self.src, &try_blocks(t)).with_sure(self.src, &try_blocks(t));
         let wrap = esc.any() || !carry.is_empty();
         let gen_c = self.try_gen(t, wrap, Target::Return, &carry);
         self.gen_value(gen_c, wrap, esc, &carry)
@@ -3779,11 +3788,275 @@ struct Carry {
     /// Also assigned by a `defer` or a `release`, which runs after the block has completed, so
     /// only the declared type is known.
     untyped: Vec<String>,
+    /// The variables of `typed` that every path to a completion of each kind assigns.
+    sure: Sure,
 }
 
 impl Carry {
     fn is_empty(&self) -> bool {
         self.typed.is_empty() && self.untyped.is_empty()
+    }
+
+    /// Adds which variables every path through the generators `blocks` assigns before it
+    /// completes. Each block starts on its own: a `catch` may run before its `try` assigned
+    /// anything.
+    fn with_sure(mut self, src: &str, blocks: &[&[Stmt]]) -> Self {
+        if self.typed.is_empty() {
+            return self;
+        }
+        let mut sure = Sure::default();
+        for b in blocks {
+            let mut da = Da {
+                src,
+                names: &self.typed,
+                brk: None,
+                cont: None,
+                loops: 0,
+            };
+            let next = da.stmts(b, Some(HashSet::new()));
+            sure.next = meet(sure.next, next);
+            sure.brk = meet(sure.brk, da.brk);
+            sure.cont = meet(sure.cont, da.cont);
+        }
+        self.sure = sure;
+        self
+    }
+}
+
+/// For each way a nested generator can complete and carry variables, the variables assigned on
+/// every path to it; `None` when no path completes that way.
+#[derive(Default, Clone)]
+struct Sure {
+    next: Option<HashSet<String>>,
+    brk: Option<HashSet<String>>,
+    cont: Option<HashSet<String>>,
+}
+
+impl Sure {
+    fn of(&self, kind: &str) -> Option<&HashSet<String>> {
+        match kind {
+            "break" => self.brk.as_ref(),
+            "continue" => self.cont.as_ref(),
+            _ => self.next.as_ref(),
+        }
+    }
+}
+
+/// The variables assigned on every one of several paths. A path that does not exist, `None`,
+/// does not constrain the result.
+fn meet(a: Option<HashSet<String>>, b: Option<HashSet<String>>) -> Option<HashSet<String>> {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(a), Some(b)) => Some(a.intersection(&b).cloned().collect()),
+    }
+}
+
+/// Definite assignment of the variables `names` through statements, as TypeScript computes it,
+/// for the code inside a nested generator, where TypeScript does not compute it. The state is
+/// the set of names assigned on every path so far, or `None` where no path reaches. Jumps out of
+/// the generator record the state at the jump. Anything not understood counts as not assigning,
+/// which only makes a variable possibly unassigned.
+struct Da<'s> {
+    src: &'s str,
+    names: &'s [String],
+    brk: Option<HashSet<String>>,
+    cont: Option<HashSet<String>>,
+    /// Loops inside the generator around the code being read; a jump inside one stays in it.
+    loops: u32,
+}
+
+impl Da<'_> {
+    fn stmts(&mut self, stmts: &[Stmt], mut s: Option<HashSet<String>>) -> Option<HashSet<String>> {
+        for st in stmts {
+            s = self.stmt(st, s?);
+        }
+        s
+    }
+
+    fn assign(&self, s: &mut HashSet<String>, target: &Expr) {
+        if matches!(target.kind, ExprKind::Ident) {
+            let n = target.span.text(self.src);
+            if self.names.iter().any(|x| x == n) {
+                s.insert(n.to_string());
+            }
+        }
+    }
+
+    fn stmt(&mut self, st: &Stmt, s: HashSet<String>) -> Option<HashSet<String>> {
+        match &st.kind {
+            StmtKind::Expr(e) => self.expr(e, s),
+            StmtKind::Var { decls, .. } => {
+                let mut s = Some(s);
+                for d in decls {
+                    if let Some(i) = &d.init {
+                        s = self.expr(i, s?);
+                    }
+                }
+                s
+            }
+            StmtKind::Return { arg, .. } => {
+                if let Some(a) = arg {
+                    self.expr(a, s);
+                }
+                None
+            }
+            StmtKind::Throw { arg, .. } => {
+                self.expr(arg, s);
+                None
+            }
+            StmtKind::Break(_) => {
+                if self.loops == 0 {
+                    self.brk = meet(self.brk.take(), Some(s));
+                }
+                None
+            }
+            StmtKind::Continue(_) => {
+                if self.loops == 0 {
+                    self.cont = meet(self.cont.take(), Some(s));
+                }
+                None
+            }
+            StmtKind::If(n) => self.if_node(n, s),
+            StmtKind::Block(b) | StmtKind::Scope { body: b, .. } => self.stmts(&b.stmts, Some(s)),
+            StmtKind::Try(t) => self.try_node(t, s),
+            StmtKind::Match(m) => self.match_node(m, s),
+            StmtKind::ForOf(f) => {
+                let s = self.expr(&f.iter, s)?;
+                self.in_loop(&f.body, s.clone());
+                Some(s)
+            }
+            StmtKind::ForC {
+                init, test, body, ..
+            } => {
+                let mut s = match init {
+                    Some(i) => self.stmt(i, s)?,
+                    None => s,
+                };
+                if let Some(t) = test {
+                    s = self.expr(t, s)?;
+                }
+                self.in_loop(body, s.clone());
+                Some(s)
+            }
+            StmtKind::While { cond, body, .. } => {
+                let s = self.expr(cond, s)?;
+                self.in_loop(body, s.clone());
+                Some(s)
+            }
+            StmtKind::DoWhile { body, .. } => {
+                self.in_loop(body, s.clone());
+                Some(s)
+            }
+            // A `defer` runs after the block; its assignments are carried with the declared type.
+            _ => Some(s),
+        }
+    }
+
+    fn in_loop(&mut self, body: &Block, s: HashSet<String>) {
+        self.loops += 1;
+        self.stmts(&body.stmts, Some(s));
+        self.loops -= 1;
+    }
+
+    fn if_node(&mut self, n: &IfNode, s: HashSet<String>) -> Option<HashSet<String>> {
+        let s = self.expr(&n.cond, s)?;
+        let then = self.stmts(&n.then.stmts, Some(s.clone()));
+        let els = match &n.els {
+            None => Some(s),
+            Some((_, Else::Block(b))) => self.stmts(&b.stmts, Some(s)),
+            Some((_, Else::If(i))) => self.if_node(i, s),
+        };
+        if then.is_none() && els.is_none() {
+            return None;
+        }
+        meet(then, els)
+    }
+
+    fn try_node(&mut self, t: &TryNode, s: HashSet<String>) -> Option<HashSet<String>> {
+        let mut out = self.stmts(&t.body.stmts, Some(s.clone()));
+        let mut reached = out.is_some();
+        // A `catch` starts where the `try` started: its block may have failed before assigning.
+        for c in &t.catches {
+            let arm = self.stmts(&c.body.stmts, Some(s.clone()));
+            reached |= arm.is_some();
+            out = meet(out, arm);
+        }
+        if reached { out } else { None }
+    }
+
+    fn match_node(&mut self, m: &MatchNode, s: HashSet<String>) -> Option<HashSet<String>> {
+        let s = self.expr(&m.scrutinee, s)?;
+        let mut out = None;
+        let mut reached = false;
+        for a in &m.arms {
+            let arm = match &a.body {
+                ArmBody::Expr(e) => self.expr(e, s.clone()),
+                ArmBody::Block(b) => self.stmts(&b.stmts, Some(s.clone())),
+                ArmBody::Jump(j) => self.stmt(j, s.clone()),
+            };
+            reached |= arm.is_some();
+            out = meet(out, arm);
+        }
+        if reached { out } else { None }
+    }
+
+    /// An expression evaluated on every path that reaches it. Assignments and blocks at its top
+    /// count; blocks deeper inside are read only for their jumps.
+    fn expr(&mut self, e: &Expr, s: HashSet<String>) -> Option<HashSet<String>> {
+        match &e.kind {
+            ExprKind::Paren(x) | ExprKind::Run(x) => self.expr(x, s),
+            ExprKind::Assign { left, op, right } => {
+                let mut s = self.expr(right, s)?;
+                if !matches!(op.text(self.src), "&&=" | "||=" | "??=") {
+                    self.assign(&mut s, left);
+                }
+                Some(s)
+            }
+            ExprKind::Unary { op, arg } | ExprKind::Postfix { op, arg }
+                if matches!(op.text(self.src), "++" | "--") =>
+            {
+                let mut s = s;
+                self.assign(&mut s, arg);
+                Some(s)
+            }
+            ExprKind::Try(t) => self.try_node(t, s),
+            ExprKind::Match(m) => self.match_node(m, s),
+            ExprKind::Scope { body, .. } => self.stmts(&body.stmts, Some(s)),
+            ExprKind::Panic { .. } => None,
+            _ => {
+                self.jumps_in(e, &s);
+                Some(s)
+            }
+        }
+    }
+
+    /// Records the jumps out of the generator from blocks nested anywhere in `e`, with the state
+    /// before `e`.
+    fn jumps_in(&mut self, e: &Expr, s: &HashSet<String>) {
+        let mut nested = Vec::new();
+        walk_expr(e, &mut |x| {
+            if matches!(
+                x.kind,
+                ExprKind::Match(_) | ExprKind::Try(_) | ExprKind::Scope { .. } | ExprKind::Each(_)
+            ) {
+                nested.push(x);
+            }
+        });
+        for x in nested {
+            match &x.kind {
+                ExprKind::Match(m) => {
+                    self.match_node(m, s.clone());
+                }
+                ExprKind::Try(t) => {
+                    self.try_node(t, s.clone());
+                }
+                ExprKind::Scope { body, .. } => {
+                    self.stmts(&body.stmts, Some(s.clone()));
+                }
+                ExprKind::Each(f) => self.in_loop(&f.body, s.clone()),
+                _ => {}
+            }
+        }
     }
 }
 

@@ -143,3 +143,13 @@ fn assignedInOneBranch(id: string) {
   }
   return name.length
 }
+
+fn unassignedInCatch(id: string) {
+  let name: string
+  try {
+    name = Users.find(id)!
+  } catch .NotFound {
+    Effect.log("missing")!
+  }
+  return name.length
+}
