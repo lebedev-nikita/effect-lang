@@ -25,7 +25,7 @@ impl zed::Extension for EffectLang {
                 None => zed::node_binary_path()?,
             };
             let server =
-                format!("{root}/node_modules/@effect-lang/content-mapper/bin/+format-server.ts");
+                format!("{root}/node_modules/@effect-lang/content-mapper/dist/bin/+format-server.js");
             return Ok(zed::Command {
                 command: node,
                 args: vec![server],

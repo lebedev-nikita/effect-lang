@@ -2,7 +2,7 @@ id = "effect-lang"
 name = "Effect Lang"
 version = "0.1.0"
 schema_version = 1
-authors = ["Lebedev Nikita"]
+authors = ["Nikita Lebedev <y87cgp@gmail.com>"]
 description = "Effect Lang: highlighting, formatting, and type checking through the TypeScript 7.1 language server"
 repository = "https://github.com/lebedev-nikita/effect-lang"
 

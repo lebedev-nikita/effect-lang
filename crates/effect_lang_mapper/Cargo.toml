@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# Only @effect-lang/core on npm ships the compiler; the crates are not published.
+publish = false
 
 [dependencies]
 effect_lang_compiler = { path = "../effect_lang_compiler" }

@@ -34,6 +34,20 @@ tests/             fixtures type-checked by `tsc` and run by Vitest
 All language logic is in `effect_lang_compiler`, which has no dependencies. Everything else is an adapter. The compiler runs as
 WebAssembly in both JavaScript hosts, so one artifact serves every platform.
 
+## Packages and releases
+
+- **The packages run from `dist/`.** `cli`, `content-mapper` and `vite-plugin` are written in TypeScript, and Node does
+  not strip types from files under `node_modules`, so `just packages` compiles each with `tsc` into `dist/`, keeping the
+  layout of `bin/` and `src/` and rewriting `./x.ts` imports to `./x.js`. Their manifests point at `dist/`, inside the
+  repository too, and every recipe that runs them builds them first.
+- **The four packages share a version**, since they share the compiler. `bun publish` replaces `workspace:*` with it.
+- **`just pack-test`** packs the packages, installs the tarballs into a copy of `tests/consumer`, and checks each one
+  there as a user would meet it: type checking, the Vite plugin, `effect-lang` under Node and Bun, the formatting
+  server, and the skill's script.
+- **`just publish`** runs every check and `just pack-test`, then publishes from a clean `main` that is pushed, refuses a
+  version that is already on npm, publishes `@effect-lang/core` before the packages that depend on it, and tags the
+  commit `v<version>`. The crates are not published: `@effect-lang/core` ships the compiler.
+
 ## How TypeScript 7.1 sees `.effect` files
 
 A content mapper is an external process that turns a non-TypeScript file into virtual TypeScript plus a map back to the
@@ -213,7 +227,7 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   from 30 to 100; other code may differ. It does not remove parentheses or quotes around property names.
 - **Editors format with the project's compiler.** The VS Code extension loads `@effect-lang/core` through the
   workspace's `@effect-lang/content-mapper` and calls `format`. Zed has no formatting API for extensions, so its
-  extension starts `bin/+format-server.ts` of the same package, a language server that only formats, and lists it
+  extension starts `dist/bin/+format-server.js` of the same package, a language server that only formats, and lists it
   before TypeScript's, which does not format `.effect` files.
 - **Generated code is readable but not pretty.** `effect-lang emit` shows it as is.
 - **Bun reports lines of the generated code.** Bun ignores the source map that a plugin returns

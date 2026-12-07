@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vite-plus/test";
 
-const bin = fileURLToPath(new URL("../packages/cli/bin/effect-lang.ts", import.meta.url));
+const bin = fileURLToPath(new URL("../packages/cli/dist/bin/effect-lang.js", import.meta.url));
 const programs = fileURLToPath(new URL("./cli/", import.meta.url));
 
 interface Options {

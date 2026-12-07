@@ -34,5 +34,6 @@ jobs:
       - run: just test
       - run: just grammar-test
       - run: just example
+      - run: just pack-test
       - run: just zed
       - run: just vscode

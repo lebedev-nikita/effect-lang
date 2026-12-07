@@ -6,7 +6,20 @@
   "publisher": "lebedev-nikita",
   "private": true,
   "license": "MIT",
-  "repository": "https://github.com/lebedev-nikita/effect-lang",
+  "author": {
+    "name": "Nikita Lebedev",
+    "email": "y87cgp@gmail.com",
+    "url": "https://github.com/lebedev-nikita"
+  },
+  "homepage": "https://github.com/lebedev-nikita/effect-lang/tree/main/editors/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/lebedev-nikita/effect-lang/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lebedev-nikita/effect-lang.git",
+    "directory": "editors/vscode"
+  },
   "type": "module",
   "engines": {
     "vscode": "^1.105.0"

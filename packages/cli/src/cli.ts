@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 
 import type { Diagnostic } from "@effect-lang/core";
 
@@ -133,7 +133,8 @@ const SOURCE = /\.(effect|[cm]?[jt]sx?|json)$/;
 const watch = async (args: ReadonlyArray<string>): Promise<number> => {
   const file = args.find((a) => !a.startsWith("-"));
   if (file === undefined) return usage(2);
-  const bin = fileURLToPath(new URL("../bin/effect-lang.ts", import.meta.url));
+  // The file this command runs from, which may be the source or the build.
+  const bin = process.argv[1] ?? "";
   if (runtime() === "node") {
     // Node watches every file the program loads, the .effect files included.
     const child = spawn(process.execPath, ["--watch", bin, ...args], { stdio: "inherit" });

@@ -52,7 +52,7 @@
       "name": "@effect-lang/cli",
       "version": "0.1.0",
       "bin": {
-        "effect-lang": "./bin/effect-lang.ts",
+        "effect-lang": "./dist/bin/effect-lang.js",
       },
       "dependencies": {
         "@effect-lang/core": "workspace:*",
@@ -63,6 +63,9 @@
       "version": "0.1.0",
       "dependencies": {
         "@effect-lang/core": "workspace:*",
+      },
+      "peerDependencies": {
+        "typescript": ">=7.1.1-rc",
       },
     },
     "packages/core": {
@@ -77,6 +80,9 @@
       "version": "0.1.0",
       "dependencies": {
         "@effect-lang/core": "workspace:*",
+      },
+      "peerDependencies": {
+        "vite": ">=8.0.0",
       },
     },
   },

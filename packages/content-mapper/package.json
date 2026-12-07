@@ -1,24 +1,55 @@
 {
   "name": "@effect-lang/content-mapper",
   "version": "0.1.0",
-  "private": true,
-  "description": "TypeScript 7.1 content mapper for .effect files, and a formatting language server for editors",
+  "description": "Type-checks .effect files with TypeScript 7.1 through a content mapper, and formats them in editors",
+  "keywords": [
+    "compiler",
+    "content-mapper",
+    "effect",
+    "effect-lang",
+    "language-server",
+    "typescript"
+  ],
+  "homepage": "https://github.com/lebedev-nikita/effect-lang/tree/main/packages/content-mapper#readme",
+  "bugs": {
+    "url": "https://github.com/lebedev-nikita/effect-lang/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Nikita Lebedev",
+    "email": "y87cgp@gmail.com",
+    "url": "https://github.com/lebedev-nikita"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lebedev-nikita/effect-lang.git",
+    "directory": "packages/content-mapper"
+  },
   "files": [
-    "bin"
+    "dist"
   ],
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@effect-lang/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "typescript": ">=7.1.1-rc"
   },
   "typescript": {
     "contentMapper": {
       "exec": [
         "node",
-        "./bin/+mapper.ts"
+        "./dist/bin/+mapper.js"
       ],
       "extensions": [
         ".effect"
       ]
     }
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

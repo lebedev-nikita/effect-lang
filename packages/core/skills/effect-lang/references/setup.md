@@ -11,6 +11,13 @@ Every adapter runs the compiler from `@effect-lang/core`.
 | `@effect-lang/vite-plugin`    | Compiles `.effect` modules for Vite, Vite+, Vitest and `vp pack`.                          |
 | `@effect-lang/cli`            | The `effect-lang` command: runs programs like `tsx`, formats files, prints generated code. |
 
+```sh
+bun add effect
+bun add -d @effect-lang/content-mapper @effect-lang/vite-plugin @effect-lang/cli typescript@rc
+```
+
+TypeScript 7.1 is a release candidate for now, so it installs as `typescript@rc`.
+
 ## Type-checking
 
 Add the content mapper to `tsconfig.json` and run `tsc` with `--runExternalCode`. The editor's TypeScript 7 language

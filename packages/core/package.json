@@ -1,11 +1,24 @@
 {
   "name": "@effect-lang/core",
   "version": "0.1.0",
-  "private": true,
-  "description": "The Effect Lang compiler, formatter and content mapper, built to WebAssembly by `just wasm`, and the agent skill",
+  "description": "The Effect Lang compiler built to WebAssembly: compile, format and the TypeScript content mapper, with an agent skill",
   "keywords": [
-    "tanstack-intent"
+    "compiler",
+    "effect",
+    "effect-lang",
+    "tanstack-intent",
+    "typescript"
   ],
+  "homepage": "https://github.com/lebedev-nikita/effect-lang/tree/main/packages/core#readme",
+  "bugs": {
+    "url": "https://github.com/lebedev-nikita/effect-lang/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Nikita Lebedev",
+    "email": "y87cgp@gmail.com",
+    "url": "https://github.com/lebedev-nikita"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lebedev-nikita/effect-lang.git",
@@ -18,7 +31,13 @@
   "type": "commonjs",
   "main": "./dist/effect_lang_wasm.js",
   "types": "./dist/effect_lang_wasm.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
   "devDependencies": {
     "@tanstack/intent": "0.5.7"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

@@ -27,10 +27,12 @@ extension are theirs to take.
 
 ## Status
 
-The compiler, the TypeScript integration, the Vite plugin and the editor extensions work. Nothing is published yet.
-Type checking relies on content mappers from TypeScript 7.1, which is still a release candidate.
+The compiler, the TypeScript integration, the Vite plugin, the `effect-lang` command and the editor extensions work.
+The packages are on npm under `@effect-lang`; the editor extensions are not published yet. Type checking relies on
+content mappers from TypeScript 7.1, which is still a release candidate.
 
-- [Language reference](docs/language.md): the syntax, with examples and the TypeScript each construct compiles to.
+- [Language reference](docs/language.md): the syntax, with examples.
+- [Specification](docs/spec.md): what each construct compiles to, which errors it gives, and the tests that pin it.
 - [Architecture](docs/architecture.md): how the compiler and its tools fit together, and what is not done.
 
 ## Build
@@ -50,8 +52,12 @@ just test
 
 ## Use in a project
 
-The packages are not published, so this works inside the repository's workspace, as in `tests/` and
-`examples/library/`.
+Install the packages and Effect; TypeScript 7.1 is `typescript@rc` until it is released:
+
+```sh
+bun add effect
+bun add -d @effect-lang/content-mapper @effect-lang/vite-plugin @effect-lang/cli typescript@rc
+```
 
 1. Type-check with TypeScript 7.1: add the content mapper to `tsconfig.json` and run `tsc --runExternalCode`.
 

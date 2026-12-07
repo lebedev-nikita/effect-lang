@@ -21,3 +21,6 @@ editors/vscode/dist
 editors/zed/target
 editors/zed/extension.wasm
 editors/zed/grammars
+
+# Copied from the root by `just pack-test` and `just publish`
+packages/*/LICENSE

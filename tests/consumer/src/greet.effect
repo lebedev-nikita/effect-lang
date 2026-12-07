@@ -1,0 +1,21 @@
+// The library side of the consumer project: an error, a service, a layer and an fn.
+export error Unknown {
+  who: string
+}
+
+export service Names {
+  fn known(who: string): boolean
+}
+
+export layer NamesOf(list: string[]): Names {
+  fn known(who) {
+    return list.includes(who)
+  }
+}
+
+export fn greet(who: string) {
+  if (!Names.known(who)!) {
+    throw new Unknown({ who })
+  }
+  return `hello, ${who}`
+}

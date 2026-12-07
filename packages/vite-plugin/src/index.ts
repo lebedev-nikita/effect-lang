@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
-import { transformWithOxc, type Plugin } from "vite-plus";
+import { transformWithOxc, type Plugin } from "vite";
 
 const require = createRequire(import.meta.url);
 const core = require("@effect-lang/core") as typeof import("@effect-lang/core");
@@ -17,7 +17,15 @@ const compilerHash = createHash("sha256")
   .digest("hex")
   .slice(0, 16);
 
-export default function effectLang(): Plugin {
+/** The part of the context of Vitest's `configureVitest` hook that the plugin uses. */
+interface VitestContext {
+  defineCacheKeyGenerator(key: (spec: { id: string }) => string | undefined): void;
+}
+
+/** A Vite plugin that also tells Vitest when its compiled modules are stale. */
+export type EffectLangPlugin = Plugin & { configureVitest(context: VitestContext): void };
+
+export default function effectLang(): EffectLangPlugin {
   return {
     name: "effect-lang",
     enforce: "pre",

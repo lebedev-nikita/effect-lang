@@ -1,14 +1,51 @@
 {
   "name": "@effect-lang/vite-plugin",
   "version": "0.1.0",
-  "private": true,
-  "description": "Vite plugin that compiles .effect files",
+  "description": "Compiles .effect modules in Vite, Vite+, Vitest and vp pack",
+  "keywords": [
+    "compiler",
+    "effect",
+    "effect-lang",
+    "typescript",
+    "vite",
+    "vite-plugin",
+    "vitest"
+  ],
+  "homepage": "https://github.com/lebedev-nikita/effect-lang/tree/main/packages/vite-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/lebedev-nikita/effect-lang/issues"
+  },
+  "license": "MIT",
+  "author": {
+    "name": "Nikita Lebedev",
+    "email": "y87cgp@gmail.com",
+    "url": "https://github.com/lebedev-nikita"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lebedev-nikita/effect-lang.git",
+    "directory": "packages/vite-plugin"
+  },
   "files": [
-    "src"
+    "dist"
   ],
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@effect-lang/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "vite": ">=8.0.0"
+  },
+  "engines": {
+    "node": ">=20.19"
   }
 }
