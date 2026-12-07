@@ -124,10 +124,11 @@ static bool scan_automatic_semicolon(TSLexer *lexer, const bool *valid_symbols, 
             skip(lexer);
             return iswupper(lexer->lookahead);
 
-        // Effect Lang: `catch` and `else` on a new line continue the statement before them.
+        // Effect Lang: `catch`, `else` and `release` on a new line continue the statement before them.
         case 'c':
-        case 'e': {
-            const char *word = lexer->lookahead == 'c' ? "catch" : "else";
+        case 'e':
+        case 'r': {
+            const char *word = lexer->lookahead == 'c' ? "catch" : lexer->lookahead == 'e' ? "else" : "release";
             for (unsigned i = 0; word[i] != 0; i++) {
                 if (lexer->lookahead != word[i]) {
                     return true;

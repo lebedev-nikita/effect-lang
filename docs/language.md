@@ -67,7 +67,8 @@ TypeScript. `export` works on every Effect Lang declaration. The differences:
 | `x!` (non-null assertion) | Removed. `!` runs an effect. Use `??` or `?.`. |
 | `x as T`, `<T>x` (type assertions) | Removed. Annotate a declaration (`const x: T = …`), check with `satisfies`, or decode the value with a schema. `as const` is kept. |
 | `async` functions, generators | Removed. `await` exists only in [effectful code](#effects). |
-| `class`, TS `enum`, `namespace`, decorators | Removed. Use `struct`, `enum`, `error`, `service`. |
+| `class`, TS `enum`, `namespace`, `declare`, decorators | Removed. Use `struct`, `enum`, `error`, `service`. A class with methods, getters or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
+| Labelled statements (`outer: for …`) | Removed. |
 | Braceless `if` and loop bodies | Braces are required. |
 | A statement that has no effect, such as `x * 2` | A compile error, usually a missing `return`. |
 
@@ -78,7 +79,7 @@ Semicolons are optional. A newline ends a statement, except:
 - directly inside `(…)`, `[…]` or an object literal;
 - after a line that ends with a binary operator, `=`, `=>`, `,`, `.`, `?` or `:`;
 - before a line that starts with a binary or assignment operator, `?`, `:`, `?.`, `in`, `instanceof`, `catch`, `else`,
-  or a `.` that is not followed by an uppercase letter;
+  `release`, or a `.` that is not followed by an uppercase letter;
 - inside a type, before a line that starts with `|`, `&`, `?` or `:`;
 - between the `}` of a `do` block and its `while`.
 
@@ -92,7 +93,8 @@ const label = user.active
 
 A line that starts with `(`, `[`, `!`, `++`, `--` or `.` followed by an uppercase letter starts a new statement. Unlike
 TypeScript, such a line never continues the previous one, so it needs no leading `;`. A `.` followed by an uppercase
-letter is an [enum variant](#variants), so variant names must start with an uppercase letter.
+letter is an [enum variant](#variants), so variant names must start with an uppercase letter. Names of members of the
+schema behind an `enum`, such as `Type`, `Encoded`, `Iso`, `Rebuild` and `DecodingServices`, cannot name a variant.
 
 Postfix `!` must be on the same line as its operand. `!=` is always the inequality operator, so comparing the result of
 a run needs a space: `load()! == x`. A variant after `?` needs a space too: `paid ? .Card(card) : .Cash()`, because
@@ -230,8 +232,9 @@ const items = each (const id of ids) par 8 { Stock.check(id)! }
 ### `match`
 
 Arms are separated by commas. An arm body is an expression or a block; a block follows the rules of
-[blocks used as values](#blocks-used-as-values) when the value of the `match` is used. Patterns are literals,
-short-form [variants](#variants) and `_`.
+[blocks used as values](#blocks-used-as-values) when the value of the `match` is used. `throw` and `return` are
+statements, so an arm that throws is a block: `.None => { throw new Missing() }`. Patterns are literals, short-form
+[variants](#variants) and `_`; a pattern that an earlier arm already matches is a compile error.
 
 ```ts
 const text = match (status) {
@@ -280,6 +283,8 @@ fn loadProfile(id: string) {
 }
 
 const double = fn (x: number) { return x * 2 }     // anonymous form
+fn first<A>(xs: readonly A[]) { return xs[0] }      // type parameters follow the name
+const pair = fn <A, B>(a: A, b: B) { return [a, b] as const }
 ```
 
 Without `!`, a call to an `fn` is a value that can be passed around and run later. The position of `!` shows what runs:
@@ -287,6 +292,9 @@ Without `!`, a call to an `fn` is a value that can be passed around and run late
 ```ts
 const user = Users.find(id).pipe(Effect.retry({ times: 3 }), Effect.timeout("5 seconds"))!
 ```
+
+In effectful code, a call used as a statement that returns an effect is a `tsc` error: the effect would never run.
+`!` on a value that is not an effect is a `tsc` error at the `!`.
 
 ### Signatures
 
@@ -301,7 +309,16 @@ fn notify(to: string): void { … }
 ```
 
 `throws` lists the typed errors. `uses` lists the services the function needs; they are satisfied by providing a
-[layer](#services-and-layers). Both take a union.
+[layer](#services-and-layers). Both take a union; `throws never` and `uses never` declare none.
+
+A recursive `fn`, and each cycle of `fn`s that call each other, needs a full signature with all three parts. Without
+one, TypeScript cannot infer the type and reports `TS7022` at the name.
+
+```ts
+fn depth(t: Tree): number throws never uses never {
+  return t is .Leaf ? 0 : 1 + Math.max(depth(t.left)!, depth(t.right)!)
+}
+```
 
 ### `throw` and `panic`
 
@@ -331,7 +348,9 @@ const user = try { Users.find(id)! }
 ```
 
 - A tagged `catch` removes that error from the function's type. Unhandled errors stay in it.
-- Several tags can share an arm, as in `match`: `catch .NotFound | .Timeout { … }`.
+- A tag must be one that the `try` block can fail with; `tsc` reports a misspelled or impossible tag at the tag.
+- Several tags can share an arm, as in `match`: `catch .NotFound | .Timeout { … }`. Such an arm cannot bind the
+  error.
 - `catch e` must come last and must name its binding. It also catches exceptions thrown by code written inside the
   `try` block. They arrive as `UnknownError`, with the original exception in `e.cause`. Tagged arms never catch
   exceptions.
@@ -387,7 +406,7 @@ fn build(dir: string) {
 ```
 
 `release` declares a resource that outlives the function: it is released when the caller's scope closes. The clause
-follows a `const` declaration on the same line and takes a statement or a block.
+follows a `const` declaration, on the same line or at the start of the next one, and takes a statement or a block.
 
 ```ts
 fn openFile(path: string) {
@@ -448,7 +467,8 @@ fn loadName(id: string) {
 
 All three are backed by an Effect schema, so they nest in each other and convert to and from JSON.
 Declarations can appear in any order, and can refer to themselves or to each other. Such a cycle must stay inside one
-file; a cycle that spans files is rejected by `tsc`.
+file, because `tsc` rejects a cycle that spans files, and it must go through a `struct`, `enum` or `error`: a `type`
+alias cannot be part of it.
 
 ```ts
 enum Payment {
@@ -479,7 +499,8 @@ schema-backed `type`. Functions and other library classes are not allowed as fie
 
 A `struct` or `error` value is created with `new`. Every `struct`, `enum`, `error` and schema-backed `type` has
 `decode(json)` and `encode(value)`, effects that fail with `SchemaError`. They convert between the value and its JSON
-form, in which `Date` is an ISO string and `bigint` and `URL` are strings.
+form, in which `Date` is an ISO string, `bigint` and `URL` are strings, and an optional field that holds `undefined` is
+`null`; `decode` accepts a missing key or `null` for it.
 
 ```ts
 const decoded = Order.decode(json)!
@@ -491,7 +512,8 @@ throw new Declined({ order, reason: "limit", cause: undefined })
 ### Constraints
 
 `where` after a field type adds checks from Effect's `Schema` module, separated by commas. A value that fails a check is
-rejected by `decode` and by `new`.
+rejected by `decode` and by `new`. The checks apply to the whole field type: `tags: string[] where
+Schema.isMinLength(1)` requires a non-empty array.
 
 ```ts
 import { Schema } from "effect"
@@ -512,7 +534,11 @@ can be used as a field type. Any other `type` is a plain TypeScript type.
 
 A name on the right side counts as schema-backed if the file declares it as a `struct`, `enum`, `error` or
 schema-backed `type`, or imports it without `type`. Pure types from other modules must therefore be imported with
-`import type`.
+`import type`. A union of errors for a `throws` clause that includes a library error, such as `Cause.TimeoutError`, is
+written in the signature itself, or its library type is imported with `import type`.
+
+A schema-backed `type`, like a `struct`, `enum` or `error`, is also a value, so a name such as `SyntaxError` or `Map`
+hides the JavaScript global in that file.
 
 ```ts
 type Reason = "limit" | "fraud"
@@ -541,8 +567,9 @@ Patterns use the short form without an empty call, so the parentheses show which
 `.Cash` tests for one. A pattern can test the tag alone (`.Card`), bind the whole value (`.Card(c)`) or destructure its
 fields (`.Card({ last4 })`). Patterns appear after `is`, in `match` arms and in `catch`.
 
-`is` and `is not` test the variant, and `tsc` narrows the type afterwards. They work on any tagged value, including
-errors.
+`is` and `is not` test one variant, and `tsc` narrows the type afterwards. They work on any tagged value, including
+errors. After optional chaining, `order?.payment is .Cash` is `false` when `order` or `payment` is missing. To test
+several variants, write `p is .Card || p is .Transfer`, or use `match`.
 
 ```ts
 if (p is .Cash) { return "cash" }
@@ -582,10 +609,12 @@ fn rename(id: string, name: string) {
 ```
 
 - **Service methods** have no body, so nothing is inferred: an omitted result type means `void`, an omitted `throws`
-  means the method cannot fail, and an omitted `uses` means it needs nothing beyond the layer's own dependencies.
+  means the method cannot fail, and an omitted `uses` means the method needs no service when it runs. A method reaches
+  another service through a value that the layer body gets once, `const log = Log!`, and calls `log.info(…)!`; that
+  service becomes a dependency of the layer.
 - **A layer body** runs once, when the layer is built. It cannot `return`.
 - **Every named `fn`** declared directly in a layer body is a method of the service. Write a helper as
-  `const helper = fn (…) { … }`.
+  `const helper = fn (…) { … }`. A method cannot have the name of a parameter of the layer or a variable of its body.
 - **Method names** that collide with a static member of the generated service class, such as `use`, `of`, `make` and
   `name`, are rejected by the compiler.
 

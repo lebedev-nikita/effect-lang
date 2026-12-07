@@ -127,7 +127,10 @@ fn loadName(id: string) {
   which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`.
 - **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
   and inferred when omitted; each part written is checked against the body. A declared result type is checked at
-  every `return`.
+  every `return`. `throws never` and `uses never` declare none.
+- **A recursive `fn`**, and every cycle of `fn`s that call each other, needs all three parts of the signature:
+  `fn depth(t: Tree): number throws never uses never { … }`. Otherwise `tsc` reports `TS7022` at the name.
+- **Type parameters** follow the name: `fn first<A>(xs: readonly A[]) { … }`, `fn <A>(x: A) { … }`.
 - **`.pipe(…)` after a function body** applies combinators to the whole function, with the parameters in scope.
 - **A program runs at its edge**: `main().pipe(Effect.provide(AppLive), Effect.runPromise)`. From TypeScript, an
   exported `fn` is an ordinary function that returns an `Effect`; `Effect.runPromise` rejects with the typed error
@@ -145,7 +148,8 @@ works on every declaration: `export fn`, `export struct`, `export layer` and so 
 | `x!` (non-null) | `!` runs an effect. Use `??` or `?.`. |
 | `x as T`, `<T>x` | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. |
 | `async`, generators | `fn` with `!` and `await`. |
-| `class`, TS `enum`, `namespace`, decorators | `struct`, `enum`, `error`, `service`, `layer`. |
+| `class`, TS `enum`, `namespace`, `declare`, decorators | `struct`, `enum`, `error`, `service`, `layer`. `struct` has fields only: a class with methods, getters or private fields, and an `async` function, go in a `.ts` module that the `.effect` file imports (`from "./ledger.ts"`). |
+| Labels: `outer: for …` | Removed. |
 | `switch` | `match` |
 | `var`, `for (k in o)` | `let`/`const`, `for (const k of Object.keys(o))` |
 | `if (x) y()` | Braces are required on every `if` and loop body. |
@@ -161,7 +165,7 @@ starting with `$`. They work as property names (`text.match(re)`); rename a libr
 
 A newline ends a statement, except inside `(…)`, `[…]` or an object literal; after a line that ends with an operator,
 `=`, `=>`, `,`, `.`, `?` or `:`; and before a line that starts with an operator, `?`, `:`, `?.`, `in`, `instanceof`,
-`catch`, `else`, or a `.` before a lowercase letter.
+`catch`, `else`, `release`, or a `.` before a lowercase letter.
 
 - **A line that starts with `(`, `[`, `!`, `++`, `--`, or `.` before an uppercase letter starts a new statement.** It
   never continues the line above, so it needs no leading `;`.
@@ -217,8 +221,11 @@ fn lookup(id: string) {
 ```
 
 - A tagged `catch .Name` handles the typed error with that tag and removes it from the function's type. It works for
-  any tagged error, including a library's, such as `catch .SchemaError(e)` after `decode`. Several tags share an arm:
-  `catch .NotFound | .Timeout { … }`.
+  any tagged error, including a library's: `.SchemaError` from `decode`, `.TimeoutError` from `Effect.timeout`,
+  `.NoSuchElementError` from `Effect.fromOption`. The tag must be one the `try` block can fail with; `tsc` reports a
+  misspelled or impossible tag at the tag.
+- Several tags share an arm: `catch .NotFound | .Timeout { … }`. Such an arm cannot bind the error; write one arm per
+  tag to use it.
 - `catch e` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
   `Cause.UnknownError` with the exception in `e.cause`.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
@@ -255,8 +262,11 @@ const b = Payment.Cash()
   parameter or result. Where no type is expected, a misspelled tag shows up only later, so write `Payment.Card(…)`.
 - `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm. Without `_`,
   a missing case is a `tsc` error at `match`.
-- `x is .Name` and `x is not .Name` test a tag and narrow the type, for enums and errors alike. Compare variants with
-  `is`, never `==`.
+- An arm body is an expression or a block. `throw` and `return` are statements, so they need a block:
+  `.None => { throw new Missing() }`; `panic(…)` is an expression.
+- `x is .Name` and `x is not .Name` test one tag and narrow the type, for enums and errors alike; for several, write
+  `x is .A || x is .B`. After `?.`, `o?.payment is .Cash` is `false` when a link is missing. Compare variants with `is`,
+  never `==`.
 - Patterns and `is` work on any value with a `_tag`, including Effect's `Option` (`.Some({ value })`, `.None`) and
   `Result` (`.Success({ success })`, `.Failure({ failure })`). Create those with `Option.some(x)`, `Option.none()`,
   `Result.succeed(x)` and `Result.fail(e)`, not with `.Some(…)`: the short form builds a plain object. In effectful code,
@@ -311,8 +321,9 @@ fn firstLine(path: string) {
 
 - `defer s` runs the statement or block `s`, with or without effects, when the enclosing block exits, however it
   exits; in a loop body, on every iteration; in a `layer` body, when the layer shuts down.
-- `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes. The clause
-  follows a single `const` on the same line and takes a statement or a block.
+- `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes, after the
+  function's own `defer`s. The clause follows a single `const`, on the same line or at the start of the next, and
+  takes a statement or a block.
 - `scope { … }` closes everything acquired inside it when the block exits.
 - A failure in `defer` or `release` is a defect, and they cannot `return`.
 
@@ -329,8 +340,9 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
 
 ## Common mistakes
 
-- **An effect without `!` does not run.** `Log.info("x")` as a statement builds an effect and drops it; write
-  `Log.info("x")!`.
+- **An effect without `!` does not run.** `Log.info("x")` as a statement in effectful code is a `tsc` error
+  (`'!' is missing, so this effect never runs`); write `Log.info("x")!`. An effect stored or passed without `!` is not
+  detected.
 - **`!` on a promise, or `await` on an effect**, is a `tsc` error. Match the call to the table in
   [effectful code](#effectful-code).
 - **`!` on an `Option` or a `Result`** is a `tsc` error too: they are values, not effects. Write
@@ -348,6 +360,10 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   [differences from TypeScript](#differences-from-typescript).
 - **A helper in a layer body declared as `fn helper()`** becomes a service method. Write
   `const helper = fn (…) { … }`.
+- **A call that always fails, used as a statement**, does not narrow types after it: write `return fail(…)!` or
+  `throw`.
+- **A `struct`, `enum`, `error` or schema-backed `type` named like a JavaScript global** (`SyntaxError`, `Map`) hides
+  the global in that file.
 
 ## Check the work
 
@@ -363,9 +379,13 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
    `1003` a reserved name, `1004` TypeScript syntax that the language removed, `1005` a field type without a schema,
    `1006` a value that is computed and thrown away.
 2. Type-check with the project's TypeScript 7.1: `tsc --noEmit --runExternalCode` (or the project's script). Errors
-   point at lines of `.effect` files. When a message mentions generated code, such as `Effect<…>`, a generator or
-   `never`, read [reading tsc errors](references/errors.md).
-3. Run the project's tests; Vitest and Vite compile `.effect` imports through `@effect-lang/vite-plugin`.
+   point at lines of `.effect` files. While any file has a compiler diagnostic (`effect1001` to `effect1006`), `tsc`
+   prints only those and no type errors at all, so fix them first. When a message mentions generated code, such as
+   `Effect<…>`, a generator or `never`, read [reading tsc errors](references/errors.md).
+3. Run the project's tests; Vitest and Vite compile `.effect` imports through `@effect-lang/vite-plugin`. A test in
+   TypeScript imports the module (`import { greeting } from "./greet.effect"`) and runs an effect with
+   `Effect.runPromise(greeting("1").pipe(Effect.provide(UsersMemory)))`. For code that waits, use `TestClock` from
+   `effect/testing` and advance it.
 
 The work is done when the compiler reports no diagnostics, `tsc` reports no errors in `.effect` files, and the tests
 pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, read

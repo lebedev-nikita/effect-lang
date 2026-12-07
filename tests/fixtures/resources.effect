@@ -11,9 +11,10 @@ const openRaw = (path: string, log: string[]): Promise<Handle> => {
 }
 
 export fn open(path: string, log: string[]) {
-  const handle = await openRaw(path, log) release {
-    handle.log.push(`close ${handle.path}`)
-  }
+  const handle = await openRaw(path, log)
+    release {
+      handle.log.push(`close ${handle.path}`)
+    }
   return handle
 }
 
@@ -99,4 +100,32 @@ export fn reserveAll(ids: string[], log: string[]) {
 export fn both() {
   const [a, b] = par(delay(5, "a"), delay(1, "b"))!
   return `${a}${b}`
+}
+
+export service Journal {
+  fn note(text: string)
+}
+
+export const JournalInto = (log: string[]) =>
+  Journal.of({
+    note: (text) =>
+      Effect.sync(() => {
+        log.push(text)
+      }),
+  })
+
+export fn deferUsesAService(items: string[]) {
+  defer Journal.note("outer done")!
+  for (const item of items) {
+    defer Journal.note(`done ${item}`)!
+  }
+  scope {
+    defer Journal.note("scope done")!
+  }
+  return items.length
+}
+
+export fn releaseOnTheNextLine(log: string[]) {
+  const handle = await openRaw("long-name.txt", log) release handle.log.push(`close ${handle.path}`)
+  return handle.path
 }

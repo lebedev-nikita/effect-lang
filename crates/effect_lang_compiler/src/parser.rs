@@ -59,7 +59,16 @@ fn syntax(message: impl Into<String>, span: Span) -> Diagnostic {
 pub fn parse_module(src: &str) -> (Module, Vec<Diagnostic>) {
     let toks = match tokenize(src, 0, src.len()) {
         Ok(t) => t,
-        Err(d) => return (Module { stmts: vec![] }, vec![d]),
+        Err(d) => {
+            let skipped = vec![Span::new(0, src.len() as u32)];
+            return (
+                Module {
+                    stmts: vec![],
+                    skipped,
+                },
+                vec![d],
+            );
+        }
     };
     let mut p = Parser {
         src,
@@ -69,6 +78,7 @@ pub fn parse_module(src: &str) -> (Module, Vec<Diagnostic>) {
         diags: vec![],
     };
     let mut stmts = Vec::new();
+    let mut skipped = Vec::new();
     loop {
         while p.is(";") {
             p.bump();
@@ -82,11 +92,18 @@ pub fn parse_module(src: &str) -> (Module, Vec<Diagnostic>) {
             Err(d) => {
                 p.diags.push(d);
                 p.recover(start);
+                let from = p.toks[start].start;
+                let to = if p.at_eof() {
+                    src.len() as u32
+                } else {
+                    p.tok().start
+                };
+                skipped.push(Span::new(from, to));
             }
         }
     }
     let diags = std::mem::take(&mut p.diags);
-    (Module { stmts }, diags)
+    (Module { stmts, skipped }, diags)
 }
 
 impl<'a> Parser<'a> {
@@ -566,10 +583,24 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Punct if text == "(" => {
                 let open = self.bump();
-                let inner = self.with_nl(false, |p| p.field_ty()).map_err(|_| {
-                    Diagnostic::new(SCHEMA, "Function types cannot be field types; describe such data with an interface", open.start, open.end)
-                })?;
-                self.expect(")")?;
+                let function = || {
+                    Diagnostic::new(
+                        SCHEMA,
+                        "Function types cannot be field types; describe such data with an interface",
+                        open.start,
+                        open.end,
+                    )
+                };
+                let inner = self
+                    .with_nl(false, |p| p.field_ty())
+                    .map_err(|_| function())?;
+                if !self.is(")") {
+                    return Err(function());
+                }
+                self.bump();
+                if self.is("=>") {
+                    return Err(function());
+                }
                 Ok(inner)
             }
             _ => Err(Diagnostic::new(
@@ -608,10 +639,47 @@ impl<'a> Parser<'a> {
         self.with_nl(true, |p| {
             while !p.is("}") {
                 let name = p.ident()?;
+                if p.is("(")
+                    || (matches!(p.text_of(p.tok()), "get" | "set") && p.peek_is(1, "("))
+                    || (matches!(name.text(p.src), "get" | "set")
+                        && p.tok().kind == TokenKind::Ident)
+                {
+                    return Err(Diagnostic::new(
+                        SYNTAX,
+                        "A struct or error has only fields; write a function that takes the value, \
+                         or put a class in a .ts module",
+                        name.start,
+                        p.tok().end,
+                    ));
+                }
                 let optional = p.eat("?").is_some();
                 p.expect(":")?;
                 let ty_start = p.tok().start;
-                let ty = p.field_ty()?;
+                // A field type without a schema is reported, and the next fields are still read.
+                let ty = match p.field_ty() {
+                    Ok(t) => t,
+                    Err(d) if d.code == SCHEMA => {
+                        p.diags.push(d);
+                        let mut depth = 0i32;
+                        while !p.at_eof() {
+                            let t = p.tok();
+                            let text = p.text_of(t);
+                            if depth == 0
+                                && (text == "," || text == "}" || (t.nl && t.start > ty_start))
+                            {
+                                break;
+                            }
+                            match text {
+                                "(" | "[" | "{" | "<" => depth += 1,
+                                ")" | "]" | "}" | ">" => depth = (depth - 1).max(0),
+                                _ => {}
+                            }
+                            p.bump();
+                        }
+                        FieldTy::Invalid(Span::new(ty_start, p.prev_end()))
+                    }
+                    Err(d) => return Err(d),
+                };
                 let ty_span = Span::new(ty_start, p.prev_end());
                 let checks = p.where_checks()?;
                 fields.push(Field {
@@ -928,6 +996,15 @@ impl<'a> Parser<'a> {
                     let not = self.eat("not");
                     let dot = self.expect(".")?;
                     let name = self.ident()?;
+                    if self.is("|") && self.peek_is(1, ".") && !self.tok().nl {
+                        let bar = self.tok();
+                        return Err(Diagnostic::new(
+                            SYNTAX,
+                            "'is' tests one variant; write 'x is .A || x is .B', or use match",
+                            bar.start,
+                            bar.end,
+                        ));
+                    }
                     let span = left.span.to(name);
                     Expr {
                         kind: ExprKind::Is {
@@ -1376,6 +1453,16 @@ impl<'a> Parser<'a> {
                 removed("Async functions are not part of the language; use fn and await")
             }
             "var" => removed("'var' is not part of the language; use const or let"),
+            "throw" | "return" | "break" | "continue" | "const" | "let" | "while" | "do"
+            | "else" | "catch" | "finally" | "defer" => Err(Diagnostic::new(
+                SYNTAX,
+                format!(
+                    "'{text}' starts a statement and cannot stand where a value is expected; \
+                     in a match arm, put it in a block: => {{ {text} … }}"
+                ),
+                span.start,
+                span.end,
+            )),
             _ => {
                 self.bump();
                 if self.is("=>") && !self.tok().nl {
@@ -1677,6 +1764,11 @@ impl<'a> Parser<'a> {
         if named && name.is_none() {
             return Err(self.unexpected("a function name"));
         }
+        let type_params = if self.is("<") {
+            Some(self.skip_group("<", ">")?)
+        } else {
+            None
+        };
         let params = self.params()?;
         let sig = self.signature()?;
         let body = self.block()?;
@@ -1695,6 +1787,7 @@ impl<'a> Parser<'a> {
             span: Span::new(kw.start, end),
             kw,
             name,
+            type_params,
             params,
             sig,
             body,
@@ -2022,7 +2115,18 @@ impl<'a> Parser<'a> {
                     pkw.end,
                 ));
             }
-            Some((pkw, self.postfix()?))
+            let limit = self.postfix()?;
+            if !self.is("{") {
+                let t = self.tok();
+                return Err(Diagnostic::new(
+                    SYNTAX,
+                    "The limit after 'par' is a name, a call or a number; put an expression in \
+                     parentheses: par (n + 1)",
+                    t.start,
+                    t.end,
+                ));
+            }
+            Some((pkw, limit))
         } else {
             None
         };
@@ -2048,7 +2152,22 @@ impl<'a> Parser<'a> {
         let text = self.text_of(t);
         let removed = |msg: &str| Err(Diagnostic::new(REMOVED, msg, t.start, t.end));
         let kind = match (t.kind, text) {
+            (TokenKind::Punct, "{")
+                if (matches!(self.peek(1).kind, TokenKind::Ident | TokenKind::String)
+                    && self.peek_is(2, ":"))
+                    || self.peek_is(1, "...") =>
+            {
+                return Err(Diagnostic::new(
+                    SYNTAX,
+                    "A '{' that starts a statement opens a block; wrap an object in parentheses: ({ … })",
+                    t.start,
+                    t.end,
+                ));
+            }
             (TokenKind::Punct, "{") => StmtKind::Block(self.block()?),
+            (TokenKind::Ident, _) if self.peek_is(1, ":") => {
+                return removed("Labels are not part of the language");
+            }
             (TokenKind::Ident, "const" | "let") => self.var_stmt()?,
             (TokenKind::Ident, "var") => {
                 return removed("'var' is not part of the language; use const or let");
@@ -2230,7 +2349,9 @@ impl<'a> Parser<'a> {
             }
         }
         let mut release = None;
-        if self.is("release") && !self.tok().nl {
+        // `release` cannot start a statement, so on the next line it still belongs to the
+        // declaration.
+        if self.is("release") {
             let rkw = self.bump();
             if decls.len() != 1 || decls[0].init.is_none() || kind != VarKind::Const {
                 return Err(syntax(

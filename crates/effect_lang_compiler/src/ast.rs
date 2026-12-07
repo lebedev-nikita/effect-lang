@@ -317,6 +317,7 @@ pub struct FnDef {
     pub span: Span,
     pub kw: Span,
     pub name: Option<Span>,
+    pub type_params: Option<Span>,
     pub params: Params,
     pub sig: Signature,
     pub body: Block,
@@ -466,6 +467,8 @@ pub enum FieldTy {
     Name(Span),
     Array(Box<FieldTy>, Span),
     Union(Vec<FieldTy>, Span),
+    /// A type the compiler rejected; it stands for `unknown`.
+    Invalid(Span),
 }
 
 impl FieldTy {
@@ -475,7 +478,8 @@ impl FieldTy {
             | FieldTy::Lit(s)
             | FieldTy::Name(s)
             | FieldTy::Array(_, s)
-            | FieldTy::Union(_, s) => *s,
+            | FieldTy::Union(_, s)
+            | FieldTy::Invalid(s) => *s,
         }
     }
 
@@ -651,4 +655,6 @@ pub enum StmtKind {
 #[derive(Debug, Clone)]
 pub struct Module {
     pub stmts: Vec<Stmt>,
+    /// Source that the parser skipped after a syntax error.
+    pub skipped: Vec<Span>,
 }

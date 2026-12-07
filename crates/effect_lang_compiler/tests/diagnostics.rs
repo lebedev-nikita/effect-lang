@@ -200,3 +200,93 @@ fn valid_code_has_no_diagnostics() {
         "fn f(path: string) {\n  return scope {\n    const file = open(path)!\n    each (const line of file.lines) { line.trim() }\n  }\n}\n",
     );
 }
+
+#[test]
+fn statements_where_values_go() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check("const y = throw", SYNTAX, "throw");
+    check(
+        "const f = (s: string) => match (s) {\n  \"a\" => return 0,\n  _ => 1,\n}",
+        SYNTAX,
+        "return",
+    );
+    check(
+        "const f = (xs: number[]) => each (const x of xs) {\n  { value: x }\n}",
+        SYNTAX,
+        "{ value",
+    );
+    check("outer: for (const x of xs) { break }", REMOVED, "outer");
+    valid("const o = { return: 1, default: 2, throw: 3 }\nconst p = o.return + o.throw");
+}
+
+#[test]
+fn messages_for_near_misses() {
+    use effect_lang_compiler::diagnostics::SYNTAX;
+    check(
+        "enum P { A, B }\nconst f = (p: P) => p is .A | .B",
+        SYNTAX,
+        "| .B",
+    );
+    check(
+        "fn f(xs: number[], n: number) {\n  for (const x of xs) par n + 1 { g(x)! }\n}",
+        SYNTAX,
+        "+ 1",
+    );
+    check(
+        "fn f(xs: number[]) {\n  return each (const x of xs) par 2 { return x }\n}",
+        MISPLACED,
+        "return x",
+    );
+    check(
+        "const f = (m: Map<string, number>) => m.get(\"a\")!",
+        MISPLACED,
+        "!",
+    );
+}
+
+#[test]
+fn layers_and_enums() {
+    check(
+        "service G {\n  fn prefix(): string\n}\nlayer L(prefix: string): G {\n  fn prefix() { return prefix }\n}",
+        MISPLACED,
+        "prefix() {",
+    );
+    check(
+        "service G {\n  fn n(): number\n}\nlayer L: G {\n  const n = 1\n  fn n() { return n }\n}",
+        MISPLACED,
+        "n() {",
+    );
+    check(
+        "enum Token { Type { name: string }, Value }",
+        RESERVED,
+        "Type",
+    );
+    check(
+        "enum C { Red, Green }\nconst f = (c: C) => match (c) {\n  .Red => 1,\n  .Green | .Red => 2,\n}",
+        MISPLACED,
+        ".Red => 2",
+    );
+}
+
+#[test]
+fn fields() {
+    let src = "struct A {\n  x: [string, number]\n  y: Record<string, number>\n  f: (a: number) => string\n  z: string\n}";
+    check(src, SCHEMA, "[string");
+    check(src, SCHEMA, "Record");
+    check(src, SCHEMA, "(a: number)");
+    check(
+        "struct B {\n  name: string\n  get label() { return this.name }\n}",
+        effect_lang_compiler::diagnostics::SYNTAX,
+        "get label",
+    );
+}
+
+#[test]
+fn newer_valid_forms() {
+    valid("fn first<A>(xs: readonly A[]) {\n  return xs[0]\n}");
+    valid("const twice = fn <T extends string>(x: T) {\n  return `${x}${x}`\n}");
+    valid(
+        "fn f(a: Ref.Ref<number>) {\n  const n = Ref.get(a)!\n    release Ref.update(a, (x) => x - 1)!\n  return n\n}",
+    );
+    valid("enum P { A, B }\ninterface O { p?: P }\nconst f = (o?: O) => o?.p is .A");
+}

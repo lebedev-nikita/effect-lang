@@ -60,3 +60,9 @@ test("recursive declarations", async () => {
   const tree = await run(D.decodeTree({ _tag: "Branch", left: { _tag: "Leaf", value: 1 }, right: { _tag: "Leaf", value: 2 } }));
   expect(D.sum(tree)).toBe(3);
 });
+
+test("is after optional chaining", () => {
+  expect(D.paysCash(undefined)).toBe(false);
+  expect(D.paysCash({})).toBe(false);
+  expect(D.paysCash({ payment: D.Payment.Cash() })).toBe(true);
+});

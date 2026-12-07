@@ -28,6 +28,8 @@ struct Used {
     read: bool,
     none: bool,
     run: bool,
+    tag: bool,
+    drop: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +154,33 @@ const SERVICE_MEMBERS: &[&str] = &[
     "Identifier",
 ];
 
+/// Members of the schema that an `enum` becomes; a variant constructor would replace them.
+const ENUM_MEMBERS: &[&str] = &[
+    "Type",
+    "Encoded",
+    "DecodingServices",
+    "EncodingServices",
+    "Iso",
+    "Rebuild",
+    "ast",
+    "annotate",
+    "annotateKey",
+    "check",
+    "rebuild",
+    "make",
+    "makeEffect",
+    "makeOption",
+    "tag",
+    "cases",
+    "isAnyOf",
+    "guards",
+    "match",
+    "matchOrElse",
+    "pipe",
+    "decode",
+    "encode",
+];
+
 pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Diagnostic>) {
     let mut l = Lowerer {
         src,
@@ -170,7 +199,10 @@ pub fn lower_module(src: &str, module: &Module, opts: &Options) -> (Code, Vec<Di
         key_base: opts.key_base.clone(),
     };
     l.analyze(module);
-    let body = l.stmt_list(&module.stmts, 0, src.len() as u32, Target::Discard);
+    // Code the parser skipped would only add TypeScript's syntax errors to the compiler's own.
+    let body = l
+        .stmt_list(&module.stmts, 0, src.len() as u32, Target::Discard)
+        .without(&module.skipped);
     let mut out = l.prelude();
     if !out.is_empty() && !src.starts_with('\n') {
         out.push_text("\n");
@@ -244,9 +276,14 @@ impl<'a> Lowerer<'a> {
         if self.in_gen() {
             return true;
         }
+        let hint = if what == "'!'" {
+            "; it runs an effect, and TypeScript's non-null assertion is not part of the language"
+        } else {
+            ""
+        };
         self.err(
             MISPLACED,
-            format!("{what} is only allowed in fn and layer bodies"),
+            format!("{what} is only allowed in fn and layer bodies{hint}"),
             span,
         );
         false
@@ -473,7 +510,10 @@ impl<'a> Lowerer<'a> {
         let modules = [
             (self.used.context, "Context"),
             (self.used.cause, "Cause"),
-            (self.used.effect || self.used.ret || self.used.run, "Effect"),
+            (
+                self.used.effect || self.used.ret || self.used.run || self.used.drop,
+                "Effect",
+            ),
             (self.used.function, "Function"),
             (self.used.layer, "Layer"),
             (self.used.predicate, "Predicate"),
@@ -494,13 +534,22 @@ impl<'a> Lowerer<'a> {
             // it is an effect and makes `yield*` fail at the `!` when it is not.
             c.push_text("const $run = <A,>(a: A): [A] extends [$Effect.Effect<any, any, any>] ? A : { \"'!' expects an effect, but got\": A } => a as never\n");
         }
+        if self.used.drop {
+            c.push_text("const $drop = <A,>(a: A): 0 extends 1 & A ? void : A extends $Effect.Effect<any, any, any> ? { \"'!' is missing, so this effect never runs\": A } : void => a as never\n");
+        }
+        if self.used.tag {
+            // The tags a `catch` can test: a misspelled or impossible tag fails its `satisfies` check.
+            c.push_text(
+                "type $Tag<E> = E extends { readonly _tag: infer K extends string } ? K : never\n",
+            );
+        }
         if self.used.read {
             // Assignments inside a nested generator are invisible to definite assignment and
             // narrowing; reading the variable through a closure tells TypeScript it may have changed.
             c.push_text("const $read = <A,>(f: () => A): A => f()\n");
         }
         if self.used.none {
-            c.push_text("const $none: unique symbol = Symbol()\nconst $some = <A,>(xs: ReadonlyArray<A | typeof $none>): Array<A> => xs.filter((x): x is A => x !== $none)\n");
+            c.push_text("const $none: unique symbol = Symbol()\nconst $some = <A,>(xs: readonly (A | typeof $none)[]): A[] => xs.filter((x): x is A => x !== $none)\n");
         }
         c
     }
@@ -574,6 +623,7 @@ impl<'a> Lowerer<'a> {
             return self.stmt(s);
         }
         match &s.kind {
+            StmtKind::Expr(e) if matches!(target, Target::Discard | Target::Tail) => self.stmt(s),
             StmtKind::Expr(e) => {
                 let c = self.top_expr(e);
                 self.apply_target(c, &target)
@@ -661,10 +711,15 @@ impl<'a> Lowerer<'a> {
                 }
                 None => Code::text("return"),
             },
-            FrameKind::ParBody { .. } => {
+            FrameKind::ParBody { collecting } => {
+                let what = if collecting {
+                    "each … par"
+                } else {
+                    "for … par"
+                };
                 self.err(
                     MISPLACED,
-                    "'return' is not allowed in the body of 'for … par'",
+                    format!("'return' is not allowed in the body of '{what}'"),
                     span,
                 );
                 Code::text("return")
@@ -749,6 +804,7 @@ impl<'a> Lowerer<'a> {
                     self.err(UNUSED, message, e.span);
                 }
                 let c = self.top_expr(e);
+                let c = self.check_dropped(e, c);
                 guard_start(c, self.src)
             }
             StmtKind::Var {
@@ -1195,10 +1251,29 @@ impl<'a> Lowerer<'a> {
             Code::text(t)
         };
         let subject_text = subject.render_text(self.src);
+        // The first test uses the subject as written, so that an error about the subject itself,
+        // such as testing an `unknown` value, lands on it.
+        let mut subject_code = Some(subject);
         let arm_target = target.clone();
         let mut c = Code::new();
         let mut has_wild = false;
+        let mut seen: Vec<String> = Vec::new();
         for (i, arm) in m.arms.iter().enumerate() {
+            for p in &arm.pats {
+                let key = match p {
+                    Pat::Lit(s) => self.t(*s).to_string(),
+                    Pat::Variant { var, .. } => format!(".{}", self.t(var.name)),
+                    Pat::Wild(_) => continue,
+                };
+                if seen.contains(&key) {
+                    self.err(
+                        MISPLACED,
+                        format!("'{key}' is already matched by an earlier arm"),
+                        p.span(),
+                    );
+                }
+                seen.push(key);
+            }
             if has_wild {
                 self.err(
                     MISPLACED,
@@ -1227,7 +1302,12 @@ impl<'a> Lowerer<'a> {
                 let tests: Vec<Code> = arm
                     .pats
                     .iter()
-                    .map(|p| self.pat_test(p, &subject_text))
+                    .map(|p| {
+                        let subject = subject_code
+                            .take()
+                            .unwrap_or_else(|| Code::text(subject_text.clone()));
+                        self.pat_test(p, subject)
+                    })
                     .collect();
                 c.push_text("if (");
                 for (j, t) in tests.into_iter().enumerate() {
@@ -1292,13 +1372,19 @@ impl<'a> Lowerer<'a> {
         c
     }
 
-    fn pat_test(&mut self, p: &Pat, subject: &str) -> Code {
+    /// The test of one pattern. The pattern comes first, so that a comparison that can never be
+    /// true, such as a misspelled tag, is reported at the pattern.
+    fn pat_test(&mut self, p: &Pat, subject: Code) -> Code {
         match p {
-            Pat::Lit(s) => Code::text(format!("{subject} === ")).with(Code::src(*s)),
+            Pat::Lit(s) => Code::src(*s).with_text(" === ").with(subject),
             Pat::Variant { var, .. } => {
-                let mut c = Code::text(format!("{subject}._tag === \""));
-                c.push_src(var.name);
-                c.push_text("\"");
+                let name = self.t(var.name).to_string();
+                let mut c = Code::new();
+                c.push_atom(format!("\"{name}\""), var.name);
+                c.push_text(" === ");
+                c.push(subject);
+                c.push_text(".");
+                c.push_atom("_tag", var.dot);
                 c
             }
             Pat::Wild(_) => Code::text("true"),
@@ -1592,14 +1678,19 @@ impl<'a> Lowerer<'a> {
             .rev()
             .find_map(|f| f.scope_var.clone())
             .unwrap_or_else(|| "$scope".to_string());
+        // `Effect.addFinalizer` keeps the services the finalizer needs; it finds the scope of the
+        // enclosing block as a service.
         self.used.scope = true;
+        let provide = self.effect("provideService");
+        let add = self.effect("addFinalizer");
+        let as_void = self.effect("asVoid");
         let mut c = Code::new();
         c.push_atom(
-            format!("yield* $Scope.addFinalizer({scope_var}, {or_die}("),
+            format!("yield* {provide}({add}(() => {as_void}({or_die}("),
             kw,
         );
         c.push(inner);
-        c.push_text("))");
+        c.push_text(format!("))), $Scope.Scope, {scope_var})"));
         c
     }
 
@@ -1779,9 +1870,12 @@ impl<'a> Lowerer<'a> {
                             if j > 0 {
                                 handler.push_text(" || ");
                             }
-                            handler.push_text("$Predicate.isTagged($e, \"");
-                            handler.push_src(var.name);
-                            handler.push_text("\")");
+                            self.used.tag = true;
+                            let name = self.t(var.name).to_string();
+                            handler.push_text("$Predicate.isTagged($e, ");
+                            handler.push_text(format!("\"{name}\" "));
+                            handler.push_atom("satisfies $Tag<typeof $e>", var.name);
+                            handler.push_text(")");
                         }
                     }
                     handler.push_text(") {");
@@ -1863,6 +1957,33 @@ impl<'a> Lowerer<'a> {
             }
             _ => self.expr(e),
         }
+    }
+
+    /// Whether `e` is a chain of member accesses, indexes and calls with a `?.` in it.
+    fn optional_chain(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Member { obj, dot, .. } => self.t(*dot) == "?." || self.optional_chain(obj),
+            ExprKind::Index { obj, open, .. } => {
+                self.t(*open).starts_with('?') || self.optional_chain(obj)
+            }
+            ExprKind::Call {
+                callee, optional, ..
+            } => optional.is_some() || self.optional_chain(callee),
+            _ => false,
+        }
+    }
+
+    /// A call used as a statement in effectful code is checked not to return an effect, which
+    /// would never run: the most common mistake is a forgotten `!`.
+    fn check_dropped(&mut self, e: &Expr, c: Code) -> Code {
+        if !self.in_gen() || !matches!(e.kind, ExprKind::Call { .. } | ExprKind::New { .. }) {
+            return c;
+        }
+        self.used.drop = true;
+        let mut out = Code::text("$drop(").with(c).with_text(")");
+        // An empty span at the start of the call is free in the span map.
+        out.push_atom(" satisfies void", Span::new(e.span.start, e.span.start));
+        out
     }
 
     /// `yield* $run(operand)` for `operand!`, mapped onto the `!`.
@@ -2122,11 +2243,14 @@ impl<'a> Lowerer<'a> {
                     Some(n) => kw.to(*n),
                     None => *kw,
                 };
+                // After `a?.b`, the tag is read with `?.` as well: `a?.b._tag` would fail when
+                // `a` is missing.
+                let dot = if self.optional_chain(expr) { "?." } else { "." };
                 c.push_atom(
                     if not.is_some() {
-                        "._tag !=="
+                        format!("{dot}_tag !==")
                     } else {
-                        "._tag ==="
+                        format!("{dot}_tag ===")
                     },
                     op_span,
                 );
@@ -2303,9 +2427,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn variant(&mut self, name: Span, arg: Option<&Expr>) -> Code {
-        let mut c = Code::text("({ _tag: \"");
-        c.push_src(name);
-        c.push_text("\" as const");
+        // A misspelled tag is reported at the property, which stands for the variant's name.
+        let mut c = Code::text("({ ");
+        c.push_atom("_tag", name);
+        c.push_text(format!(": \"{}\" as const", self.t(name)));
         match arg.map(|a| (&a.kind, a)) {
             Some((ExprKind::Object(props), a)) => {
                 if !props.is_empty() {
@@ -2390,8 +2515,18 @@ impl<'a> Lowerer<'a> {
                         c.push(p);
                         c.push_text("; ");
                     }
-                    c.push_text("return ");
-                    c.push(body);
+                    // Returning a temporary stands for the start of the body, so that a value
+                    // that does not match the result type is reported there.
+                    match body.synthetic_text() {
+                        Some(t) => c.push_atom(
+                            format!("return {t}"),
+                            Span::new(b.span.start, b.span.start),
+                        ),
+                        None => {
+                            c.push_text("return ");
+                            c.push(body);
+                        }
+                    }
                     c.push_text(" }");
                 }
             }
@@ -2418,9 +2553,9 @@ impl<'a> Lowerer<'a> {
     fn fn_decl(&mut self, f: &FnDef, _export: bool) -> Code {
         let name = f.name.expect("named fn");
         let value = self.fn_value(f, None);
-        let mut c = Code::new();
-        c.push_atom("const", f.kw);
-        c.push_text(" ");
+        // `fn` stands for the call of `Effect.fn`, so that an error about the whole function, such
+        // as a recursive one without a full signature, lands on it.
+        let mut c = Code::text("const ");
         c.push_src(name);
         c.push_text(" = ");
         c.push(value);
@@ -2468,6 +2603,9 @@ impl<'a> Lowerer<'a> {
             None => format!("{}(function*", self.effect("fnUntraced")),
         };
         c.push_atom(head, f.kw);
+        if let Some(tp) = f.type_params {
+            c.push_src(tp);
+        }
         c.push(params);
         if full {
             self.used.effect = true;
@@ -2655,6 +2793,7 @@ impl<'a> Lowerer<'a> {
                 c
             }
             FieldTy::Name(s) => self.schema_ref(*s),
+            FieldTy::Invalid(_) => Code::text(self.schema("Unknown")),
         }
     }
 
@@ -2741,7 +2880,8 @@ impl<'a> Lowerer<'a> {
     fn ts_type(&self, ft: &FieldTy, encoded: bool) -> String {
         match ft {
             FieldTy::Prim(s) | FieldTy::Lit(s) => self.t(*s).to_string(),
-            FieldTy::Array(inner, _) => format!("ReadonlyArray<{}>", self.ts_type(inner, encoded)),
+            FieldTy::Invalid(_) => "unknown".to_string(),
+            FieldTy::Array(inner, _) => format!("readonly ({})[]", self.ts_type(inner, encoded)),
             FieldTy::Union(ms, _) => ms
                 .iter()
                 .map(|m| self.ts_type(m, encoded))
@@ -2766,6 +2906,16 @@ impl<'a> Lowerer<'a> {
         self.current_data = self.data.get(&name).map(|x| x.index);
         let mut cases = Code::text("{");
         for (i, v) in d.variants.iter().enumerate() {
+            let vname = self.t(v.name);
+            if ENUM_MEMBERS.contains(&vname) {
+                self.err(
+                    RESERVED,
+                    format!(
+                        "'{vname}' is a built-in member of every enum; choose another variant name"
+                    ),
+                    v.name,
+                );
+            }
             cases.push_text(if i == 0 { " " } else { ", " });
             cases.push_src(v.name);
             cases.push_text(": ");
@@ -2799,7 +2949,9 @@ impl<'a> Lowerer<'a> {
             c.push_src(d.name);
             c.push_text(format!(" = typeof {raw}.Type"));
         }
-        c.push_text(format!("{nl}{ex}const {name} = Object.assign({raw}, {{"));
+        c.push_text(format!(
+            "{nl}{ex}const {name} = globalThis.Object.assign({raw}, {{"
+        ));
         for v in &d.variants {
             let vn = self.t(v.name);
             if v.fields.is_empty() {
@@ -2869,7 +3021,7 @@ impl<'a> Lowerer<'a> {
         c.push_src(a.name);
         c.push_text(format!(" = typeof {raw}.Type"));
         c.push_text(format!(
-            "{nl}{ex}const {name} = Object.assign({raw}, {{{nl}  decode: (input: unknown) => {decode}({json}({raw}))(input),{nl}  encode: (value: {name}) => {encode}({json}({raw}))(value),{nl}}})"
+            "{nl}{ex}const {name} = globalThis.Object.assign({raw}, {{{nl}  decode: (input: unknown) => {decode}({json}({raw}))(input),{nl}  encode: (value: {name}) => {encode}({json}({raw}))(value),{nl}}})"
         ));
         c
     }
@@ -2941,6 +3093,38 @@ impl<'a> Lowerer<'a> {
             "$Layer.effect".to_string()
         };
         let gen_c = self.effect("gen");
+        // Methods are variables of the layer body, so a method would hide a parameter or a local
+        // of the same name from every other method.
+        let mut names: Vec<(Span, &str)> = Vec::new();
+        let mut spans = Vec::new();
+        for p in d.params.iter().flat_map(|p| &p.list) {
+            p.pattern.bindings(&mut spans);
+        }
+        names.extend(spans.drain(..).map(|s| (s, "a parameter of the layer")));
+        for s in &d.body.stmts {
+            match &s.kind {
+                StmtKind::Var { decls, .. } => {
+                    for v in decls {
+                        v.pattern.bindings(&mut spans);
+                    }
+                }
+                StmtKind::Function(f) => spans.extend(f.name),
+                _ => {}
+            }
+        }
+        names.extend(spans.drain(..).map(|s| (s, "a variable of the layer body")));
+        for s in &d.body.stmts {
+            if let StmtKind::Fn(f) = &s.kind
+                && let Some(n) = f.name
+                && let Some((_, what)) = names.iter().find(|(s, _)| self.t(*s) == self.t(n))
+            {
+                let msg = format!(
+                    "The method '{}' has the name of {what}; rename one of them",
+                    self.t(n)
+                );
+                self.err(MISPLACED, msg, n);
+            }
+        }
         let mut methods = Vec::new();
         let body = self.with_frame(Frame::new(FrameKind::Layer), |l| {
             let mut out = Code::new();
@@ -2955,11 +3139,12 @@ impl<'a> Lowerer<'a> {
                         let mname = l.t(f.name.unwrap());
                         methods.push(mname.to_string());
                         let value = l.fn_value(f, Some(&service));
-                        let mut c = Code::new();
-                        c.push_atom("const", f.kw);
-                        c.push_text(" ");
+                        // A method the service does not declare is reported at its `fn`.
+                        let mut c = Code::text("const ");
                         c.push_src(f.name.unwrap());
-                        c.push_text(format!(": {service}[\"Service\"][\"{mname}\"] = "));
+                        c.push_text(": ");
+                        c.push_atom(format!("{service}[\"Service\"][\"{mname}\"]"), f.kw);
+                        c.push_text(" = ");
                         c.push(value);
                         c
                     }

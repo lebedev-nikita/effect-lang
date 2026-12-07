@@ -74,3 +74,36 @@ layer CounterPartial: Counter {
 fn runsAnOption(xs: number[]) {
   return Option.fromNullishOr(xs[0])!
 }
+
+fn misspelledCatch(id: string) {
+  return try {
+    Users.find(id)!
+  } catch .NotFoud {
+    ""
+  }
+}
+
+const misspelledPattern = (p: Payment) => match (p) {
+  .Card => 1,
+  .Csh => 2,
+  _ => 3,
+}
+
+const misspelledVariant: Payment = .Cahs()
+
+fn droppedEffect() {
+  Effect.log("never runs")
+  return 1
+}
+
+layer CounterExtra: Counter {
+  fn count() {
+    return 1
+  }
+  fn reset() {}
+  fn extra() {}
+}
+
+fn recursive(n: number) {
+  return n <= 0 ? 0 : recursive(n - 1)!
+}

@@ -61,8 +61,8 @@ export const main = renameAll(["1"], "!").pipe(Effect.provide(UsersLive), Effect
 ## Services
 
 - A method signature is `fn name(params): Result throws Errors uses Services`. It has no body, so nothing is inferred:
-  an omitted result type means `void`, an omitted `throws` means the method cannot fail, and an omitted `uses` means it
-  needs nothing beyond the layer's own dependencies.
+  an omitted result type means `void`, an omitted `throws` means the method cannot fail, and an omitted `uses` means
+  the method needs no service when it runs.
 - Method names that collide with members of the generated class are rejected: `use`, `useSync`, `of`, `context`,
   `key`, `make`, `name`, `length`, `prototype`, `caller`, `arguments`, `apply`, `call`, `bind`, `toString`, `pipe`,
   `Service`, `Identifier`.
@@ -72,7 +72,11 @@ export const main = renameAll(["1"], "!").pipe(Effect.provide(UsersLive), Effect
 - `layer L: S { … }` implements the service `S`. The body is effectful code that runs once, when the layer is built;
   it cannot `return`. Effects it runs, such as reading another service, become the layer's own dependencies.
 - **Every named `fn` declared directly in the body is a method**, and parameter types come from the service. Every
-  method of the service must be implemented. A helper is `const helper = fn (…) { … }`.
+  method of the service must be implemented. A helper is `const helper = fn (…) { … }`. A method cannot have the name
+  of a layer parameter or of a variable of the body.
+- **A method that needs another service** gets it from the body, which runs once: `const log = Log!` in the body, then
+  `log.info(…)!` in the method. The service becomes a dependency of the layer. Calling `Log.info(…)!` inside the method
+  instead needs `uses Log` in the service's signature of that method.
 - `defer` in a layer body runs when the layer shuts down.
 - **A layer without parameters is a value**: wherever it is used, it is the same layer, and its service is built once.
 - **A layer with parameters is a function.** Each call returns a new layer that builds its own service, so call it

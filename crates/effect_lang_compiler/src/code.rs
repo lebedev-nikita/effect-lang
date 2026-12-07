@@ -115,6 +115,52 @@ impl Code {
         self
     }
 
+    /// The same code without the source text inside `spans`.
+    pub fn without(self, spans: &[Span]) -> Code {
+        if spans.is_empty() {
+            return self;
+        }
+        let mut out = Vec::with_capacity(self.0.len());
+        for piece in self.0 {
+            match piece {
+                Piece::Src { start, end } => {
+                    let mut cur = start;
+                    let mut cuts: Vec<&Span> = spans
+                        .iter()
+                        .filter(|s| s.start < end && start < s.end)
+                        .collect();
+                    cuts.sort_by_key(|s| s.start);
+                    for s in cuts {
+                        if s.start > cur {
+                            out.push(Piece::Src {
+                                start: cur,
+                                end: s.start,
+                            });
+                        }
+                        cur = cur.max(s.end);
+                    }
+                    if cur < end {
+                        out.push(Piece::Src { start: cur, end });
+                    }
+                }
+                other => out.push(other),
+            }
+        }
+        Code(out)
+    }
+
+    /// Synthesized text with no mapping, such as the name of a temporary.
+    pub fn synthetic_text(&self) -> Option<String> {
+        let mut out = String::new();
+        for p in &self.0 {
+            match p {
+                Piece::Text(t) => out.push_str(t),
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

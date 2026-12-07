@@ -66,3 +66,10 @@ test("each", async () => {
   expect(await run(B.doubled([1, 2]))).toEqual([2, 4]);
   expect(await run(B.doubledPar([0, 1, 2]))).toEqual([2, 4]);
 });
+
+test("generic fn", async () => {
+  const n: number | undefined = await Effect.runPromise(B.firstOf([1, 2]));
+  expect(n).toBe(1);
+  const p: readonly [string, number] = await Effect.runPromise(B.pair("a", 1));
+  expect(p).toEqual(["a", 1]);
+});

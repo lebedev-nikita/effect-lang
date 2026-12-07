@@ -52,7 +52,7 @@ for (const file of files) {
   }
   const result = JSON.parse(compiler.compile(source, file, ""));
   for (const d of result.diagnostics) {
-    console.error(`${file}:${d.line}:${d.column}: effect${d.code}: ${d.message}`);
+    console.error(`${file}:${d.line}:${d.column + 1}: effect${d.code}: ${d.message}`);
     failed = true;
   }
   if (code) {

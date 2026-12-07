@@ -539,7 +539,8 @@ impl<'a> Printer<'a> {
         };
         if let Some(r) = release {
             let body = self.stmt_inner(&r.body);
-            d = cat![d, " release ", body];
+            // `release` moves to the next line when it does not fit after the declaration.
+            d = cat![d, group(indent(cat![line(), "release ", body]))];
         }
         d
     }
@@ -717,6 +718,10 @@ impl<'a> Printer<'a> {
         let name = match f.name {
             Some(n) => cat!["fn ", self.src_doc(n)],
             None => Doc::from("fn "),
+        };
+        let name = match f.type_params {
+            Some(tp) => cat![name, self.ty(tp)],
+            None => name,
         };
         let params = self.params(&f.params);
         let sig = self.signature(&f.sig);

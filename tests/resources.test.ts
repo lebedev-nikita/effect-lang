@@ -39,3 +39,13 @@ test("each, each … par, for … par and par()", async () => {
   expect(await run(R.reserveAll(["a", "x", "b"], log))).toBe(2);
   expect(await run(R.both())).toBe("ab");
 });
+
+test("defer and release with a service, and release on the next line", async () => {
+  const log: string[] = [];
+  const program = R.deferUsesAService(["a", "b"]).pipe(Effect.provideService(R.Journal, R.JournalInto(log)));
+  expect(await run(program)).toBe(2);
+  expect(log).toEqual(["done a", "done b", "scope done", "outer done"]);
+  const log2: string[] = [];
+  expect(await run(Effect.scoped(R.releaseOnTheNextLine(log2)))).toBe("long-name.txt");
+  expect(log2).toEqual(["open long-name.txt", "close long-name.txt"]);
+});

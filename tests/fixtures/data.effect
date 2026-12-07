@@ -135,3 +135,9 @@ export fn decodeAuthor(input: unknown) {
 export fn decodeTree(input: unknown) {
   return Tree.decode(input)!
 }
+
+export interface Checkout {
+  readonly payment?: Payment
+}
+
+export const paysCash = (c?: Checkout) => c?.payment is .Cash

@@ -66,6 +66,7 @@ module.exports = grammar(TypeScript, {
     fn_declaration: $ => prec.right('declaration', seq(
       'fn',
       field('name', $.identifier),
+      field('type_parameters', optional($.type_parameters)),
       field('parameters', $.formal_parameters),
       optional($._signature),
       field('body', $.statement_block),
@@ -74,6 +75,7 @@ module.exports = grammar(TypeScript, {
 
     fn_expression: $ => prec.right(seq(
       'fn',
+      field('type_parameters', optional($.type_parameters)),
       field('parameters', $.formal_parameters),
       optional($._signature),
       field('body', $.statement_block),
