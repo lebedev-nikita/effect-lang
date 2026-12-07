@@ -230,8 +230,11 @@ const twice = $Effect.fnUntraced(function*(x: number) { return x * 2 })
 const first = $Effect.fn("first")(function*<A>(xs: readonly A[]) { return xs[0] })
 const retried = $Effect.fn("retried")(function*(url: string) {
   …
-}, ($effect, url) => $effect.pipe(Effect.retry({ times: 2 })))
+}, ($effect, ...[url]) => $effect.pipe(Effect.retry({ times: 2 })))
 ```
+
+The function after the body takes the parameters as one rest parameter, so that `Effect.fn` keeps optional
+parameters, defaults and rest parameters as they are written.
 
 **Rules.** A generic `fn` writes all of its signature or none of it. A named `fn` directly in a `layer` body is a method
 of the service.

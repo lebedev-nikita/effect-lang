@@ -54,6 +54,20 @@ test("the arguments of .pipe see the parameters", async () => {
   expect(once._tag).toBe("Failure");
 });
 
+// spec: fn
+test(".pipe keeps optional, default, rest, destructured and generic parameters", async () => {
+  expect(await run(F.labelled("a"))).toBe("a");
+  expect(await run(F.labelled("a", "b"))).toBe("ab");
+  expect(await run(F.repeated("ab"))).toBe("abab");
+  expect(await run(F.repeated("ab", 1, "c", "d"))).toBe("ab c d");
+  expect(await run(F.joined({ first: "Ann" }, ["B."]))).toBe("Ann B.");
+  expect(await run(F.joined({ first: "Ann", last: "Lee" }, []))).toBe("Ann Lee");
+  const first: number = await run(F.firstOr([] as number[], 3));
+  expect(first).toBe(3);
+  const word: string = await run(F.firstOr(["x"], "y"));
+  expect(word).toBe("x");
+});
+
 // spec: signatures
 test("recursion and a cycle of fns with full signatures", async () => {
   expect(await run(F.factorial(5))).toBe(120);
