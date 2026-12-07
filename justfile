@@ -65,3 +65,4 @@ check: install
     cargo run -q -p effect_lang_cli -- fmt --check tests examples
     cargo fmt --all --check
     cargo clippy --workspace -- -D warnings
+    cd packages/wasm && vp exec intent maintainer validate

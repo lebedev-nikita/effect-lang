@@ -1,0 +1,364 @@
+---
+name: effect-lang
+description: >
+  Use when writing, editing, reviewing or debugging `.effect` files: Effect Lang, a language that compiles to
+  TypeScript with Effect 4 (`fn` with postfix `!`, `struct`, `enum`, `error`, `service`, `layer`, tagged `catch`,
+  `match`, `each`, `defer`). Also when `tsc` reports an error inside a `.effect` file, or when adding Effect Lang to a
+  project.
+metadata:
+  purpose: >-
+    Teaches Effect Lang, so that an agent that has never seen the language can write, check and run .effect code
+    from this skill alone.
+  type: core
+  library: '@effect-lang/wasm'
+  library_version: '0.1.0'
+sources:
+  - 'lebedev-nikita/effect-lang:docs/language.md'
+  - 'lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/parser.rs'
+  - 'lebedev-nikita/effect-lang:crates/effect_lang_compiler/src/lower.rs'
+  - 'lebedev-nikita/effect-lang:tests/fixtures/*.effect'
+  - 'lebedev-nikita/effect-lang:tests/type-errors/cases.effect'
+---
+
+# Effect Lang
+
+Effect Lang is TypeScript with keywords for [Effect](https://effect.website) 4. A `.effect` file keeps TypeScript's
+expressions, types, imports and npm packages; the compiler rewrites the keywords into Effect code (generators,
+`pipe`, schemas, services), and `tsc` type-checks the result. The compiler knows no types, so the source marks every
+place where an effect runs. Write ordinary TypeScript, and reach for a keyword where Effect code would need a
+generator, a `pipe` chain or a class.
+
+```effect
+import { Effect, Layer } from "effect"
+
+error NotFound { id: string }
+
+struct User {
+  id: string
+  name: string
+}
+
+service Users {
+  fn find(id: string): User throws NotFound
+}
+
+layer UsersMemory: Users {
+  const users = new Map([["1", new User({ id: "1", name: "Ann" })]])
+
+  fn find(id) {
+    const user = users.get(id)
+    if (!user) { throw new NotFound({ id }) }
+    return user
+  }
+}
+
+export fn greeting(id: string) {
+  const user = try { Users.find(id)! } catch .NotFound {
+    return "hello, stranger"
+  }
+  return `hello, ${user.name}`
+}
+
+export const run = (id: string) => greeting(id).pipe(Effect.provide(UsersMemory), Effect.runPromise)
+```
+
+TypeScript infers `greeting` as `(id: string) => Effect<string, never, Users>`: the handled error is gone and the
+service is collected as a dependency.
+
+## Effectful code
+
+`fn` declares a function that returns an `Effect`. The bodies of `fn` and `layer` are **effectful code**: there, postfix
+`!` runs an effect and gives its result, and its typed failures propagate to the caller.
+
+| The call returns | Write | It fails with |
+|---|---|---|
+| An effect | `call()!` | The effect's typed errors |
+| A `Promise` | `await call()` | `Cause.UnknownError` |
+| A value, and may throw | `try call()` | `Cause.UnknownError` |
+| A value, and does not throw | `call()` | Nothing |
+
+```effect
+import { Cause, Effect } from "effect"
+import { readFile } from "node:fs/promises"
+
+struct Config { port: number }
+
+error InvalidConfig { path: string }
+
+service Log {
+  fn info(message: string)
+}
+
+fn loadConfig(path: string): Config throws InvalidConfig | Cause.UnknownError uses Log {
+  const text = await readFile(path, "utf8")
+  const json: unknown = try {
+    try JSON.parse(text)
+  } catch e {
+    throw new InvalidConfig({ path })
+  }
+  const config = try {
+    Config.decode(json)!
+  } catch .SchemaError {
+    throw new InvalidConfig({ path })
+  }
+  Log.info(`loaded ${path}`)!
+  return config
+}
+
+const double = fn (x: number) { return x * 2 }
+
+fn loadName(id: string) {
+  const user = Users.find(id)!
+  return user.name
+}.pipe(Effect.retry({ times: 3 }))
+```
+
+- **Only effectful code runs effects.** `!`, `await`, the `try` marker, typed `throw`, tagged `catch`, `defer`,
+  `release`, `scope`, `par`, `for … par` and `each … par` work in `fn` and `layer` bodies, and not inside a plain arrow
+  function nested in them. A callback that runs effects is an `fn (x) { … }` value; a loop over effects is `for`,
+  `each` or `Effect.forEach`.
+- **An `fn` call without `!` is a value**: an effect that has not run. `!` goes where the effect is complete:
+  `Users.find(id).pipe(Effect.timeout("5 seconds"))!`.
+- **`!` stays on the line of its operand**, and comparing a result needs a space: `load()! == x`.
+- **`await` and the `try` marker** take the expression that follows, with the precedence of `await`. Their operand
+  cannot run effects; bind such a value to a `const` first. Inside the operand of `await`, `await.signal` is the
+  cancellation signal: `await fetch(url, { signal: await.signal })`.
+- **`throw x`** fails with a typed error that appears in the function's type. **`panic(x)`** stops with a defect,
+  which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`.
+- **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
+  and inferred when omitted; each part written is checked against the body. A declared result type is checked at
+  every `return`.
+- **`.pipe(…)` after a function body** applies combinators to the whole function, with the parameters in scope.
+- **A program runs at its edge**: `main().pipe(Effect.provide(AppLive), Effect.runPromise)`. From TypeScript, an
+  exported `fn` is an ordinary function that returns an `Effect`; `Effect.runPromise` rejects with the typed error
+  itself, and `Effect.runPromiseExit` gives the failure as a value.
+
+## Differences from TypeScript
+
+Everything not listed here is TypeScript: expressions, types, `interface`, `type`, destructuring, templates, arrow
+functions, `function`, `return`, `if`, loops, `?:`, truthiness, optional semicolons, imports and exports. `export`
+works on every declaration: `export fn`, `export struct`, `export layer` and so on.
+
+| TypeScript | Effect Lang |
+|---|---|
+| `===`, `!==` | `==`, `!=`, with the same strict meaning. They compare references; compare data with `Equal.equals`. |
+| `x!` (non-null) | `!` runs an effect. Use `??` or `?.`. |
+| `x as T`, `<T>x` | A typed declaration `const x: T = …`, `satisfies`, or a schema `decode`. `as const` stays. |
+| `async`, generators | `fn` with `!` and `await`. |
+| `class`, TS `enum`, `namespace`, decorators | `struct`, `enum`, `error`, `service`, `layer`. |
+| `switch` | `match` |
+| `var`, `for (k in o)` | `let`/`const`, `for (const k of Object.keys(o))` |
+| `if (x) y()` | Braces are required on every `if` and loop body. |
+| `catch (e)` | `catch e`, without parentheses. `finally` exists only in plain functions; effectful code uses `defer`. |
+| `import { x } from "./m"` | Another `.effect` module is imported with its extension: `from "./m.effect"`. |
+
+These words cannot name a variable, parameter, function or import: `fn`, `error`, `struct`, `enum`, `service`,
+`layer`, `match`, `each`, `scope`, `defer`, `release`, `par`, `is`, `not`, `throws`, `uses`, `panic`, and any name
+starting with `$`. They work as property names (`text.match(re)`); rename a library export that uses one:
+`import { match as matchPattern } from "ts-pattern"`.
+
+## Newlines
+
+A newline ends a statement, except inside `(…)`, `[…]` or an object literal; after a line that ends with an operator,
+`=`, `=>`, `,`, `.`, `?` or `:`; and before a line that starts with an operator, `?`, `:`, `?.`, `in`, `instanceof`,
+`catch`, `else`, or a `.` before a lowercase letter.
+
+- **A line that starts with `(`, `[`, `!`, `++`, `--`, or `.` before an uppercase letter starts a new statement.** It
+  never continues the line above, so it needs no leading `;`.
+- **`.Name` with an uppercase letter is an enum variant.** Break a member chain only before lowercase members.
+- **A variant after `?` needs a space**: `paid ? .Card(card) : .Cash()`; `?.` is optional chaining.
+- **`{` at the start of a statement or after `=>` opens a block.** Wrap an object literal there in parentheses:
+  `() => ({ ok: true })`.
+
+## Returns, conditions and values
+
+Functions return with `return`, as in TypeScript; a function that ends without it returns `undefined`. A statement
+whose only effect is its value (`x * 2`, a name, a literal) is a compile error: it is usually a missing `return`.
+
+`if` is a statement; a value is `cond ? a : b`. Conditions use JavaScript truthiness.
+
+`try`, `scope`, `each` and `match` give a value where it is used: on the right of `=`, after `return`, as an argument
+or operand, or on the last line of another such block. The value is the last line of the block that ran.
+
+```effect
+fn pick(id: string) {
+  const user = try {
+    if (id == "root") { return admin }
+    const found = Users.find(id)!
+    found.active ? found : guest
+  } catch .NotFound {
+    guest
+  }
+  return user.name
+}
+```
+
+The last line of a block used as a value is an expression, a `return`, `throw`, `break` or `continue`, a `panic(…)`,
+or another `try`, `scope`, `match` or `each`. An `if`, a loop or a declaration there is a compile error; branch with
+`?:` or `match`. Written as statements, these constructs give no value and their blocks are ordinary blocks.
+
+## Errors: `try` and `catch`
+
+```effect
+fn lookup(id: string) {
+  return try {
+    Users.find(id)!
+  } catch .NotFound {
+    guest
+  } catch .Banned(e) {
+    throw new Refused({ reason: e.reason })
+  } catch .Timeout({ after }) {
+    Log.warn(`timed out after ${after}`)!
+    cached
+  } catch e {
+    null
+  }
+}
+```
+
+- A tagged `catch .Name` handles the typed error with that tag and removes it from the function's type. It works for
+  any tagged error, including a library's, such as `catch .SchemaError(e)` after `decode`. Several tags share an arm:
+  `catch .NotFound | .Timeout { … }`.
+- `catch e` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
+  `Cause.UnknownError` with the exception in `e.cause`.
+- In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
+
+## `match`, variants and `is`
+
+```effect
+enum Payment {
+  Card { last4: string }
+  Transfer { iban: string }
+  Cash
+}
+
+fn describe(p: Payment) {
+  const label = match (p) {
+    .Card({ last4 }) => `card ${last4}`,
+    .Transfer(t) => {
+      const bank = Banks.byIban(t.iban)
+      `transfer to ${bank.name}`
+    },
+    .Cash => "cash",
+  }
+  if (p is .Cash) { return label }
+  return `${label}, cashless`
+}
+
+const a: Payment = .Card({ last4: "4242" })
+const b = Payment.Cash()
+```
+
+- A variant value is always a call: `.Cash()`, `Payment.Cash()`. A pattern has no empty call: `.Cash`. A pattern tests
+  the tag (`.Card`), binds the value (`.Card(c)`) or destructures it (`.Card({ last4 })`).
+- The short form `.Card(…)` is checked against the type expected where it stands: an annotated `const`, a typed
+  parameter or result. Where no type is expected, a misspelled tag shows up only later, so write `Payment.Card(…)`.
+- `match` arms are separated by commas; patterns are literals, variants and `_`; `.A | .B` shares an arm. Without `_`,
+  a missing case is a `tsc` error at `match`.
+- `x is .Name` and `x is not .Name` test a tag and narrow the type, for enums and errors alike. Compare variants with
+  `is`, never `==`.
+
+## Loops and concurrency
+
+```effect
+fn reserve(ids: string[]) {
+  for (const id of ids) par 8 { Stock.reserve(id)! }
+  const names = each (const id of ids) {
+    const item = Stock.check(id)!
+    if (!item.available) { continue }
+    item.name
+  }
+  const prices = each (const id of ids) par 4 { Prices.get(id)! }
+  const [user, orders] = par(Users.find(ids[0]), Orders.recent())!
+  return { names, prices, user, orders }
+}
+```
+
+- `for` loops are statements. `for … of … par N` runs iterations concurrently, at most `N` at a time (`par Infinity`
+  for all).
+- `each` has the header of `for … of` and makes a list of the last line of each iteration: `continue` skips an
+  element, `break` stops. Its list must be used; to loop for effects alone, write `for`. `each` without `par` works in
+  plain functions too; `each … par N` keeps the input order.
+- The body of `for … par` and `each … par` allows `continue` but not `break` or `return`.
+- `par(a, b, …)!` runs a fixed set of effects concurrently and gives a tuple.
+
+## Resources: `defer`, `release`, `scope`
+
+```effect
+fn build(dir: string) {
+  const tmp = makeTempDir()!
+  defer removeDir(tmp)!
+  return compile(dir, tmp)!
+}
+
+fn openFile(path: string) {
+  const handle = await fs.open(path, "w") release await handle.close()
+  return handle
+}
+
+fn firstLine(path: string) {
+  return scope {
+    const file = openFile(path)!
+    readLine(file)!
+  }
+}
+```
+
+- `defer s` runs the statement or block `s`, with or without effects, when the enclosing block exits, however it
+  exits; in a loop body, on every iteration; in a `layer` body, when the layer shuts down.
+- `const x = acquire release s` hands the resource to the caller's scope, which runs `s` when it closes. The clause
+  follows a single `const` on the same line and takes a statement or a block.
+- `scope { … }` closes everything acquired inside it when the block exits.
+- A failure in `defer` or `release` is a defect, and they cannot `return`.
+
+## Data, services and layers
+
+`struct`, `enum` and `error` declare schema-backed data: `new User({ … })` validates fields, and `User.decode(json)!`
+and `User.encode(user)!` convert to and from JSON. A `service` declares methods; a `layer` implements them; calling
+`Users.find(id)!` adds `Users` to the caller's dependencies.
+
+- Before declaring data with constraints (`where`), schema-backed `type` aliases, recursive types, or JSON
+  conversion, read [data](references/data.md).
+- Before writing a `service` or `layer`, providing layers, or calling effects from a library callback, read
+  [services and layers](references/services.md).
+
+## Common mistakes
+
+- **An effect without `!` does not run.** `Log.info("x")` as a statement builds an effect and drops it; write
+  `Log.info("x")!`.
+- **`!` on a promise, or `await` on an effect**, is a `tsc` error. Match the call to the table in
+  [effectful code](#effectful-code).
+- **A forgotten `return`.** The last expression of a function is not its result; the function returns `undefined`.
+- **An effect inside a plain callback.** `items.map((x) => load(x)!)` is a compile error; write
+  `each (const x of items) { load(x)! }`.
+- **A value block ending with `if`.** End it with `cond ? a : b`, or with a `match`.
+- **`.Cash` as a value**, or `?.Cash()` without a space. Variants are created with a call, and `?` needs a space before
+  a variant.
+- **A statement that continues on a line starting with `(` or `[`.** Such a line is a new statement; keep the bracket
+  on the line above.
+- **TypeScript syntax that is gone**: `===`, `x as T`, `catch (e)`, `class`, `switch`, braceless `if`. See
+  [differences from TypeScript](#differences-from-typescript).
+- **A helper in a layer body declared as `fn helper()`** becomes a service method. Write
+  `const helper = fn (…) { … }`.
+
+## Check the work
+
+1. Compile the files without type-checking, to see the language's own errors quickly:
+
+   ```sh
+   node <skill directory>/scripts/compile.cjs src/a.effect src/b.effect
+   ```
+
+   The skill directory is the one holding this file; `intent load @effect-lang/wasm#effect-lang --path` prints it.
+   Run the script from the project root. It prints one diagnostic per line and exits with 1 when there are any;
+   `--code` also prints the generated TypeScript. Codes: `effect1001` syntax, `1002` a construct in the wrong place,
+   `1003` a reserved name, `1004` TypeScript syntax that the language removed, `1005` a field type without a schema,
+   `1006` a value that is computed and thrown away.
+2. Type-check with the project's TypeScript 7.1: `tsc --noEmit --runExternalCode` (or the project's script). Errors
+   point at lines of `.effect` files. When a message mentions generated code, such as `Effect<…>`, a generator or
+   `never`, read [reading tsc errors](references/errors.md).
+3. Run the project's tests; Vitest and Vite compile `.effect` imports through `@effect-lang/vite-plugin`.
+
+The work is done when the compiler reports no diagnostics, `tsc` reports no errors in `.effect` files, and the tests
+pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, read
+[project setup](references/setup.md) first.

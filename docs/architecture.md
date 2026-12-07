@@ -14,7 +14,7 @@ crates/
   effect_lang_wasm/        WebAssembly exports for JavaScript hosts: `handle` for the mapper, `compile` for bundlers
   effect_lang_cli/         `effect-lang emit` and `effect-lang fmt`
 packages/
-  wasm/            the compiler built by `just wasm` (generated, not committed)
+  wasm/            the compiler built by `just wasm` (generated, not committed), and the agent skill in `skills/`
   content-mapper/  the process TypeScript starts; it only frames messages for `handle`
   vite-plugin/     compiles `.effect` modules for Vite, `vp pack` and Vitest
 editors/
@@ -128,6 +128,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   `tests/type-errors` holds deliberate mistakes; `tests/type-errors.test.ts` asserts the line and column of each.
 - **Runtime tests.** Vitest imports the fixtures through the Vite plugin and runs them against Effect 4.
 - **Grammar.** `just grammar-test` parses every fixture with the tree-sitter grammar and fails on any error node.
+- **Agent skill.** `tests/format.rs` compiles every `effect` code block of the skill and fails on any diagnostic;
+  `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/wasm` because Intent finds
+  skills in dependencies of dependencies, and both adapters depend on that package.
 - **Library output.** `just example` builds `examples/library` and imports it as a consumer would.
 
 ## Limitations

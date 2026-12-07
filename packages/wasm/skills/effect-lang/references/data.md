@@ -1,0 +1,106 @@
+# Data: `struct`, `enum`, `error` and `type`
+
+All three declarations are backed by an Effect schema, so they nest in each other and convert to and from JSON.
+Declarations can appear in any order and refer to themselves or each other; such a cycle must stay inside one file,
+because `tsc` rejects a cycle across files.
+
+```effect
+import { Schema } from "effect"
+
+enum Payment {
+  Card { last4: string }
+  Transfer { iban: string }
+  Cash
+}
+
+struct Order {
+  id: string
+  total: number where Schema.isGreaterThanOrEqualTo(0)
+  payment: Payment
+  tags: string[]
+  note?: string
+  createdAt: Date
+}
+
+error Declined {
+  order: Order
+  reason: "limit" | "fraud"
+}
+
+struct Category {
+  name: string
+  children: Category[]
+}
+```
+
+## Fields
+
+Fields are separated by newlines or commas. A field type is one of:
+
+- `string`, `number`, `boolean`, `bigint`, `unknown`, `null`, `undefined`, `Date`, `URL`;
+- a string, number or boolean literal, such as `"admin"`;
+- a union or an array of field types, such as `"a" | "b"` or `Order[]`;
+- the name of another `struct`, `enum`, `error` or schema-backed `type`.
+
+`name?: T` makes a field optional. Functions, `Map` and other library classes are not field types: the compiler
+reports `effect1005`. Describe such data with an `interface`, which has no schema.
+
+## Constraints with `where`
+
+`where` after a field type adds checks from Effect's `Schema` module, separated by commas. `new` throws when a field
+fails one, and `decode` fails with `SchemaError`. Common checks: `Schema.isInt()`, `Schema.isGreaterThanOrEqualTo(n)`,
+`Schema.isLessThanOrEqualTo(n)`, `Schema.isBetween({ minimum, maximum })`, `Schema.isMinLength(n)`,
+`Schema.isMaxLength(n)`, `Schema.isPattern(re)`, and `Schema.makeFilter(f)` for any other rule.
+
+```effect
+import { Schema } from "effect"
+
+struct Account {
+  name: string where Schema.isMinLength(1), Schema.isMaxLength(100)
+  age: number where Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)
+}
+
+type Email = string where Schema.isPattern(/^[^@\s]+@[^@\s]+$/)
+type Even = number where Schema.makeFilter((n: number) => n % 2 == 0 || "must be even")
+```
+
+## Values
+
+```effect
+fn roundTrip(json: unknown) {
+  const order = Order.decode(json)!
+  const again = Order.encode(order)!
+  const copy = new Order({ ...order, tags: ["copy"] })
+  if (copy.total > 1000) { throw new Declined({ order: copy, reason: "limit" }) }
+  return again
+}
+```
+
+- `new Order({ … })` creates a `struct` or `error` value and checks its fields. Both are classes, so
+  `x instanceof Order` works.
+- Every `struct`, `enum`, `error` and schema-backed `type` has `decode(json)` and `encode(value)`, effects that fail
+  with `SchemaError`; handle it with `catch .SchemaError(e)`. In the JSON form, `Date` is an ISO string and `bigint`
+  and `URL` are strings.
+- An `error` value is thrown with `throw new Declined({ … })` and caught with `catch .Declined`.
+- Variants are created with a call: `Payment.Cash()`, or `.Cash()` where the type is known. Each variant is a plain
+  object with a `_tag`.
+
+## `type`
+
+A `type` whose right side is built only from field types also gets a schema of the same name, so it can be used as a
+field type and has `decode` and `encode`. Any other `type` is a plain TypeScript type.
+
+A name on the right side counts as schema-backed if the file declares it as a `struct`, `enum`, `error` or
+schema-backed `type`, or imports it without `type`. Import plain types from other modules with `import type`, or the
+compiler treats them as schemas.
+
+```effect
+import type { Circle, Square } from "./shapes.ts"
+
+type Reason = "limit" | "fraud"
+type Shape = Circle | Square
+
+error Refused { reason: Reason }
+```
+
+Here `Reason` has a schema and can be a field type; `Shape` is a plain type and cannot.

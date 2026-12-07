@@ -78,3 +78,8 @@ The packages are not published, so this works inside the repository's workspace,
    `trailingComma` come from the nearest Oxfmt or Prettier configuration, including Vite+'s `fmt` block and `overrides`
    for `*.effect`. An option the configuration does not set keeps its default: no semicolons, double quotes, trailing
    commas everywhere, and a width of 80 with Prettier or 100 otherwise.
+
+5. Teach your coding agent: `@effect-lang/wasm`, which both adapters depend on, ships an Agent Skill for
+   [TanStack Intent](https://tanstack.com/intent). `npx @tanstack/intent install` adds loading guidance to
+   `AGENTS.md`, and `npx @tanstack/intent load @effect-lang/wasm#effect-lang` prints the skill. The skill teaches the
+   language from scratch and bundles a script that compiles `.effect` files.
