@@ -138,6 +138,8 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 - **Type fixtures.** `tests/fixtures` must type-check through the content mapper with no errors.
   `tests/type-errors` holds deliberate mistakes; `tests/type-errors.test.ts` asserts the line and column of each.
 - **Runtime tests.** Vitest imports the fixtures through the Vite plugin and runs them against Effect 4.
+  The Vite plugin adds a hash of the compiler to the key of Vitest's module cache, so a rebuilt compiler is not
+  answered with output cached from an older one.
 - **Grammar.** `just grammar-test` parses every fixture with the tree-sitter grammar and fails on any error node.
 - **Agent skill.** `tests/format.rs` compiles every `effect` code block of the skill and fails on any diagnostic;
   `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/wasm` because Intent finds

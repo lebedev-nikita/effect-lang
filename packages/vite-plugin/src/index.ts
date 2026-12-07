@@ -1,6 +1,8 @@
 // Compiles `.effect` modules for Vite, Vite+ and Vitest.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
 import { transformWithOxc, type Plugin } from "vite-plus";
 
@@ -22,6 +24,12 @@ const wasm = require("@effect-lang/wasm") as {
   compile(source: string, fileName: string, keyBase: string): string;
 };
 
+/** Changes with the compiler, so that Vitest's module cache does not serve output of an older one. */
+const compilerHash = createHash("sha256")
+  .update(readFileSync(join(dirname(require.resolve("@effect-lang/wasm")), "effect_lang_wasm_bg.wasm")))
+  .digest("hex")
+  .slice(0, 16);
+
 /** The module path that prefixes service keys and schema identifiers: `src/users`. */
 const keyBase = (root: string, file: string): string =>
   relative(root, file).replace(/\.effect$/, "").split(sep).join("/");
@@ -33,6 +41,11 @@ export default function effectLang(): Plugin {
     enforce: "pre",
     configResolved(config) {
       root = config.root;
+    },
+    configureVitest(context) {
+      context.defineCacheKeyGenerator(({ id }) =>
+        id.split("?")[0]?.endsWith(".effect") ? `effect-lang-${compilerHash}` : undefined,
+      );
     },
     async transform(source, id) {
       const file = id.split("?")[0] ?? id;

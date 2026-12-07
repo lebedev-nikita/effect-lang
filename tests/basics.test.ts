@@ -92,3 +92,9 @@ test("blocks keep short-circuiting and evaluation order", async () => {
   expect(await Effect.runPromise(B.objectOrder(order))).toEqual({ first: "first", second: "second" });
   expect(order).toEqual(["first", "second"]);
 });
+
+test("an assignment evaluates its target before a value that needs statements", async () => {
+  const log: string[] = [];
+  expect(await Effect.runPromise(B.keyBeforeValue(log, 1))).toEqual({ key: "value" });
+  expect(log).toEqual(["key", "value"]);
+});

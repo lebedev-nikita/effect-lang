@@ -2318,12 +2318,33 @@ impl<'a> Lowerer<'a> {
             }
             ExprKind::Binary { left, op, right } => self.binary(e, left, *op, right),
             ExprKind::Assign { left, op, right } => {
-                let l = self.expr(left);
                 let op_text = self.t(*op);
                 if !matches!(op_text, "&&=" | "||=" | "??=") {
-                    let r = self.expr(right);
+                    // The target's object and key are evaluated before the value, as in
+                    // JavaScript, also when the value needs statements.
+                    let (l, r) = match &left.kind {
+                        ExprKind::Index { obj, index, .. } => {
+                            let mut c = self.exprs_in_order(&[obj, index, right]).into_iter();
+                            let (o, i, r) =
+                                (c.next().unwrap(), c.next().unwrap(), c.next().unwrap());
+                            (
+                                self.splice(left.span, vec![(obj.span, o), (index.span, i)]),
+                                r,
+                            )
+                        }
+                        ExprKind::Member { obj, .. } => {
+                            let mut c = self.exprs_in_order(&[obj, right]).into_iter();
+                            let (o, r) = (c.next().unwrap(), c.next().unwrap());
+                            (self.splice(left.span, vec![(obj.span, o)]), r)
+                        }
+                        _ => {
+                            let l = self.expr(left);
+                            (l, self.expr(right))
+                        }
+                    };
                     return self.splice(e.span, vec![(left.span, l), (right.span, r)]);
                 }
+                let l = self.expr(left);
                 self.pre.push(Vec::new());
                 let r = self.expr(right);
                 let right_pre = self.pre.pop().unwrap_or_default();

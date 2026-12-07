@@ -197,3 +197,16 @@ export const emptyBranch = (k: number) => match (k) {
   0 => [],
   _ => [k],
 }
+
+export fn keyBeforeValue(log: string[], k: number) {
+  const step = (name: string) => {
+    log.push(name)
+    return name
+  }
+  const o: Record<string, string> = {}
+  o[step("key")] = match (k) {
+    0 => "zero",
+    _ => step("value"),
+  }
+  return o
+}
