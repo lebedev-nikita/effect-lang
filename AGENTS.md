@@ -1,15 +1,20 @@
 # Effect Lang
 
-A language that compiles to TypeScript with Effect 4. Read `docs/language.md` for the language and
-`docs/architecture.md` before changing the compiler or its tools. `just` lists the recipes; `just test` runs
+A language that compiles to TypeScript with Effect 4. Read `docs/language.md` for the language, `docs/spec.md` for
+what each construct compiles to and which errors it gives, and `docs/architecture.md` before changing the compiler or
+its tools. `just` lists the recipes; `just test` runs
 everything that CI runs except `just check`.
 
 - All language logic lives in `crates/effect_lang_compiler`. The npm packages and editor extensions only adapt it; keep them
   thin.
-- A change to the language changes `docs/language.md` and the agent skill in `packages/core/skills/effect-lang` in the
-  same commit. The skill's `effect` code blocks must compile without diagnostics; `cargo test` checks them.
+- A change to the language changes `docs/spec.md`, `docs/language.md` and the agent skill in
+  `packages/core/skills/effect-lang` in the same commit. Their examples are tests: `cargo test` compiles them and
+  compares the output fragments and diagnostics written next to them, as the specification's "Reading the examples"
+  describes. No command rewrites them.
 - Every construct needs a fixture in `tests/fixtures` that type-checks through the content mapper and runs in
-  `tests/*.test.ts`. Deliberate type errors go in `tests/type-errors` with their expected line and column.
+  `tests/*.test.ts`. Deliberate type errors go in `tests/type-errors/cases.effect`, each marked
+  `// error TS2322 at 9` on its line. Every test names the sections of the specification it pins in a
+  `// spec: name` comment; `cargo test` fails when a section lacks a kind of test it needs.
 - After changing `crates/`, run `just wasm`: the content mapper and the Vite plugin load the compiler from
   `packages/core/dist`.
 - After changing `editors/tree-sitter-effect/grammar.js`, run `just grammar` and commit the generated `src/`. Then update

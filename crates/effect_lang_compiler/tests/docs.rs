@@ -158,3 +158,68 @@ fn fragments() {
         "1:5: effect1002: x"
     ));
 }
+
+/// The sections of the specification's table: name, needed kinds of tests.
+fn sections(spec: &str) -> Vec<(String, Vec<char>)> {
+    let table = &spec[spec
+        .find("### Sections")
+        .expect("the specification lists its sections")..];
+    table
+        .lines()
+        .filter(|l| l.starts_with("| [") || l.starts_with("| `"))
+        .filter_map(|l| {
+            let cells: Vec<&str> = l.split(" | ").collect();
+            let name = cells.get(1)?.trim_matches('`').to_string();
+            let needs = cells.get(2)?.trim_end_matches(" |").split(", ");
+            Some((name, needs.filter_map(|k| k.chars().next()).collect()))
+        })
+        .collect()
+}
+
+/// The section names of the `// spec:` comments in `text`.
+fn marks(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.trim_start().strip_prefix("// spec: "))
+        .flat_map(|names| names.split(", ").map(|n| n.trim().to_string()))
+        .collect()
+}
+
+#[test]
+fn every_section_has_the_tests_it_needs() {
+    let root = common::root();
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let sections = sections(&read("docs/spec.md"));
+    assert!(sections.len() > 15, "{} sections", sections.len());
+    let mut runtime = String::new();
+    for entry in std::fs::read_dir(root.join("tests")).unwrap().flatten() {
+        let path = entry.path();
+        if path.to_string_lossy().ends_with(".test.ts") {
+            runtime.push_str(&std::fs::read_to_string(path).unwrap());
+        }
+    }
+    let kinds = [
+        ('R', marks(&runtime)),
+        (
+            'D',
+            marks(&read("crates/effect_lang_compiler/tests/diagnostics.rs")),
+        ),
+        ('E', marks(&read("tests/type-errors/cases.effect"))),
+    ];
+    let mut failures = Vec::new();
+    for (kind, names) in &kinds {
+        for n in names {
+            if !sections.iter().any(|(s, _)| s == n) {
+                failures.push(format!("a {kind} test names `{n}`, which is not a section"));
+            }
+        }
+    }
+    for (name, needs) in &sections {
+        for need in needs {
+            let (_, names) = kinds.iter().find(|(k, _)| k == need).unwrap();
+            if !names.contains(name) {
+                failures.push(format!("section `{name}` has no {need} test"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -9,7 +9,7 @@ This document fixes, for every construct of the language:
 - **Compiles to**: the TypeScript the compiler generates.
 - **Rules**: what the compiler rejects, and with which message.
 - **Guarantees**: what `tsc` reports for it, and where.
-- **Tests**: which tests pin it now, and which are missing.
+- **Tests to add**: the tests it still lacks. The tests it has name it, as [Sections](#sections) describes.
 
 [The language reference](language.md) explains the language to its users and [the architecture](architecture.md) explains how
 the compiler is built. This document is the contract between the two: a change to a construct changes its section here
@@ -196,7 +196,7 @@ export const same = (a: number, b: number) => a == b && a != 0
 export const same = (a: number, b: number) => a === b && a !== 0
 ```
 
-**Tests.** Have: D `removed_typescript_syntax`, `type_assertions`, `unused_values`. Add: D for `!==`, generators,
+**Tests to add.** D for `!==`, generators,
 `namespace`, `declare`, decorators, and a braceless loop body.
 
 Newline rules, reserved names and the other lexical rules are syntax only; [the reference](language.md#lexical-rules)
@@ -241,7 +241,7 @@ const retried = $Effect.fn("retried")(function*(url: string) {
 **Rules.** A generic `fn` writes all of its signature or none of it. A named `fn` directly in a `layer` body is a method
 of the service.
 
-**Tests.** Have: R `b:add`, `b:anonymous`, `b:firstOf`, `b:pair`, `b:retried`. Add: R for `.pipe` that uses a parameter.
+**Tests to add.** R for `.pipe` that uses a parameter.
 
 ## Signatures
 
@@ -270,14 +270,12 @@ const name = $Effect.fn("name")(function*(id: string) {
 }) satisfies (...args: never) => $Effect.Effect<string, unknown, unknown> satisfies (...args: never) => $Effect.Effect<unknown, NotFound, unknown>
 ```
 
-**Rules.** A recursive `fn`, or a cycle of `fn`s, needs a full signature. Without one, `tsc` reports `TS7022` at the
-name and `TS7024` at `fn`.
-
 **Guarantees.** A body that fails with, or uses, something the signature does not list is `TS1360` at `throws` or
 `uses`. A wrong return value is `TS2345` at the value. A path that ends without `return` is `TS1360` at the result
-type.
+type. A recursive `fn`, or a cycle of `fn`s, needs a full signature: without one, `tsc` reports `TS7022` at the name
+and `TS7024` at `fn`.
 
-**Tests.** Have: R `b:typedResult`, `b:logged`, `b:checked`; E `tc:35`, `tc:43`, `tc:46`, `tc:108`, `tc:113`. Add: E for
+**Tests to add.** E for
 a mismatch in `uses`; R for a recursive `fn` with a full signature and for mutual recursion; E `TS7022` for a cycle.
 
 ## `!`
@@ -314,9 +312,6 @@ const user = Users.find("1")!
 **Guarantees.** `!` on anything but an effect is `TS2488` at the `!`, with the message
 `'!' expects an effect, but got: <type>`.
 
-**Tests.** Have: R throughout; E `tc:24` (a promise), `tc:76` (an `Option`); D `effects_outside_effectful_code`,
-`messages_for_newline_mistakes`.
-
 ## A call statement without `!`
 
 **Syntax.** In effectful code, a call or `new` used as a statement.
@@ -335,8 +330,6 @@ yield* $run(Users.save(user))
 
 **Guarantees.** A call that returns an effect is `TS1360` at the call:
 `'!' is missing, so this effect never runs`. A call whose type is `any` passes.
-
-**Tests.** Have: E `tc:96`.
 
 ## `await`, `await.signal` and the `try` marker
 
@@ -364,8 +357,7 @@ const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 **Guarantees.** They fail with `Cause.UnknownError`, which has the exception in `cause`; a `panic` stays a defect.
 `await` on an effect is `TS2769` at `await`.
 
-**Tests.** Have: R `e:fetchValue`, `e:parse`, `e:positiveLater`, `e:positiveMarked`; E `tc:28`; D for an operand that
-contains `!`. Add:
+**Tests to add.**
 
 - R that the failure is an `UnknownError` with the exception in `cause`;
 - R that `await.signal` aborts when the effect is interrupted (the current test does not check this);
@@ -409,7 +401,7 @@ function positive(n: number) {
 - A `throw` in a plain function is a JavaScript exception, which an enclosing `catch (e)` catches as an
   `UnknownError`.
 
-**Tests.** Have: R `e:lookup`, `e:lookupOrNull("boom")`, `e:positiveOrZero`, `e:positiveOrNull`, `i:unwrap`. Add:
+**Tests to add.**
 
 - R that a plain arrow's `throw` is caught by an enclosing `catch (e)`;
 - R for a plain `panic` of an `Error` value called from TypeScript.
@@ -511,8 +503,7 @@ try { Mail.send(user)! }
 - A misspelled tag, or one the block cannot fail with, is `TS1360` at the tag.
 - A field that not every tag of a shared binding has is `TS2339` at the field.
 
-**Tests.** Have: R `e:lookup`, `e:failure`, `e:either`, `e:parseOrDefault`, `e:greeting`; E `tc:82`, `tc:125`; D for the
-old forms, `catch (e: unknown)` and `catch ({ x })`. Add:
+**Tests to add.**
 
 - D for `try` without `catch`, for `catch (e)` that is not last, and for `catch (e: NotFound)`;
 - E for a correctly spelled tag the block cannot fail with;
@@ -618,10 +609,6 @@ fn load(id: string) {
   const user = $1.$v
 ```
 
-
-**Tests.** Have: R `e:early`, `e:tailTry`, `e:firstFound`, `e:greeting`, `e:lastFound`, `e:nested`,
-`r:measuredInScope`; D `blocks_do_not_assign_outer_variables`.
-
 ## Blocks used as values
 
 **Syntax.** `try`, `scope`, `match` and `each` give a value where it is used: after `=`, after `return`, as an argument
@@ -674,8 +661,7 @@ return $2
 
 A value block whose last line is an `if`, a loop, a declaration or nothing is an error.
 
-**Tests.** Have: R `b:sumUntilZero`, `b:objectOrder`, `b:keyBeforeValue`, `b:assignsOnlyWhenNeeded`, `e:nestedAssign`;
-D `blocks_used_as_values`, `places_that_cannot_hold_blocks`. Add:
+**Tests to add.**
 
 - R for a block on the right of `&&`, `||` and `??`, in a branch of `? :`, and on the right of `&&=` and `||=`. The
   test must show that the block does not run when the operator skips it.
@@ -714,7 +700,7 @@ while (true) {
 
 **Rules.** `if` and `for` cannot be used as values. A comma expression is allowed only in a counting `for`'s update.
 
-**Tests.** Have: R `b:countdown`, `b:countSkipping`; D `if_and_for_are_statements`. Add: R for `while` with a block
+**Tests to add.** R for `while` with a block
 condition; R for `else if`; D for a comma expression outside a `for` update.
 
 ## `defer`, `release` and `scope`
@@ -791,14 +777,11 @@ for (const path of paths) {
 }
 ```
 
-**Tests.** Have: R `r:build`, `r:eachWithCleanup`, `r:readFile`, `r:copyFiles`, `r:scopeOrder`, `r:deferUsesAService`,
-`r:open`. Add:
+**Tests to add.**
 
 - R that a failing `defer` or `release` becomes a defect;
 - R for a `release` body that runs an effect;
 - D for `release` after `let` and for `return` in `release`.
-
-D `defer_stands_directly_in_a_body` pins the rule of D2.
 
 ## `each`, `for … par`, `each … par` and `par`
 
@@ -837,7 +820,7 @@ fn names(ids: string[]) {
 - A `par` body cannot `break` or `return`.
 - `par` needs a limit: a number, an expression in parentheses, or `Infinity`.
 
-**Tests.** Have: R `b:evens`, `b:doubled`, `b:doubledPar`, `r:collectParallel`, `r:reserveAll`, `r:both`; D `loops`. Add:
+**Tests to add.**
 
 - R that `par N` with a finite `N` never runs more than `N` bodies at once;
 - R that `each … par` keeps input order when bodies finish out of order;
@@ -914,8 +897,7 @@ const isOther = (p?: Payment) => !$is(p?.method, ["Card", "Transfer"])
 - A misspelled tag after `is … |` is `TS2820` at the tag.
 - `is` narrows as `_tag ===` does.
 
-**Tests.** Have: R `d:status`, `d:describe`, `d:kind`, `d:tagOf`, `d:narrow`, `d:cashless`, `d:account`, `d:paysCash`,
-`e:required`, `b:firstLong`, `b:sumUntilZero`; E `tc:31`, `tc:89`, `tc:116`; D for duplicates and bindings. Add:
+**Tests to add.**
 
 - R for `is` on errors;
 - E for a single misspelled `is .X`;
@@ -942,7 +924,7 @@ const c = Payment.Card({ last4: "4242" })
 
 **Guarantees.** A misspelled short form is `TS2322` at the name where a type is expected.
 
-**Tests.** Have: R `d:full`, `d:make`, `d:cash`; E `tc:93`; D `variants`. Add: R for a short form as an argument and for
+**Tests to add.** R for a short form as an argument and for
 `Payment.Card` as a function value.
 
 ## Data
@@ -1025,8 +1007,7 @@ struct Shape { corners: Map<string, number> }
 - A wrong field value in `new` is `TS2322` at the field.
 - A `message` getter that does not return a string is `TS2416` at `message`.
 
-**Tests.** Have: R `d:make`, `d:roundTrip`, `d:decodeContact`, `d:Money`, `d:Missing`, recursive declarations; E
-`tc:62`, `tc:132`; D `schemas`, `fields`, `getters`. Add:
+**Tests to add.**
 
 - R for the JSON form: a `Date` as an ISO string, `bigint` and `URL` as strings, an optional `undefined` as `null`,
   and `decode` accepting `null`;
@@ -1094,8 +1075,7 @@ file has the same keys in `tsc`, in a bundle and under `effect-lang`.
 - A wrong method type is `TS2322` at the method.
 - An extra method of an imported service is `TS2339` at its `fn`.
 
-**Tests.** Have: R `s`, `g`, `i:GreeterLive`; E `tc:53`, `tc:73`, `tc:105`; D `helpers_in_layers`, `layers_and_enums`.
-Add:
+**Tests to add.**
 
 - R that a layer without parameters is built once, and that a layer with parameters builds a service per call;
 - R for `const log = Log!` in a layer body;
@@ -1144,6 +1124,34 @@ What `tsc` reports differs from the corresponding TypeScript in these cases, and
 | Type check | `tests/fixtures` through `tsc` | that accepted code type-checks |
 | Runtime | `tests/*.test.ts` | the behaviour each section describes |
 | Formatter | `tests/format.rs` | layout, and that formatting changes no tree and no diagnostic, on the fixtures and the examples |
+
+### Sections
+
+Each test names the sections it pins in a comment, `// spec: try, blocks`: above a `test(…)` in `tests/*.test.ts`
+(R, a runtime test), above a `#[test]` in `crates/effect_lang_compiler/tests/diagnostics.rs` (D), or above a case in
+`tests/type-errors/cases.effect` (E). `tests/docs.rs` checks that each name is in this table and that each section has
+the kinds of tests it needs: a runtime test always, a diagnostics test when it has **Rules**, and a type-error test
+when `tsc` reports its **Guarantees**.
+
+| Section | Name | Needs |
+|---|---|---|
+| [Removed TypeScript](#removed-typescript) | `typescript` | R, D |
+| [`fn`](#fn) | `fn` | R, D |
+| [Signatures](#signatures) | `signatures` | R, E |
+| [`!`](#-) | `run` | R, D, E |
+| [A call statement without `!`](#a-call-statement-without-) | `statements` | R, E |
+| [`await`, `await.signal` and the `try` marker](#await-awaitsignal-and-the-try-marker) | `await` | R, D, E |
+| [`throw` and `panic`](#throw-and-panic) | `throw` | R |
+| [`try` and `catch`](#try-and-catch) | `try` | R, D, E |
+| [Blocks](#blocks) | `blocks` | R, D |
+| [Blocks used as values](#blocks-used-as-values) | `values` | R, D |
+| [`if` and loops](#if-and-loops) | `loops` | R, D |
+| [`defer`, `release` and `scope`](#defer-release-and-scope) | `resources` | R, D |
+| [`each`, `for … par`, `each … par` and `par`](#each-for--par-each--par-and-par) | `par` | R, D |
+| [`match`, patterns and `is`](#match-patterns-and-is) | `match` | R, D, E |
+| [Variants](#variants) | `variants` | R, D, E |
+| [Data](#data) | `data` | R, D, E |
+| [Services and layers](#services-and-layers) | `services` | R, D, E |
 
 ### Fixes found by the coverage audit
 

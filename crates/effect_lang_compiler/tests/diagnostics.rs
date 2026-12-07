@@ -21,6 +21,7 @@ fn valid(src: &str) {
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
 }
 
+// spec: typescript, services
 #[test]
 fn reserved_names() {
     check("const match = 1", RESERVED, "match");
@@ -31,6 +32,7 @@ fn reserved_names() {
     check("service S {\n  fn use(): void\n}", RESERVED, "use");
 }
 
+// spec: typescript, try
 #[test]
 fn removed_typescript_syntax() {
     check("const a = b === c", REMOVED, "===");
@@ -52,6 +54,7 @@ fn removed_typescript_syntax() {
     check("const f = async () => 1", REMOVED, "async");
 }
 
+// spec: typescript
 #[test]
 fn type_assertions() {
     check("const a = b as string", REMOVED, "as");
@@ -62,12 +65,14 @@ fn type_assertions() {
     valid("const id = <T>(x: T) => x");
 }
 
+// spec: loops
 #[test]
 fn if_and_for_are_statements() {
     check("const a = if (b) { c } else { d }", REMOVED, "if");
     check("const a = for (const x of xs) { x }", REMOVED, "for");
 }
 
+// spec: run, await, resources, par
 #[test]
 fn effects_outside_effectful_code() {
     check("g()!", MISPLACED, "!");
@@ -83,6 +88,7 @@ fn effects_outside_effectful_code() {
     );
 }
 
+// spec: variants
 #[test]
 fn variants() {
     check("fn f(p: P) {\n  return p == .Cash()\n}", MISPLACED, "==");
@@ -94,6 +100,7 @@ fn variants() {
     );
 }
 
+// spec: typescript, par, match
 #[test]
 fn unused_values() {
     check("fn f(x: number) {\n  x * 2\n}", UNUSED, "x * 2");
@@ -111,6 +118,7 @@ fn unused_values() {
     );
 }
 
+// spec: values
 #[test]
 fn blocks_used_as_values() {
     check(
@@ -140,6 +148,7 @@ fn blocks_used_as_values() {
     );
 }
 
+// spec: par, resources, try
 #[test]
 fn loops() {
     check(
@@ -171,6 +180,7 @@ fn loops() {
     check("break", MISPLACED, "break");
 }
 
+// spec: data
 #[test]
 fn schemas() {
     check("struct S { f: () => void }", SCHEMA, "(");
@@ -206,6 +216,7 @@ fn valid_code_has_no_diagnostics() {
     );
 }
 
+// spec: values, match, typescript
 #[test]
 fn statements_where_values_go() {
     use effect_lang_compiler::diagnostics::SYNTAX;
@@ -229,6 +240,7 @@ fn statements_where_values_go() {
     valid("const o = { return: 1, default: 2, throw: 3 }\nconst p = o.return + o.throw");
 }
 
+// spec: match, try, par, run
 #[test]
 fn messages_for_near_misses() {
     use effect_lang_compiler::diagnostics::SYNTAX;
@@ -269,6 +281,7 @@ fn messages_for_near_misses() {
     );
 }
 
+// spec: match
 #[test]
 fn several_patterns_and_jumps_in_arms() {
     valid(
@@ -291,6 +304,7 @@ fn several_patterns_and_jumps_in_arms() {
     );
 }
 
+// spec: services
 #[test]
 fn helpers_in_layers() {
     check(
@@ -305,6 +319,7 @@ fn helpers_in_layers() {
     valid("import { C } from \"./c.effect\"\nlayer L: C {\n  fn anything() { return 1 }\n}");
 }
 
+// spec: services, data
 #[test]
 fn layers_and_enums() {
     check(
@@ -329,6 +344,7 @@ fn layers_and_enums() {
     );
 }
 
+// spec: data
 #[test]
 fn fields() {
     let src = "struct A {\n  x: [string, number]\n  y: Record<string, number>\n  f: (a: number) => string\n  z: string\n}";
@@ -352,6 +368,7 @@ fn fields() {
     );
 }
 
+// spec: data
 #[test]
 fn getters() {
     valid(
@@ -379,6 +396,20 @@ fn getters() {
     );
 }
 
+// spec: fn
+#[test]
+fn generic_fn_signatures() {
+    // The checks of a partial signature stand outside the function, where its type parameters
+    // do not exist.
+    check(
+        "fn first<A>(xs: readonly A[]): A {\n  return xs[0]\n}",
+        MISPLACED,
+        "<A>",
+    );
+    valid("fn first<A>(xs: readonly A[]): A throws never uses never {\n  return xs[0]\n}");
+}
+
+// spec: fn, resources, match
 #[test]
 fn newer_valid_forms() {
     valid("fn first<A>(xs: readonly A[]) {\n  return xs[0]\n}");
@@ -389,6 +420,7 @@ fn newer_valid_forms() {
     valid("enum P { A, B }\ninterface O { p?: P }\nconst f = (o?: O) => o?.p is .A");
 }
 
+// spec: typescript
 #[test]
 fn typescript_forms_that_work() {
     valid("const g = () => {\n  return;\n}");
@@ -401,6 +433,7 @@ fn typescript_forms_that_work() {
     valid("const only = (k: number) => match (k) {\n  _ => \"x\",\n}");
 }
 
+// spec: values
 #[test]
 fn places_that_cannot_hold_blocks() {
     check(
@@ -435,6 +468,7 @@ fn places_that_cannot_hold_blocks() {
     );
 }
 
+// spec: run, resources
 #[test]
 fn messages_for_newline_mistakes() {
     use effect_lang_compiler::diagnostics::SYNTAX;

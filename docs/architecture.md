@@ -181,8 +181,13 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   checks the output fragments and diagnostics written next to it; the specification's
   [Reading the examples](spec.md#reading-the-examples) gives the marks. No command rewrites them, so a change to the
   generated code is a change to the specification.
-- **Type fixtures.** `tests/fixtures` must type-check through the content mapper with no errors.
-  `tests/type-errors` holds deliberate mistakes; `tests/type-errors.test.ts` asserts the line and column of each.
+- **Type fixtures.** `tests/fixtures` must type-check through the content mapper with no errors. Their files follow
+  the sections of the specification, each with a test file of the same name. `tests/type-errors/cases.effect` holds
+  deliberate mistakes, each marked with the code and column `tsc` must report on its line;
+  `tests/type-errors.test.ts` compares the marks with what `tsc` reports.
+- **Sections.** Each runtime, diagnostics and type-error test names the sections of the specification it pins in a
+  `// spec:` comment, and `tests/docs.rs` checks that every section has the kinds of tests the specification's
+  [table](spec.md#sections) asks for.
 - **Runtime tests.** Vitest imports the fixtures through the Vite plugin and runs them against Effect 4.
   The Vite plugin adds a hash of the compiler to the key of Vitest's module cache, so a rebuilt compiler is not
   answered with output cached from an older one.

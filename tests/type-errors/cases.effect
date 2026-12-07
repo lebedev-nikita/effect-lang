@@ -1,3 +1,6 @@
+// Deliberate type errors. Each error that tsc must report is marked by a comment: after code, the
+// comment marks its own line, and alone on a line with `^`, the line above. It names the code and the
+// column, as `error TS2322 at 9`; tests/type-errors.test.ts compares the marks with what tsc reports.
 import { Effect, Option } from "effect"
 import { Remote } from "./services.effect"
 
@@ -15,52 +18,67 @@ service Users {
   fn find(id: string): string throws NotFound
 }
 
+// spec: typescript
 fn wrongType(): number {
-  const n: number = "one"
+  const n: number = "one" // error TS2322 at 9
   return n
 }
 
+// spec: run
 fn runsAPromise() {
-  return Promise.resolve(1)!
+  return Promise.resolve(1)! // error TS2488 at 28
 }
 
+// spec: await
 fn awaitsAnEffect() {
-  return await Effect.succeed(1)
+  return await Effect.succeed(1) // error TS2769 at 10
 }
 
+// spec: match
 const missingArm = (p: Payment) => match (p) {
+  // error ^ TS2345 at 36
   .Card({ last4 }) => last4,
 }
 
+// spec: signatures
 fn declaredErrors(id: string) throws NotFound {
+  // error ^ TS1360 at 38
   if (id == "") {
     throw new Timeout({})
   }
   return id
 }
 
+// spec: signatures
 fn wrongReturn(n: number): string {
-  return n
+  return n // error TS2345 at 10
 }
 
+// spec: signatures
 fn missingReturn(n: number): string {
+  // error ^ TS1360 at 30
   if (n > 0) {
     return "positive"
   }
 }
 
+// spec: services
 layer UsersWrong: Users {
   fn find(id) {
+    // error ^ TS2322 at 6
     return id.length
   }
 }
 
+// spec: typescript
 fn unknownName() {
-  missing()
+  missing() // error TS2304 at 3
 }
 
-const badField = new NotFound({ id: 1 })
+// spec: data
+const badField = new NotFound({ id: 1 }) // error TS2322 at 33
 
+// spec: services
 service Counter {
   fn count(): number
   fn reset()
@@ -70,51 +88,63 @@ layer CounterPartial: Counter {
   fn count() {
     return 1
   }
-}
+} // error TS2741 at 1
 
+// spec: run
 fn runsAnOption(xs: number[]) {
-  return Option.fromNullishOr(xs[0])!
+  return Option.fromNullishOr(xs[0])! // error TS2488 at 37
 }
 
+// spec: try
 fn misspelledCatch(id: string) {
   return try {
     Users.find(id)!
   } catch .NotFoud {
+    // error ^ TS1360 at 12
     ""
   }
 }
 
+// spec: match
 const misspelledPattern = (p: Payment) => match (p) {
   .Card => 1,
-  .Csh => 2,
+  .Csh => 2, // error TS2367 at 4
   _ => 3,
 }
 
-const misspelledVariant: Payment = .Cahs()
+// spec: variants
+const misspelledVariant: Payment = .Cahs() // error TS2322 at 37
 
+// spec: statements
 fn droppedEffect() {
-  Effect.log("never runs")
+  Effect.log("never runs") // error TS1360 at 3
   return 1
 }
 
+// spec: services
 layer CounterExtra: Remote {
   fn count() {
     return 1
   }
   fn reset() {}
-  fn extra() {}
-}
+  fn extra() {} // error TS2339 at 3
+} // error TS2353 at 1
 
+// spec: signatures
 fn recursive(n: number) {
+  // error ^ TS7022 at 4, TS7024 at 1
   return n <= 0 ? 0 : recursive(n - 1)!
 }
 
+// spec: signatures
 fn fullSignature(): string throws never uses never {
-  return 1
+  return 1 // error TS2322 at 3
 }
 
-const misspelledAlternative = (p: Payment) => p is .Card | .Csh
+// spec: match
+const misspelledAlternative = (p: Payment) => p is .Card | .Csh // error TS2820 at 61
 
+// spec: try
 fn sharedBinding(slow: boolean) {
   return try {
     if (slow) {
@@ -122,14 +152,16 @@ fn sharedBinding(slow: boolean) {
     }
     Users.find("1")!
   } catch (e: .NotFound | .Timeout) {
-    e.id
+    e.id // error TS2339 at 7
   }
 }
 
+// spec: data
 error WrongMessage {
   id: string
 
   get message() {
+    // error ^ TS2416 at 7
     return 1
   }
 }

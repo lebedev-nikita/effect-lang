@@ -185,3 +185,7 @@ export error Missing {
     return `${this.id} is missing`
   }
 }
+
+export struct Symbol {
+  ticker: string
+}

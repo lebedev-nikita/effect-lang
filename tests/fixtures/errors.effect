@@ -1,14 +1,18 @@
+// `throw`, `panic`, `try` and `catch`, `await` and the `try` marker.
 import { Effect, Option } from "effect"
 
 export error NotFound {
   id: string
 }
+
 export error Banned {
   reason: string
 }
+
 export error Timeout {
   after: number
 }
+
 export error Refused {
   reason: string
 }
@@ -89,29 +93,6 @@ export fn notify(id: string, log: string[]) {
   return log
 }
 
-// Inside a block used as a value, statements are allowed before the last line.
-export fn early(id: string) {
-  const user = try {
-    if (id == "root") {
-      return "admin"
-    }
-    const found = find(id)!
-    found.length > 6 ? "long" : found
-  } catch .NotFound {
-    "guest"
-  }
-  return `hello, ${user}`
-}
-
-// A `try` statement that ends the function passes `return` through.
-export fn tailTry(id: string) {
-  try {
-    return find(id)!
-  } catch .NotFound {
-    return null
-  }
-}
-
 export fn greeting(id: string) {
   const user = try {
     find(id)!
@@ -135,22 +116,6 @@ export fn parseOrDefault(text: string) {
   } catch (e) {
     e._tag
   }
-}
-
-export fn firstFound(ids: string[]) {
-  const found: string[] = []
-  for (const id of ids) {
-    try {
-      found.push(find(id)!)
-    } catch .NotFound {
-      continue
-    } catch .Banned {
-      break
-    } catch .Timeout {
-      return "timeout"
-    }
-  }
-  return found.join(",")
 }
 
 const delayed = (value: string, signal?: AbortSignal) =>
@@ -216,41 +181,4 @@ const later = (n: number): Promise<number> =>
 
 export fn positiveLater(n: number) {
   return await later(n)
-}
-
-// `continue` and `break` leave the loop from inside a `try`, whose value the loop keeps.
-export fn lastFound(ids: string[]) {
-  let last: string | undefined
-  let seen = 0
-  for (const id of ids) {
-    last = try {
-      find(id)!
-    } catch .NotFound {
-      continue
-    } catch .Timeout {
-      "timeout"
-    }
-    if (last == "timeout") {
-      break
-    }
-    seen += 1
-    if (id == "stop") {
-      break
-    }
-  }
-  return `${last} ${seen}`
-}
-
-// The inner `try` is the value of the outer one.
-export fn nested(id: string) {
-  const [user, step] = try {
-    try {
-      [find(id)!, 1] as const
-    } catch .NotFound {
-      ["guest", 2] as const
-    }
-  } catch .Timeout {
-    ["slow", 3] as const
-  }
-  return `${user.toUpperCase()} ${step}`
 }

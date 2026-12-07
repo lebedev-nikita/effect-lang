@@ -1,3 +1,4 @@
+// `defer`, `release` and `scope`.
 import { Effect, Ref } from "effect"
 
 export interface Handle {
@@ -62,21 +63,6 @@ export fn copyFiles(paths: string[], log: string[]) {
   log.push("copied")
 }
 
-const delay = (ms: number, value: string) => Effect.sleep(`${ms} millis`).pipe(Effect.as(value))
-
-export fn collectSequential(ids: string[]) {
-  const items = each (const id of ids) {
-    delay(1, id.toUpperCase())!
-  }
-  return items.join("")
-}
-
-export fn collectParallel(ids: string[]) {
-  return each (const id of ids) par 2 {
-    delay(5, id)!
-  }
-}
-
 // `each` as the value of a `scope`: the files stay open until the list is built.
 export fn readAll(paths: string[], log: string[]) {
   return scope {
@@ -88,21 +74,6 @@ export fn readAll(paths: string[], log: string[]) {
       file.path.toUpperCase()
     }
   }
-}
-
-export fn reserveAll(ids: string[], log: string[]) {
-  for (const id of ids) par Infinity {
-    if (id == "x") {
-      continue
-    }
-    log.push(delay(1, id)!)
-  }
-  return log.length
-}
-
-export fn both() {
-  const [a, b] = par(delay(5, "a"), delay(1, "b"))!
-  return `${a}${b}`
 }
 
 export service Journal {

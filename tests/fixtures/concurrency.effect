@@ -1,0 +1,60 @@
+// `each`, `each … par`, `for … par` and `par()`.
+import { Effect } from "effect"
+import { add } from "./functions.effect"
+
+// `each` makes a list; `continue` skips an element and `break` stops.
+export const evens = (xs: number[]) => each (const x of xs) {
+  if (x % 2 != 0) {
+    continue
+  }
+  if (x > 10) {
+    break
+  }
+  x * 10
+}
+
+export fn doubled(xs: number[]) {
+  return each (const x of xs) {
+    add(x, x)!
+  }
+}
+
+export fn doubledPar(xs: number[]) {
+  const ys = each (const x of xs) par 2 {
+    if (x == 0) {
+      continue
+    }
+    add(x, x)!
+  }
+  return ys
+}
+
+const delay = (ms: number, value: string) => Effect.sleep(`${ms} millis`).pipe(Effect.as(value))
+
+export fn collectSequential(ids: string[]) {
+  const items = each (const id of ids) {
+    delay(1, id.toUpperCase())!
+  }
+  return items.join("")
+}
+
+export fn collectParallel(ids: string[]) {
+  return each (const id of ids) par 2 {
+    delay(5, id)!
+  }
+}
+
+export fn reserveAll(ids: string[], log: string[]) {
+  for (const id of ids) par Infinity {
+    if (id == "x") {
+      continue
+    }
+    log.push(delay(1, id)!)
+  }
+  return log.length
+}
+
+export fn both() {
+  const [a, b] = par(delay(5, "a"), delay(1, "b"))!
+  return `${a}${b}`
+}

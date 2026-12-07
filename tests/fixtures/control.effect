@@ -1,0 +1,71 @@
+// `if`, loops, and jumps as `match` arms.
+
+export fn firstEven(xs: number[]) {
+  for (const x of xs) {
+    if (x % 2 == 0) {
+      return x
+    }
+  }
+  return -1
+}
+
+export fn countdown(from: number) {
+  const seen: number[] = []
+  let n = from
+  while (n) {
+    seen.push(n)
+    n -= 1
+  }
+  do {
+    seen.push(n)
+  } while (n != 0)
+  for (let i = 0; i < 3; i++) {
+    if (i == 1) {
+      continue
+    }
+    seen.push(i * 10)
+  }
+  return seen
+}
+
+// `break`, `continue` and `return` can be a whole match arm.
+export const sumUntilZero = (xs: number[]) => {
+  let total = 0
+  for (const x of xs) {
+    total += match (x) {
+      0 => break,
+      -1 => continue,
+      _ => x,
+    }
+  }
+  return total
+}
+
+export fn firstLong(words: string[]) {
+  for (const w of words) {
+    match (w.length > 3) {
+      true => return w,
+      false => continue,
+    }
+  }
+  return "none"
+}
+
+// A `do … while` condition can be a block: it runs after the body, also after `continue`.
+export const countSkipping = (limit: number) => {
+  let i = 0
+  let seen = 0
+  do {
+    i++
+    if (i == 2) {
+      continue
+    }
+    seen++
+  } while (
+    match (i < limit) {
+      true => true,
+      false => false,
+    }
+  )
+  return [i, seen]
+}
