@@ -204,14 +204,28 @@ impl<'a> Parser<'a> {
     }
 
     pub fn check_binding(&mut self, s: Span) {
+        self.check_name(s, false);
+    }
+
+    /// A name that an import binds, which `as` can rename.
+    fn import_binding(&mut self) -> PResult<Span> {
+        let s = self.ident()?;
+        self.check_name(s, true);
+        Ok(s)
+    }
+
+    fn check_name(&mut self, s: Span, import: bool) {
         let name = s.text(self.src);
         if RESERVED_WORDS.contains(&name) {
-            self.diags.push(Diagnostic::new(
-                RESERVED,
-                format!("'{name}' is a reserved word; choose another name, or rename it with 'as' when importing"),
-                s.start,
-                s.end,
-            ));
+            let message = if import {
+                format!(
+                    "'{name}' is a reserved word; choose another name, or rename it with 'as' when importing"
+                )
+            } else {
+                format!("'{name}' is a reserved word; choose another name")
+            };
+            self.diags
+                .push(Diagnostic::new(RESERVED, message, s.start, s.end));
         } else if name.starts_with('$') {
             self.diags.push(Diagnostic::new(
                 RESERVED,
@@ -2754,14 +2768,14 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         if self.tok().kind == TokenKind::Ident && !self.is("from") {
-            let s = self.binding_ident()?;
+            let s = self.import_binding()?;
             bindings.push((s, all_type));
             self.eat(",");
         }
         if self.is("*") {
             self.bump();
             self.expect("as")?;
-            let s = self.binding_ident()?;
+            let s = self.import_binding()?;
             bindings.push((s, all_type));
         } else if self.is("{") {
             self.bump();
@@ -2786,7 +2800,7 @@ impl<'a> Parser<'a> {
                     } else {
                         name
                     };
-                    p.check_binding(local);
+                    p.check_name(local, true);
                     bindings.push((local, ty));
                     if p.eat(",").is_none() {
                         break;

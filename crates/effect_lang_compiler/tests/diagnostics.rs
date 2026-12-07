@@ -32,6 +32,33 @@ fn reserved_names() {
     check("service S {\n  fn use(): void\n}", RESERVED, "use");
 }
 
+// spec: typescript
+#[test]
+fn reserved_names_suggest_as_only_in_imports() {
+    let message = |src: &str| {
+        let out = compile(src, &Options::default());
+        let d = out.diagnostics.iter().find(|d| d.code == RESERVED);
+        d.map(|d| d.message.clone()).unwrap_or_default()
+    };
+    let rename =
+        "'error' is a reserved word; choose another name, or rename it with 'as' when importing";
+    let choose = "'error' is a reserved word; choose another name";
+    assert_eq!(message("import { error } from \"x\""), rename);
+    assert_eq!(message("import { x as error } from \"x\""), rename);
+    assert_eq!(message("import error from \"x\""), rename);
+    assert_eq!(message("import * as error from \"x\""), rename);
+    assert_eq!(message("const error = 1"), choose);
+    assert_eq!(message("const { error } = result"), choose);
+    assert_eq!(message("const f = (error: Error) => error"), choose);
+    assert_eq!(message("const f = error => error"), choose);
+    assert_eq!(message("fn f(error: string) { return error }"), choose);
+    assert_eq!(message("function error() {}"), choose);
+    assert_eq!(
+        message("fn f() {\n  try { g()! } catch (error) { return 1 }\n}"),
+        choose
+    );
+}
+
 // spec: typescript, try
 #[test]
 fn removed_typescript_syntax() {
