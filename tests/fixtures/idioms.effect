@@ -147,19 +147,16 @@ export interface Counter {
 
 export const Counter = Context.Service<Counter>("app/Counter")
 
-export const CounterLive = Layer.effect(
-  Counter,
-  fn () {
-    const state = { current: 10 }
-    return Counter.of({
-      start: state.current,
-      next: fn (step) {
-        state.current += step
-        return state.current
-      },
-    })
-  }(),
-)
+export const CounterLive = Layer.effect(Counter, fn () {
+  const state = { current: 10 }
+  return Counter.of({
+    start: state.current,
+    next: fn (step) {
+      state.current += step
+      return state.current
+    },
+  })
+}())
 
 export fn count() {
   const counter = Counter!

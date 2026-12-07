@@ -519,6 +519,10 @@ fn comments_before_catch_move_into_its_block() {
 fn catch_without_a_binding() {
     assert_eq!(
         fmt("fn f() {\n  return try { g()! } catch .C { 0 } catch    { 1 }\n}"),
+        "fn f() {\n  return try { g()! } catch .C { 0 } catch { 1 }\n}\n"
+    );
+    assert_eq!(
+        fmt("fn f() {\n  return try {\n g()! } catch .C { 0 } catch    { 1 }\n}"),
         "fn f() {\n  return try {\n    g()!\n  } catch .C {\n    0\n  } catch {\n    1\n  }\n}\n"
     );
     assert_eq!(
