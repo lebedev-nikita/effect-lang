@@ -316,6 +316,22 @@ fn hugged_argument_whose_body_breaks() {
 }
 
 #[test]
+fn hugged_functions_keep_their_code() {
+    // A function argument on the line of its call is printed by the code that prints every
+    // function: with its `.pipe(…)` and its type parameters.
+    let piped = "it.effect(\"x\", fn () {\n  Effect.void!\n}.pipe(Effect.provide(live)))\n";
+    assert_eq!(fmt(piped), piped);
+    assert_eq!(
+        fmt("run(fn (a: number) { return a }.pipe(Effect.retry({ times: 2 })), 1)"),
+        "run(fn (a: number) {\n  return a\n}.pipe(Effect.retry({ times: 2 })), 1)\n"
+    );
+    assert_eq!(
+        fmt("run(fn <A>(a: A): A { return a })"),
+        "run(fn <A>(a: A): A {\n  return a\n})\n"
+    );
+}
+
+#[test]
 fn getters_and_catch() {
     assert_eq!(
         fmt("error E { id: string, get message() { return this.id } }"),
@@ -547,6 +563,12 @@ fn sizes(xs: Shape[]) {
   }
   return try { find()! } catch ({ id }: .Gone | .Missing) { id } catch .Other | .Late { 0 } catch (e) { 1 }
 }
+
+it.effect("pipe", fn () {
+  Effect.void!
+}.pipe(Effect.provide(live)))
+run(fn <A>(a: A): A { return a }.pipe(Effect.retry({ times: 2 })), 1)
+const hugged = list.map(function <T>(x: T): T { return x })
 
 export default chains
 // The end.

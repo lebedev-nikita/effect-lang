@@ -430,8 +430,8 @@ impl<'a> Printer<'a> {
                 release,
                 ..
             } => self.var(*kind, decls, release.as_ref(), true),
-            StmtKind::Fn(f) => self.fn_def(f),
-            StmtKind::Function(f) => self.function(f),
+            StmtKind::Fn(f) => self.fn_def(f, false),
+            StmtKind::Function(f) => self.function(f, false),
             StmtKind::If(n) => self.if_node(n),
             StmtKind::ForOf(f) => self.for_of(f, "for"),
             StmtKind::ForC {
@@ -753,7 +753,9 @@ impl<'a> Printer<'a> {
 
     // ---------------------------------------------------------------- declarations
 
-    fn fn_def(&mut self, f: &FnDef) -> Doc {
+    /// An `fn`. `hugged` keeps the parameters on one line, for an argument that stays on the line
+    /// of its call.
+    fn fn_def(&mut self, f: &FnDef, hugged: bool) -> Doc {
         let name = match f.name {
             Some(n) => cat!["fn ", self.src_doc(n)],
             None => Doc::from("fn "),
@@ -762,7 +764,7 @@ impl<'a> Printer<'a> {
             Some(tp) => cat![name, self.ty(tp)],
             None => name,
         };
-        let params = self.params(&f.params);
+        let params = self.fn_params(&f.params, hugged);
         let sig = self.signature(&f.sig);
         let mut d = cat![name, params, sig, " ", self.block(&f.body)];
         if let Some((_, args, parens)) = &f.pipe {
@@ -790,22 +792,35 @@ impl<'a> Printer<'a> {
         cat![result, group(indent(concat(clauses)))]
     }
 
-    fn function(&mut self, f: &Func) -> Doc {
+    /// A `function`; `hugged` as for [`Printer::fn_def`].
+    fn function(&mut self, f: &Func, hugged: bool) -> Doc {
         let mut d = Doc::from("function");
         if let Some(n) = f.name {
             d = cat![d, " ", self.src_doc(n)];
         }
-        if let Some(tp) = f.type_params {
-            d = cat![d, self.ty(tp)];
-        }
-        d = cat![d, self.params(&f.params)];
-        if let Some(r) = f.ret {
-            d = cat![d, ": ", self.ty(r)];
-        }
+        d = cat![d, self.func_head(f, hugged)];
         match &f.body {
             Body::Block(b) => cat![d, " ", self.block(b)],
             Body::Expr(e) => cat![d, " ", self.expr(e)],
         }
+    }
+
+    /// The type parameters, parameters and result type of a `function` or an arrow function.
+    fn func_head(&mut self, f: &Func, hugged: bool) -> Doc {
+        let mut head = NIL;
+        if let Some(tp) = f.type_params {
+            head = self.ty(tp);
+        }
+        head = cat![head, self.fn_params(&f.params, hugged)];
+        if let Some(r) = f.ret {
+            head = cat![head, ": ", self.ty(r)];
+        }
+        head
+    }
+
+    fn fn_params(&mut self, p: &Params, hugged: bool) -> Doc {
+        let d = self.params(p);
+        if hugged { remove_lines(&d) } else { d }
     }
 
     fn data(&mut self, kw: &str, d: &DataDecl) -> Doc {
@@ -1204,8 +1219,8 @@ impl<'a> Printer<'a> {
             ExprKind::Object(props) => self.object(e.span, props),
             ExprKind::Paren(inner) => self.paren(inner),
             ExprKind::Arrow(f) => self.arrow(f),
-            ExprKind::Function(f) => self.function(f),
-            ExprKind::Fn(f) => self.fn_def(f),
+            ExprKind::Function(f) => self.function(f, false),
+            ExprKind::Fn(f) => self.fn_def(f, false),
             ExprKind::Member { .. }
             | ExprKind::Index { .. }
             | ExprKind::Call { .. }
@@ -1456,17 +1471,11 @@ impl<'a> Printer<'a> {
                 ..
             } => {
                 let k = self.prop_key(key);
-                let mut d = match accessor {
+                let d = match accessor {
                     Some(a) => cat![self.src_doc(*a), " ", k],
                     None => k,
                 };
-                if let Some(tp) = func.type_params {
-                    d = cat![d, self.ty(tp)];
-                }
-                d = cat![d, self.params(&func.params)];
-                if let Some(r) = func.ret {
-                    d = cat![d, ": ", self.ty(r)];
-                }
+                let d = cat![d, self.func_head(func, false)];
                 match &func.body {
                     Body::Block(b) => cat![d, " ", self.block(b)],
                     Body::Expr(e) => cat![d, " ", self.expr(e)],
@@ -1476,14 +1485,7 @@ impl<'a> Printer<'a> {
     }
 
     fn arrow(&mut self, f: &Func) -> Doc {
-        let mut head = NIL;
-        if let Some(tp) = f.type_params {
-            head = self.ty(tp);
-        }
-        head = cat![head, self.params(&f.params)];
-        if let Some(r) = f.ret {
-            head = cat![head, ": ", self.ty(r)];
-        }
+        let head = self.func_head(f, false);
         match &f.body {
             Body::Block(b) => cat![head, " => ", self.block(b)],
             Body::Expr(e) => group(cat![head, " =>", self.arrow_body(e)]),
@@ -1493,22 +1495,12 @@ impl<'a> Printer<'a> {
     /// A function argument printed to stay on the line of the call. Its parameters never break;
     /// when they do not fit, the call breaks all its arguments instead. An arrow whose body is an
     /// expression breaks after `=>`, with the closing parenthesis of a last argument on its own
-    /// line.
+    /// line. Everything but the layout comes from the printers of the plain expressions, so that
+    /// both print the same code.
     fn hugged(&mut self, e: &Expr, doc: Doc, last: bool) -> Doc {
-        let head = |p: &mut Self, f: &Func| {
-            let mut head = NIL;
-            if let Some(tp) = f.type_params {
-                head = p.ty(tp);
-            }
-            head = cat![head, remove_lines(&p.params(&f.params))];
-            if let Some(r) = f.ret {
-                head = cat![head, ": ", p.ty(r)];
-            }
-            head
-        };
         match &e.kind {
             ExprKind::Arrow(f) => {
-                let h = head(self, f);
+                let h = self.func_head(f, true);
                 match &f.body {
                     Body::Block(b) => cat![h, " => ", self.block(b)],
                     Body::Expr(x) if hugs(x) => cat![h, " => ", self.expr(x)],
@@ -1527,26 +1519,8 @@ impl<'a> Printer<'a> {
                     }
                 }
             }
-            ExprKind::Fn(f) => {
-                let name = match f.name {
-                    Some(n) => cat!["fn ", self.src_doc(n)],
-                    None => Doc::from("fn "),
-                };
-                let params = remove_lines(&self.params(&f.params));
-                let sig = self.signature(&f.sig);
-                cat![name, params, sig, " ", self.block(&f.body)]
-            }
-            ExprKind::Function(f) => {
-                let mut d = Doc::from("function");
-                if let Some(n) = f.name {
-                    d = cat![d, " ", self.src_doc(n)];
-                }
-                let h = head(self, f);
-                match &f.body {
-                    Body::Block(b) => cat![d, h, " ", self.block(b)],
-                    Body::Expr(x) => cat![d, h, " ", self.expr(x)],
-                }
-            }
+            ExprKind::Fn(f) => self.fn_def(f, true),
+            ExprKind::Function(f) => self.function(f, true),
             _ => doc,
         }
     }
