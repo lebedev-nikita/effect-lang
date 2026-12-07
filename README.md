@@ -125,7 +125,7 @@ import { Effect } from "effect"
 error Empty {}
 
 fn greet(name: string) {
-  if (name == "") { throw new Empty({}) }
+  if (name === "") { throw new Empty({}) }
   return `hello, ${name}`
 }
 
