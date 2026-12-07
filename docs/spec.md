@@ -387,7 +387,7 @@ const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 | | In effectful code | In a plain function |
 |---|---|---|
 | `throw e` | `return yield* $Effect.fail(e)` | `throw e` |
-| `panic(x)` | `(yield* $Effect.die(x))`; at the end of a block used as a value or of an `fn` body, `return yield* $Effect.die(x)` | `$panic(x)`: throws `x` if it is an `Error`, else an `Error` with `x` as its message and `cause`, marked with `Symbol.for("effect-lang/panic")` |
+| `panic(x)` | `(yield* $Effect.die(x))`; at the end of a block used as a value or of an `fn` body, `return yield* $Effect.die(x)` | `$panic(x)`: throws `x` if it is an extensible `Error`, else a new `Error` with `String(x)` as its message and `x` as its `cause`; either one marked with the property `Symbol.for("effect-lang/panic")`, `true` and not enumerable |
 
 ```ts effect
 fn find(id: string) {
@@ -430,10 +430,20 @@ fn load(id: string) {
 **Guarantees.**
 
 - `throw` puts the error in the function's type.
-- `panic` is a defect everywhere. No `catch` handles it: `catch (e)`, `catch { … }` and a `catch` in a plain function
-  rethrow the marked exception.
 - A `throw` in a plain function is a JavaScript exception, which an enclosing `catch (e)` catches as an
   `UnknownError`.
+- `panic` is a defect wherever the language handles exceptions: `catch (e)`, `catch { … }` and a `catch` in a plain
+  function rethrow the marked exception, and `try call()` and `await` turn it back into a defect.
+- Code outside the language sees an ordinary thrown `Error` and can catch it, and tells a panic by
+  `Symbol.for("effect-lang/panic") in e`. So a `.effect` file calls a function that may throw with `try call()` and a
+  promise with `await`, not with `Effect.try` and `Effect.tryPromise`:
+
+| Where the exception of a panic arrives | Result |
+|---|---|
+| `catch (e)`, `catch { … }`, `try call()`, `await`, a `catch` in a plain function of a `.effect` file | a defect |
+| `Effect.sync`, `Effect.promise` and other APIs for which an exception is a defect | a defect |
+| `Effect.try`, `Effect.tryPromise` | a typed error: an `UnknownError`, or what their `catch` returns |
+| `try`/`catch` in TypeScript, `promise.catch` | a caught `Error` |
 
 ## `try` and `catch`
 

@@ -352,13 +352,15 @@ fn depth(t: Tree): number throws never uses never {
 ### `throw` and `panic`
 
 `throw` fails with a typed error that appears in the function's type. `panic(value)` stops with a defect that appears in
-no type and is not caught by `catch`.
+no type and that the language's `catch` does not handle.
 
 In a plain function, including an arrow function inside an `fn`, `throw` throws a JavaScript exception, which a
 `catch (e)` around the code that calls it catches. `panic` stays a defect there too: it throws an exception that
 `catch (e)`, a `catch` in a plain function, `try call()` and `await` pass on, so the effect that called the function
 dies. Called from TypeScript, such a function throws the value when it is an `Error`, and otherwise an `Error` with
-the value as its message and `cause`.
+the value as its message and `cause`. Code outside the language can catch that exception: a `try` in TypeScript,
+`promise.catch`, and `Effect.try` and `Effect.tryPromise`, which turn it into a typed error. So in a `.effect` file, a
+function that may throw is called with `try call()` and a promise with `await`.
 
 ```ts effect
 if (rows.length == 0) { throw new NotFound({ id }) }

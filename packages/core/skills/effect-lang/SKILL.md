@@ -83,7 +83,7 @@ import { readFile } from "node:fs/promises"
 
 struct Config { port: number }
 
-error InvalidConfig { path: string }
+error InvalidConfig { path: string, cause: unknown }
 
 service Log {
   fn info(message: string)
@@ -93,13 +93,13 @@ fn loadConfig(path: string): Config throws InvalidConfig | Cause.UnknownError us
   const text = await readFile(path, "utf8")
   const json: unknown = try {
     try JSON.parse(text)
-  } catch (e) {
-    throw new InvalidConfig({ path })
+  } catch ({ cause }: .UnknownError) {
+    throw new InvalidConfig({ path, cause })
   }
   const config = try {
     Config.decode(json)!
-  } catch .SchemaError {
-    throw new InvalidConfig({ path })
+  } catch (e: .SchemaError) {
+    throw new InvalidConfig({ path, cause: e })
   }
   Log.info(`loaded ${path}`)!
   return config
@@ -133,10 +133,13 @@ fn loadName(id: string) {
 - **`await` and the `try` marker** take the expression that follows, with the precedence of `await`. Their operand
   cannot run effects; bind such a value to a `const` first. Inside the operand of `await`, `await.signal` is the
   cancellation signal: `await fetch(url, { signal: await.signal })`.
-- **`throw x`** fails with a typed error that appears in the function's type. **`panic(x)`** stops with a defect,
-  which no type shows and no `catch` handles: `server.address() ?? panic("not listening")`. Inside a plain arrow
-  function, even one in an `fn`, `throw` throws a JavaScript exception, which `catch (e)` catches; `panic` stays a
-  defect there too.
+- **`throw x`** fails with a typed error that appears in the function's type. Inside a plain arrow function, even one
+  in an `fn`, `throw` throws a JavaScript exception, which `catch (e)` catches.
+- **`panic(x)`** stops with a defect, which no type shows: `server.address() ?? panic("not listening")`. `catch (e)`,
+  the `try` marker, `await` and a `catch` in a plain function pass it on, and so does `Effect.sync`. Code written for
+  TypeScript sees an ordinary thrown `Error` and can catch it: `Effect.try` and `Effect.tryPromise` turn it into a
+  typed error. So call a throwing function with `try f()` and a promise with `await p`, not with `Effect.try` and
+  `Effect.tryPromise`.
 - **The signature** is `fn name(params): Result throws Errors uses Services`. Each part is optional, in this order,
   and inferred when omitted; each part written is checked against the body. A declared result type is checked at
   every `return`. `throws never` and `uses never` declare none.
@@ -245,6 +248,10 @@ fn lookup(id: string) {
 - `catch (e)` comes last and catches every typed error, and also exceptions thrown by code inside the `try` block, as
   `Cause.UnknownError` with the exception in `e.cause`. A `panic` passes through it. Without a use for `e`, write
   `catch { … }`: `try { load()! } catch { 0 }`. Both forms work in a plain function too.
+- **After `await`, the `try` marker or a thrown exception, the error is the wrapper `UnknownError`**, and the
+  exception is its `cause`. `new MyError({ cause: e })` type-checks and stores the wrapper. Take the exception out
+  with the tag, which lets every other error pass:
+  `catch ({ cause }: .UnknownError) { throw new MyError({ cause }) }`.
 - In effectful code a `try` needs a `catch`. `return` in either block leaves the function.
 - The blocks of `try` and `catch`, like those of `scope`, `defer`, `release` and `par`, cannot assign a variable
   declared outside them. Give the `try` a value and assign that, `count += try { send()!; 0 } catch .Timeout { 1 }`;
@@ -387,7 +394,8 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
   [differences from TypeScript](#differences-from-typescript).
 - **A helper in a layer body declared as `fn helper()`** is taken for a service method and rejected. Write
   `const helper = fn (…) { … }`, or `const helper = fn helper(…) { … }` for a span.
-
+- **`cause: e` in `catch (e)` after `await` or `try`** stores the `UnknownError` wrapper, not the exception. Write
+  `catch ({ cause }: .UnknownError)`.
 - **A call that always fails, used as a statement**, does not narrow types after it: write `return fail(…)!` or
   `throw`.
 - **A `struct`, `enum`, `error` or schema-backed `type` named like a JavaScript global** (`SyntaxError`, `Map`) hides
