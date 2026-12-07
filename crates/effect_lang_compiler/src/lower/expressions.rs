@@ -438,28 +438,39 @@ impl<'a> Lowerer<'a> {
                 c.push_text("], { concurrency: \"unbounded\" })");
                 c
             }
-            ExprKind::Panic { kw, args, parens } => {
-                let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
-                let codes = self.exprs_in_order(&exprs);
-                let inner = self.splice(
-                    Span::new(parens.start + 1, parens.end - 1),
-                    exprs.iter().map(|x| x.span).zip(codes).collect(),
-                );
-                let mut c = Code::new();
-                if self.in_gen() {
-                    let die = self.effect("die");
-                    c.push_atom(format!("(yield* {die}("), *kw);
-                    c.push(inner);
-                    c.push_text("))");
-                } else {
-                    self.used.panic = true;
-                    c.push_atom("$panic(", *kw);
-                    c.push(inner);
-                    c.push_text(")");
-                }
-                c
-            }
+            ExprKind::Panic { kw, args, parens } => self.panic(*kw, args, *parens, false),
         }
+    }
+
+    /// `panic(…)`: a defect in effectful code, a marked exception in a plain function. With
+    /// `ends`, the panic ends a path of a generator, which returns it so that TypeScript sees
+    /// that the path ends there.
+    pub(super) fn panic(&mut self, kw: Span, args: &[Arg], parens: Span, ends: bool) -> Code {
+        let exprs: Vec<&Expr> = args.iter().map(|a| &a.expr).collect();
+        let codes = self.exprs_in_order(&exprs);
+        let inner = self.splice(
+            Span::new(parens.start + 1, parens.end - 1),
+            exprs.iter().map(|x| x.span).zip(codes).collect(),
+        );
+        let mut c = Code::new();
+        if self.in_gen() {
+            let die = self.effect("die");
+            if ends {
+                c.push_atom(format!("return yield* {die}("), kw);
+                c.push(inner);
+                c.push_text(")");
+            } else {
+                c.push_atom(format!("(yield* {die}("), kw);
+                c.push(inner);
+                c.push_text("))");
+            }
+        } else {
+            self.used.panic = true;
+            c.push_atom("$panic(", kw);
+            c.push(inner);
+            c.push_text(")");
+        }
+        c
     }
 
     pub(super) fn binary(&mut self, e: &Expr, left: &Expr, op: Span, right: &Expr) -> Code {

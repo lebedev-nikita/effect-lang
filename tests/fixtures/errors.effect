@@ -216,3 +216,40 @@ export fn tagsOnly(id: string, text: string) {
 
 // `panic` of an Error throws that Error, marked as a panic.
 export const checkedPositive = (n: number) => (n > 0 ? n : panic(new RangeError("not positive")))
+
+// A `panic` that ends a block or an `fn` body ends that path, so the value keeps its type.
+export fn findOrDie(id: string) {
+  const user: string = try {
+    find(id)!
+  } catch (e) {
+    panic(e)
+  }
+  return user
+}
+
+export fn nameOrDie(n: number) {
+  const name: string = match (n) {
+    1 => "one",
+    _ => {
+      panic(`no name for ${n}`)
+    },
+  }
+  return name
+}
+
+export fn scopeOrDie() {
+  const value: number = scope {
+    panic("always")
+  }
+  return value
+}
+
+export fn positiveOrDie(n: number) {
+  if (n > 0) {
+    return n
+  }
+  panic("not positive")
+}
+
+export const positiveOrDieGivesNumber: [Effect.Success<ReturnType<typeof positiveOrDie>>] extends [number] ? true : false =
+  true

@@ -356,7 +356,7 @@ const value = (yield* $unpanic($Effect.try(() => JSON.parse(data.text))))
 | | In effectful code | In a plain function |
 |---|---|---|
 | `throw e` | `return yield* $Effect.fail(e)` | `throw e` |
-| `panic(x)` | `(yield* $Effect.die(x))` | `$panic(x)`: throws `x` if it is an `Error`, else an `Error` with `x` as its message and `cause`, marked with `Symbol.for("effect-lang/panic")` |
+| `panic(x)` | `(yield* $Effect.die(x))`; at the end of a block used as a value or of an `fn` body, `return yield* $Effect.die(x)` | `$panic(x)`: throws `x` if it is an `Error`, else an `Error` with `x` as its message and `cause`, marked with `Symbol.for("effect-lang/panic")` |
 
 ```ts effect
 fn find(id: string) {
@@ -375,6 +375,25 @@ function positive(n: number) {
 …
 function positive(n: number) {
   if (n <= 0) { $panic(`not positive: ${n}`) }
+```
+
+A `panic` that ends a block returns from its generator, so that the block's value keeps its type: here `user` is a
+`User`, not `User | undefined`.
+
+```ts effect
+fn load(id: string) {
+  const user = try { Users.find(id)! } catch (e) { panic(e) }
+  return user.name
+}
+```
+
+```ts output
+  }).pipe($Effect.catch(($e) => $Effect.gen(function*() {
+    {
+      const e = $e;
+      return yield* $Effect.die(e)
+    }
+  }))))
 ```
 
 **Guarantees.**

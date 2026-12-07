@@ -80,6 +80,16 @@ impl<'a> Lowerer<'a> {
     }
 
     pub(super) fn stmt_with_target(&mut self, s: &Stmt, target: Target) -> Code {
+        // A `panic` that ends a block used as a value, or an `fn` body, returns from the
+        // generator: as a statement, TypeScript would see the path go on and give the block
+        // `undefined` as a value.
+        if target != Target::Discard
+            && self.in_gen()
+            && let StmtKind::Expr(e) = &s.kind
+            && let ExprKind::Panic { kw, args, parens } = &e.kind
+        {
+            return self.panic(*kw, args, *parens, true);
+        }
         match target {
             Target::Discard => return self.stmt(s),
             Target::Tail => {

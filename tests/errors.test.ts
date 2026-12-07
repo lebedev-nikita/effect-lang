@@ -110,3 +110,18 @@ test("a try with tagged arms only leaves an exception a defect", async () => {
   expect(Exit.isFailure(thrown) && Cause.hasDies(thrown.cause)).toBe(true);
   expect(E.lookupFailsOnlyWithRefused).toBe(true);
 });
+
+// spec: throw, values
+test("a panic that ends a block or an fn body keeps the value's type", async () => {
+  expect(await run(E.findOrDie("1"))).toBe("user 1");
+  const missing = await exit(E.findOrDie("missing"));
+  expect(Exit.isFailure(missing) && Cause.hasDies(missing.cause)).toBe(true);
+  expect(await run(E.nameOrDie(1))).toBe("one");
+  const unnamed = await exit(E.nameOrDie(2));
+  expect(Exit.isFailure(unnamed) && Cause.hasDies(unnamed.cause)).toBe(true);
+  const scoped = await exit(E.scopeOrDie());
+  expect(Exit.isFailure(scoped) && Cause.hasDies(scoped.cause)).toBe(true);
+  expect(await run(E.positiveOrDie(2))).toBe(2);
+  const negative = await exit(E.positiveOrDie(-1));
+  expect(Exit.isFailure(negative) && Cause.hasDies(negative.cause)).toBe(true);
+});
