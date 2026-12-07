@@ -16,8 +16,8 @@ candidate for now, so it installs as `typescript@rc`.
 
 ## The effect-lang command
 
-`effect-lang` runs `.effect` programs the way `tsx` runs TypeScript: each `.effect` file is compiled in memory when it
-loads.
+`effect-lang` runs `.effect` programs the way `tsx` runs TypeScript: each `.effect` file is compiled when it loads, and
+the output is kept in `node_modules/.cache/effect-lang` for the next run; `EFFECT_LANG_DISABLE_CACHE=1` turns that off.
 
 ```sh
 effect-lang app.effect [arguments]               # run, without type checking

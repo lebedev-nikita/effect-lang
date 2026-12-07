@@ -72,6 +72,14 @@ The program runs under the runtime that runs the command: `node`, `deno run --al
 stops it before anything runs, with the line and column. Node and Deno report runtime errors at `.effect` lines;
 Bun reports lines of the generated code.
 
+## The loader's cache
+
+`effect-lang` and `@effect-lang/core/register` keep what they compile in `node_modules/.cache/effect-lang` of the
+nearest directory above the file that has a `node_modules`, so a later run loads no compiler. An entry is used only
+while the file's text and path, its nearest `package.json` and the compiler are the same; otherwise the file is
+compiled again. Deleting the directory is always safe. `EFFECT_LANG_DISABLE_CACHE=1` turns the cache off; without a
+writable `node_modules`, every run compiles.
+
 ## Building a library
 
 A library builds its JavaScript with `vp pack` and its declarations with `tsc`. For `tsc` to name the declarations

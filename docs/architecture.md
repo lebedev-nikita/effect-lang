@@ -85,10 +85,10 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 
 ## Running programs
 
-The `effect-lang` command compiles each `.effect` file in memory when a runtime loads it, and hands the runtime the generated
-TypeScript with an inline source map, as if the file were a `.ts` file. Type checking stays with `tsc`: a content mapper
-gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.ts` installs the loader, for
-`effect-lang` and for `node --import @effect-lang/core/register`.
+The `effect-lang` command compiles each `.effect` file when a runtime loads it, or takes the output from a disk cache,
+and hands the runtime the generated TypeScript with an inline source map, as if the file were a `.ts` file. Type
+checking stays with `tsc`: a content mapper gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`.
+`src/register.ts` installs the loader, for `effect-lang` and for `node --import @effect-lang/core/register`.
 
 - **Node 22.18 or later.** A `module.registerHooks` load hook returns the code as `module-typescript`, and Node strips
   its types as it does for a `.ts` file. The hook turns source maps on, so stack traces show `.effect` lines.
@@ -103,6 +103,20 @@ gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.
   package changes.
 - **Service keys** come from `project::key_base` in the compiler, so every host gives a file the same keys: the
   `name` of the nearest `package.json`, then the file's path from it, as in `@acme/users/src/users/Users`.
+- **The disk cache** (`src/cache.ts`) keeps the compiler's output in `node_modules/.cache/effect-lang` of the nearest
+  directory above the file that has a `node_modules`: a JSON file for each source file, with its key, the code and
+  the source map. The key is everything `compile` reads, which is the source, the path, and the path and text of the
+  nearest `package.json`, and the compiler: its version and the size, times and inode of its WebAssembly. A build or
+  an install changes those, and one `stat` gives them, where reading and hashing the 860 KB file with `node:crypto`
+  costs Bun about 3 ms. An entry that does not match the key or cannot be parsed is a miss. A write goes to a
+  temporary file that is then renamed, so processes that start together never read half an entry. A file's entry is
+  replaced when its key changes, so the directory grows only with the number of files loaded; entries of deleted or
+  moved files stay until the directory is removed. Without a `node_modules`, or with one it cannot write, the loader
+  compiles every time. `EFFECT_LANG_DISABLE_CACHE=1` turns the cache off.
+- **The compiler loads on the first miss.** Instantiating the WebAssembly takes longer than reading every entry, so a
+  process whose `.effect` files are all cached, or that loads none, never does it. For the same reason the loader
+  takes `node:fs`, `node:path` and `node:url` with `process.getBuiltinModule` when it first needs them: Bun spends
+  1.5 ms building them, and a preload in `bunfig.toml` runs in every Bun process of a project.
 
 ## Compiler
 
@@ -218,6 +232,9 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
   `just check` runs TanStack Intent's validator on it. The skill ships in `@effect-lang/core` because Intent finds
   skills in dependencies of dependencies, and every adapter depends on that package.
 - **Library output.** `just example` builds `examples/library` and imports it as a consumer would.
+- **Loader cache.** `tests/cache.test.ts` runs programs under Node and Bun in projects with a copy of
+  `@effect-lang/core`, whose compiler it replaces with one that throws when it is loaded: a run that hits the cache
+  succeeds, and one that misses fails.
 - **CLI.** `tests/cli.test.ts` runs `effect-lang` on the programs in `tests/cli` under Node, and under Bun and Deno
   when they are installed. CI installs Bun.
 

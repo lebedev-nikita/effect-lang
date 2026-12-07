@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 import type { Diagnostic } from "@effect-lang/core";
 
-import { CompileError, core, packageRoot } from "./compile.ts";
+import { CompileError, compiler, packageRoot } from "./compile.ts";
 
 const USAGE = `Usage:
   effect-lang [--check] <file> [arguments...]        Run a .effect or TypeScript file. --check first type-checks
@@ -180,7 +180,7 @@ const emit = (args: ReadonlyArray<string>): number => {
       status = 1;
       continue;
     }
-    const out = core.compile(source, resolve(file), map);
+    const out = compiler().compile(source, resolve(file), map);
     if (files.length > 1) console.log(`// ${file}`);
     process.stdout.write(out.code);
     for (const s of out.spans ?? []) {
@@ -242,7 +242,7 @@ class Formatter {
   private readonly reported = new Set<string>();
 
   format(source: string, file: string): { code?: string } {
-    const out = core.format(source, resolve(file));
+    const out = compiler().format(source, resolve(file));
     for (const problem of out.problems) {
       if (!this.reported.has(problem)) console.error(`effect-lang: ${problem}`);
       this.reported.add(problem);
