@@ -1,9 +1,11 @@
 {
   "name": "@effect-lang/core",
-  "version": "0.1.0",
-  "description": "The Effect Lang compiler built to WebAssembly: compile, format and the TypeScript content mapper, with an agent skill",
+  "version": "0.2.0",
+  "description": "Effect Lang: the compiler, the effect-lang command, the TypeScript content mapper and the formatter, with an agent skill",
   "keywords": [
+    "cli",
     "compiler",
+    "content-mapper",
     "effect",
     "effect-lang",
     "tanstack-intent",
@@ -24,20 +26,54 @@
     "url": "git+https://github.com/lebedev-nikita/effect-lang.git",
     "directory": "packages/core"
   },
+  "bin": {
+    "effect-lang": "./dist/bin/effect-lang.js"
+  },
   "files": [
     "dist",
+    "wasm",
     "skills"
   ],
-  "type": "commonjs",
-  "main": "./dist/effect_lang_wasm.js",
-  "types": "./dist/effect_lang_wasm.d.ts",
+  "type": "module",
+  "main": "./wasm/effect_lang_wasm.js",
+  "types": "./wasm/effect_lang_wasm.d.ts",
+  "exports": {
+    ".": {
+      "types": "./wasm/effect_lang_wasm.d.ts",
+      "default": "./wasm/effect_lang_wasm.js"
+    },
+    "./register": {
+      "types": "./dist/src/register.d.ts",
+      "default": "./dist/src/register.js"
+    },
+    "./package.json": "./package.json"
+  },
   "publishConfig": {
     "access": "public"
   },
   "devDependencies": {
     "@tanstack/intent": "0.5.7"
   },
+  "peerDependencies": {
+    "typescript": ">=7.1.1-rc"
+  },
+  "peerDependenciesMeta": {
+    "typescript": {
+      "optional": true
+    }
+  },
+  "typescript": {
+    "contentMapper": {
+      "exec": [
+        "node",
+        "./dist/bin/+mapper.js"
+      ],
+      "extensions": [
+        ".effect"
+      ]
+    }
+  },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
   }
 }

@@ -1,7 +1,7 @@
 set dotenv-load
 
 # The built command. A clean install links no bin for it, because it is built after the install.
-effect_lang := "node packages/cli/dist/bin/effect-lang.js"
+effect_lang := "node packages/core/dist/bin/effect-lang.js"
 
 [private]
 default:
@@ -14,17 +14,19 @@ install:
 # Build the compiler to WebAssembly: @effect-lang/core, which every package loads.
 wasm:
     cargo build -p effect_lang_wasm --target wasm32-unknown-unknown --release
-    mise x -- wasm-bindgen --target nodejs --out-dir packages/core/dist target/wasm32-unknown-unknown/release/effect_lang_wasm.wasm
+    mise x -- wasm-bindgen --target nodejs --out-dir packages/core/wasm target/wasm32-unknown-unknown/release/effect_lang_wasm.wasm
+    # wasm-bindgen writes CommonJS, and the rest of the package is ES modules.
+    echo '{ "type": "commonjs" }' > packages/core/wasm/package.json
 
 # Build the packages written in TypeScript to JavaScript in their dist: Node does not run TypeScript from node_modules.
 [script("bash", "-euo", "pipefail")]
 packages: install wasm
-    for p in cli content-mapper vite-plugin; do
+    for p in core vite-plugin; do
       rm -rf "packages/$p/dist"
       vp exec tsc -p "packages/$p/tsconfig.build.json" --pretty false
     done
     # A package manager marks a bin executable when it installs the package; the workspace links it as it is.
-    chmod +x packages/cli/dist/bin/effect-lang.js
+    chmod +x packages/core/dist/bin/effect-lang.js
 
 # Print the TypeScript generated for a .effect file; --map also prints the span map.
 emit file *args: packages
@@ -88,19 +90,18 @@ pack-test: packages
     dir=$(mktemp -d "${TMPDIR:-/tmp}/effect-lang-consumer.XXXXXX")
     trap 'echo "the consumer project is in $dir"' ERR
     mkdir "$dir/packs"
-    for p in core cli content-mapper vite-plugin; do
+    for p in core vite-plugin; do
       cp LICENSE "packages/$p/LICENSE"
       (cd "packages/$p" && bun pm pack --quiet --destination "$dir/packs" >/dev/null)
     done
     cp -R tests/consumer/. "$dir"
     pack() { echo "file:$(ls "$dir"/packs/effect-lang-"$1"-*.tgz)"; }
     jq -n \
-      --arg core "$(pack core)" --arg cli "$(pack cli)" --arg mapper "$(pack content-mapper)" \
-      --arg plugin "$(pack vite-plugin)" \
+      --arg core "$(pack core)" --arg plugin "$(pack vite-plugin)" \
       --argjson root "$(cat package.json)" \
       '{ name: "consumer", private: true, type: "module",
          dependencies: { effect: $root.devDependencies.effect },
-         devDependencies: { "@effect-lang/cli": $cli, "@effect-lang/content-mapper": $mapper,
+         devDependencies: { "@effect-lang/core": $core,
            "@effect-lang/vite-plugin": $plugin, "@types/node": $root.devDependencies["@types/node"],
            typescript: $root.devDependencies.typescript, vite: "^8.0.0" },
          overrides: { "@effect-lang/core": $core } }' > "$dir/package.json"
@@ -112,22 +113,22 @@ pack-test: packages
     echo "effect-lang under Node, with --check, and with node --import"
     test "$(node_modules/.bin/effect-lang src/main.effect Ann)" = "$expected"
     test "$(node_modules/.bin/effect-lang --check src/main.effect Ann)" = "$expected"
-    test "$(node --import @effect-lang/cli src/main.effect Ann)" = "$expected"
+    test "$(node --import @effect-lang/core/register src/main.effect Ann)" = "$expected"
     echo "effect-lang under Bun"
-    test "$(bun node_modules/@effect-lang/cli/dist/bin/effect-lang.js src/main.effect Ann)" = "$expected"
+    test "$(bun node_modules/@effect-lang/core/dist/bin/effect-lang.js src/main.effect Ann)" = "$expected"
     echo "effect-lang fmt and emit"
     node_modules/.bin/effect-lang fmt --check src
     node_modules/.bin/effect-lang emit src/greet.effect | grep -q 'consumer/src/greet/Names'
+    node_modules/.bin/effect-lang emit src/greet.effect src/main.effect >/dev/null
     echo "the Vite plugin"
     node_modules/.bin/vite build --logLevel warn
     test "$(node dist/index.js)" = "hello, Ann"
     echo "the formatting server"
     message='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
     printf 'Content-Length: %d\r\n\r\n%s' "${#message}" "$message" \
-      | node node_modules/@effect-lang/content-mapper/dist/bin/+format-server.js | grep -q documentFormattingProvider
-    echo "the skill and its script"
+      | node node_modules/@effect-lang/core/dist/bin/+format-server.js | grep -q documentFormattingProvider
+    echo "the skill"
     test -f node_modules/@effect-lang/core/skills/effect-lang/SKILL.md
-    node node_modules/@effect-lang/core/skills/effect-lang/scripts/compile.cjs src/greet.effect src/main.effect
     cd "$root"
     rm -rf "$dir"
     echo "the packed packages work in a project of their own"
@@ -140,7 +141,7 @@ publish: check test grammar-test example pack-test
     git fetch --quiet origin main
     if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then echo "push main first"; exit 1; fi
     version=$(jq -r .version packages/core/package.json)
-    for p in core cli content-mapper vite-plugin; do
+    for p in core vite-plugin; do
       if [ "$(jq -r .version "packages/$p/package.json")" != "$version" ]; then
         echo "packages/$p has another version than $version"; exit 1
       fi
@@ -148,8 +149,8 @@ publish: check test grammar-test example pack-test
     if curl -sf "https://registry.npmjs.org/@effect-lang%2fcore/$version" >/dev/null; then
       echo "$version is already published"; exit 1
     fi
-    # The others depend on core, so it goes first.
-    for p in core content-mapper vite-plugin cli; do
+    # The plugin depends on core, so core goes first.
+    for p in core vite-plugin; do
       cp LICENSE "packages/$p/LICENSE"
       (cd "packages/$p" && bun publish --access public)
     done

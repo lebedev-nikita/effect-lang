@@ -1,6 +1,6 @@
 //! Runs two language servers for `.effect` files from the project's dependencies: TypeScript 7,
 //! which type-checks them through the content mapper that the project's tsconfig.json
-//! configures, and the formatter of `@effect-lang/content-mapper`.
+//! configures, and the formatter of `@effect-lang/core`.
 
 use zed_extension_api::{self as zed, LanguageServerId, Result, Worktree, serde_json};
 
@@ -25,7 +25,7 @@ impl zed::Extension for EffectLang {
                 None => zed::node_binary_path()?,
             };
             let server =
-                format!("{root}/node_modules/@effect-lang/content-mapper/dist/bin/+format-server.js");
+                format!("{root}/node_modules/@effect-lang/core/dist/bin/+format-server.js");
             return Ok(zed::Command {
                 command: node,
                 args: vec![server],

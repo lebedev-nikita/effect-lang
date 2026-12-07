@@ -16,13 +16,11 @@ crates/
   effect_lang_wasm/        the WebAssembly exports that make `@effect-lang/core`: `compile`, `format`, `handle` for
                            the mapper, `handleFormat` for editors; typed results, and files read through Node's `fs`
 packages/
-  core/            `@effect-lang/core`: the compiler built by `just wasm` (generated, not committed), and the agent
+  core/            `@effect-lang/core`: the compiler in `wasm/`, built by `just wasm` (generated, not committed);
+                   in `bin/`, the `effect-lang` command, the content mapper process TypeScript starts and the
+                   formatting server editors start; in `src/`, the command and the loader for runtimes; the agent
                    skill in `skills/`
-  content-mapper/  the process TypeScript starts, and the formatting server editors start; both only frame
-                   messages for core
   vite-plugin/     compiles `.effect` modules for Vite, `vp pack` and Vitest
-  cli/             the `effect-lang` command: runs programs like tsx in Node, Deno and Bun, formats, prints the
-                   generated code
 editors/
   vscode/          language id, TextMate grammar, content mapper registration
   zed/             language definition and the TypeScript 7 language server
@@ -36,14 +34,19 @@ WebAssembly in both JavaScript hosts, so one artifact serves every platform.
 
 ## Packages and releases
 
-- **The packages run from `dist/`.** `cli`, `content-mapper` and `vite-plugin` are written in TypeScript, and Node does
-  not strip types from files under `node_modules`, so `just packages` compiles each with `tsc` into `dist/`, keeping the
-  layout of `bin/` and `src/` and rewriting `./x.ts` imports to `./x.js`. Their manifests point at `dist/`, inside the
-  repository too, and every recipe that runs them builds them first.
-- **The four packages share a version**, since they share the compiler. `bun publish` replaces `workspace:*` with it.
+- **Two packages.** `@effect-lang/core` is the toolchain: the compiler, the command, the content mapper and the skill,
+  so that a project installs one package to type-check and run `.effect` files. The Vite plugin is separate, as Vite
+  plugins are, with Vite as a peer dependency.
+- **The packages run from `dist/`.** Their own code is written in TypeScript, and Node does not strip types from files
+  under `node_modules`, so `just packages` compiles it with `tsc` into `dist/`, keeping the layout of `bin/` and `src/`
+  and rewriting `./x.ts` imports to `./x.js`. The manifests point at `dist/`, inside the repository too, and every
+  recipe that runs them builds them first. In `@effect-lang/core`, the compiler that `wasm-bindgen` generates is
+  CommonJS and lives in `wasm/`, with a `package.json` that says so; the rest of the package is ES modules, and
+  reaches the compiler by the package's own name.
+- **The packages share a version**, since they share the compiler. `bun publish` replaces `workspace:*` with it.
 - **`just pack-test`** packs the packages, installs the tarballs into a copy of `tests/consumer`, and checks each one
   there as a user would meet it: type checking, the Vite plugin, `effect-lang` under Node and Bun, the formatting
-  server, and the skill's script.
+  server, and the skill.
 - **`just publish`** runs every check and `just pack-test`, then publishes from a clean `main` that is pushed, refuses a
   version that is already on npm, publishes `@effect-lang/core` before the packages that depend on it, and tags the
   commit `v<version>`. The crates are not published: `@effect-lang/core` ships the compiler.
@@ -78,10 +81,10 @@ failures TypeScript stops using the mapper; edits such as rename are written bac
 
 ## Running programs
 
-`@effect-lang/cli` compiles each `.effect` file in memory when a runtime loads it, and hands the runtime the generated
+The `effect-lang` command compiles each `.effect` file in memory when a runtime loads it, and hands the runtime the generated
 TypeScript with an inline source map, as if the file were a `.ts` file. Type checking stays with `tsc`: a content mapper
 gives `tsc` no JavaScript to emit, and runtimes do not run `tsc`. `src/register.ts` installs the loader, for
-`effect-lang` and for `node --import @effect-lang/cli`.
+`effect-lang` and for `node --import @effect-lang/core/register`.
 
 - **Node 22.18 or later.** A `module.registerHooks` load hook returns the code as `module-typescript`, and Node strips
   its types as it does for a `.ts` file. The hook turns source maps on, so stack traces show `.effect` lines.
@@ -221,12 +224,12 @@ parser keeps as source text, are printed from their tokens grouped by brackets (
 - **The editor extensions were built but not tried in the editors.** The VS Code extension packages into a `.vsix`; the
   Zed extension compiles to WebAssembly. Both rely on behaviour checked only at the protocol level: the language server
   answers diagnostics and hover for `.effect` files when external code is allowed.
-- **Zed needs the grammar repository.** `editors/zed/extension.toml` points at a commit of this repository. While the
-  repository is private, use a `file://` URL for local development.
+- **Zed needs the grammar repository.** `editors/zed/extension.toml` points at a commit of this repository, so a new
+  grammar reaches Zed only after it is pushed; for local development, use a `file://` URL.
 - **The formatter is checked against Oxfmt only on samples.** On TypeScript-compatible code it matched Oxfmt at widths
   from 30 to 100; other code may differ. It does not remove parentheses or quotes around property names.
-- **Editors format with the project's compiler.** The VS Code extension loads `@effect-lang/core` through the
-  workspace's `@effect-lang/content-mapper` and calls `format`. Zed has no formatting API for extensions, so its
+- **Editors format with the project's compiler.** The VS Code extension loads the workspace's `@effect-lang/core` and
+  calls `format`. Zed has no formatting API for extensions, so its
   extension starts `dist/bin/+format-server.js` of the same package, a language server that only formats, and lists it
   before TypeScript's, which does not format `.effect` files.
 - **Generated code is readable but not pretty.** `effect-lang emit` shows it as is.

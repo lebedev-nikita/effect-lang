@@ -5,8 +5,7 @@
     "": {
       "name": "effect-lang",
       "devDependencies": {
-        "@effect-lang/cli": "workspace:*",
-        "@effect-lang/content-mapper": "workspace:*",
+        "@effect-lang/core": "workspace:*",
         "@effect-lang/vite-plugin": "workspace:*",
         "@types/node": "^24.19.2",
         "effect": "^4.2.0",
@@ -41,43 +40,32 @@
         "effect": "^4.2.0",
       },
       "devDependencies": {
-        "@effect-lang/content-mapper": "workspace:*",
+        "@effect-lang/core": "workspace:*",
         "@effect-lang/vite-plugin": "workspace:*",
         "effect-lang-example-library": "workspace:*",
         "typescript": "7.1.1-rc",
         "vite-plus": "1.6.0",
       },
     },
-    "packages/cli": {
-      "name": "@effect-lang/cli",
-      "version": "0.1.0",
+    "packages/core": {
+      "name": "@effect-lang/core",
+      "version": "0.2.0",
       "bin": {
         "effect-lang": "./dist/bin/effect-lang.js",
       },
-      "dependencies": {
-        "@effect-lang/core": "workspace:*",
-      },
-    },
-    "packages/content-mapper": {
-      "name": "@effect-lang/content-mapper",
-      "version": "0.1.0",
-      "dependencies": {
-        "@effect-lang/core": "workspace:*",
+      "devDependencies": {
+        "@tanstack/intent": "0.5.7",
       },
       "peerDependencies": {
         "typescript": ">=7.1.1-rc",
       },
-    },
-    "packages/core": {
-      "name": "@effect-lang/core",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@tanstack/intent": "0.5.7",
-      },
+      "optionalPeers": [
+        "typescript",
+      ],
     },
     "packages/vite-plugin": {
       "name": "@effect-lang/vite-plugin",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@effect-lang/core": "workspace:*",
       },
@@ -129,10 +117,6 @@
     "@clack/core": ["@clack/core@1.6.0", "", { "dependencies": { "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-4GZynIB2IIe431odxesswvWTCP6orvqd6e2b07b3VFWBQRqUqIHc/EPIZwFoKS692QBp+ooPuXKaJV8g4kXuYA=="],
 
     "@clack/prompts": ["@clack/prompts@1.9.0", "", { "dependencies": { "@clack/core": "1.6.0", "fast-string-width": "^3.0.2", "fast-wrap-ansi": "^0.2.0", "sisteransi": "^2.0.0" } }, "sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ=="],
-
-    "@effect-lang/cli": ["@effect-lang/cli@workspace:packages/cli"],
-
-    "@effect-lang/content-mapper": ["@effect-lang/content-mapper@workspace:packages/content-mapper"],
 
     "@effect-lang/core": ["@effect-lang/core@workspace:packages/core"],
 

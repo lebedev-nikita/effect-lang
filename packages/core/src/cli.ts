@@ -24,8 +24,8 @@ const USAGE = `Usage:
   effect-lang fmt [--check] <paths...>               Format .effect files, or the .effect files in directories,
                                                      in place. --check only lists the files that would change.
   effect-lang fmt --stdin-filepath <path>            Format standard input as the file at <path> and print it.
-  effect-lang emit <file.effect> [--map]             Print the TypeScript generated for a file. --map also
-                                                     prints the span map, one span per line.
+  effect-lang emit <files...> [--map]                Print the TypeScript generated for .effect files, and their
+                                                     diagnostics on stderr. --map also prints the span map.
 
 fmt takes its options from the nearest Prettier or Oxfmt configuration.`;
 
@@ -172,21 +172,28 @@ const watch = async (args: ReadonlyArray<string>): Promise<number> => {
 const emit = (args: ReadonlyArray<string>): number => {
   const map = args.includes("--map");
   const files = args.filter((a) => a !== "--map");
-  const [file] = files;
-  if (file === undefined || files.length > 1 || file.startsWith("-")) return usage(2);
-  const source = readSource(file);
-  if (source === undefined) return 1;
-  const out = core.compile(source, resolve(file), map);
-  process.stdout.write(out.code);
-  for (const s of out.spans ?? []) {
-    const [generated, generatedLength] = s.generated;
-    const [start, length] = s.source;
-    console.log(
-      `// ${s.kind} v${generated}+${generatedLength} <- o${start}+${length} ${JSON.stringify(s.text)}`,
-    );
+  if (files.length === 0 || files.some((f) => f.startsWith("-"))) return usage(2);
+  let status = 0;
+  for (const file of files) {
+    const source = readSource(file);
+    if (source === undefined) {
+      status = 1;
+      continue;
+    }
+    const out = core.compile(source, resolve(file), map);
+    if (files.length > 1) console.log(`// ${file}`);
+    process.stdout.write(out.code);
+    for (const s of out.spans ?? []) {
+      const [generated, generatedLength] = s.generated;
+      const [start, length] = s.source;
+      console.log(
+        `// ${s.kind} v${generated}+${generatedLength} <- o${start}+${length} ${JSON.stringify(s.text)}`,
+      );
+    }
+    report(out.diagnostics);
+    if (out.diagnostics.length > 0) status = 1;
   }
-  report(out.diagnostics);
-  return out.diagnostics.length > 0 ? 1 : 0;
+  return status;
 };
 
 const fmt = async (args: ReadonlyArray<string>): Promise<number> => {

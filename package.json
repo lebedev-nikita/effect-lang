@@ -13,8 +13,7 @@
     "prepare": "skills-npm --agents claude-code,fx,pi --yes"
   },
   "devDependencies": {
-    "@effect-lang/cli": "workspace:*",
-    "@effect-lang/content-mapper": "workspace:*",
+    "@effect-lang/core": "workspace:*",
     "@effect-lang/vite-plugin": "workspace:*",
     "@types/node": "^24.19.2",
     "effect": "^4.2.0",

@@ -1,4 +1,4 @@
-// The effect-lang command of @effect-lang/cli, run as a user runs it, on the programs in tests/cli.
+// The effect-lang command of @effect-lang/core, run as a user runs it, on the programs in tests/cli.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "vite-plus/test";
 
-const bin = fileURLToPath(new URL("../packages/cli/dist/bin/effect-lang.js", import.meta.url));
+const bin = fileURLToPath(new URL("../packages/core/dist/bin/effect-lang.js", import.meta.url));
 const programs = fileURLToPath(new URL("./cli/", import.meta.url));
 
 interface Options {

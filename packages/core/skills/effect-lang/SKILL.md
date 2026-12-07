@@ -383,15 +383,15 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
 
 ## Check the work
 
-1. Compile the files without type-checking, to see the language's own errors quickly:
+1. Compile the files without type-checking, to see the language's own errors quickly, with the `effect-lang` command
+   of `@effect-lang/core`, the package that ships this skill:
 
    ```sh
-   node <skill directory>/scripts/compile.cjs src/a.effect src/b.effect
+   npx effect-lang emit src/a.effect src/b.effect > /dev/null
    ```
 
-   The skill directory is the one holding this file; `intent load @effect-lang/core#effect-lang --path` prints it.
-   Run the script from the project root. It prints one diagnostic per line and exits with 1 when there are any;
-   `--code` also prints the generated TypeScript. Codes: `effect1001` syntax, `1002` a construct in the wrong place,
+   It prints the generated TypeScript on stdout, and one diagnostic per line on stderr, and exits with 1 when there
+   are any. Codes: `effect1001` syntax, `1002` a construct in the wrong place,
    `1003` a reserved name, `1004` TypeScript syntax that the language removed, `1005` a field type without a schema,
    `1006` a value that is computed and thrown away.
 
@@ -402,8 +402,8 @@ and `User.encode(user)!` convert to and from JSON. A `service` declares methods;
 3. Run the project's tests; Vitest and Vite compile `.effect` imports through `@effect-lang/vite-plugin`. A test in
    TypeScript imports the module (`import { greeting } from "./greet.effect"`) and runs an effect with
    `Effect.runPromise(greeting("1").pipe(Effect.provide(UsersMemory)))`. For code that waits, use `TestClock` from
-   `effect/testing` and advance it. A script runs with `effect-lang script.effect` from `@effect-lang/cli`, which
-   compiles in memory and does not type-check; `effect-lang --check script.effect` runs `tsc` first.
+   `effect/testing` and advance it. A script runs with `effect-lang script.effect`, which compiles in memory and does
+   not type-check; `effect-lang --check script.effect` runs `tsc` first.
 
 The work is done when the compiler reports no diagnostics, `tsc` reports no errors in `.effect` files, and the tests
 pass. If the project has no `tsconfig.json` with `contentMappers` or no Vite plugin, read

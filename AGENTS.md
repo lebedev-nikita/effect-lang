@@ -16,9 +16,9 @@ everything that CI runs except `just check`.
   `// error TS2322 at 9` on its line. Every test names the sections of the specification it pins in a
   `// spec: name` comment; `cargo test` fails when a section lacks a kind of test it needs.
 - After changing `crates/`, run `just wasm`: the content mapper and the Vite plugin load the compiler from
-  `packages/core/dist`. The packages written in TypeScript run from their `dist/` too; `just packages` builds them, and
-  the recipes that use them build them first.
-- The four npm packages share one version. `just publish` releases them from `main` after every check, including
+  `packages/core/wasm`. The packages' own TypeScript runs from their `dist/`; `just packages` builds it, and the
+  recipes that use it build it first.
+- The two npm packages share one version. `just publish` releases them from `main` after every check, including
   `just pack-test`, which installs the packed packages into `tests/consumer`.
 - After changing `editors/tree-sitter-effect/grammar.js`, run `just grammar` and commit the generated `src/`. Then update
   `rev` in `editors/zed/extension.toml` to a commit that contains the new grammar.

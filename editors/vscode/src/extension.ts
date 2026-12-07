@@ -33,14 +33,11 @@ export function deactivate(): void {}
 /** `format` of @effect-lang/core, which reads the project's Prettier or Oxfmt configuration. */
 type Format = (source: string, path: string) => { readonly code?: string };
 
-/** The formatter of the compiler that the workspace folder depends on, through the content mapper. */
+/** The formatter of the compiler that the workspace folder depends on. */
 const formatterFor = (folder: string): Format | undefined => {
   try {
     const fromFolder = createRequire(join(folder, "package.json"));
-    const fromMapper = createRequire(
-      fromFolder.resolve("@effect-lang/content-mapper/package.json"),
-    );
-    return (fromMapper("@effect-lang/core") as { format?: Format }).format;
+    return (fromFolder("@effect-lang/core") as { format?: Format }).format;
   } catch {
     return undefined;
   }
@@ -60,7 +57,7 @@ function provideDocumentFormattingEdits(document: vscode.TextDocument): vscode.T
     if (!warned) {
       warned = true;
       void vscode.window.showWarningMessage(
-        "Effect Lang formats with the compiler of @effect-lang/content-mapper; install it in the workspace.",
+        "Effect Lang formats with the project's @effect-lang/core; install it in the workspace.",
       );
     }
     return [];

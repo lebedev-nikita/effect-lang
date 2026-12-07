@@ -56,13 +56,16 @@ Install the packages and Effect; TypeScript 7.1 is `typescript@rc` until it is r
 
 ```sh
 bun add effect
-bun add -d @effect-lang/content-mapper @effect-lang/vite-plugin @effect-lang/cli typescript@rc
+bun add -d @effect-lang/core @effect-lang/vite-plugin typescript@rc
 ```
+
+`@effect-lang/core` is the compiler, the `effect-lang` command and the content mapper; the Vite plugin is needed only to
+build or test with Vite.
 
 1. Type-check with TypeScript 7.1: add the content mapper to `tsconfig.json` and run `tsc --runExternalCode`.
 
    ```json
-   "contentMappers": [{ "package": "@effect-lang/content-mapper", "extensions": [".effect"] }]
+   "contentMappers": [{ "package": "@effect-lang/core", "extensions": [".effect"] }]
    ```
 
 2. Compile with Vite+, Vite or Vitest: add the plugin to `vite.config.ts`. For `vp pack`, list it under `pack.plugins`
@@ -74,15 +77,15 @@ bun add -d @effect-lang/content-mapper @effect-lang/vite-plugin @effect-lang/cli
    export default defineConfig({ plugins: [effectLang()] });
    ```
 
-3. Run: `effect-lang app.effect` from `@effect-lang/cli` runs a program the way `tsx` runs TypeScript: each `.effect`
-   file is compiled in memory when it loads. It runs under the runtime that runs the command, Node 22.18 or later,
+3. Run: `effect-lang app.effect` runs a program the way `tsx` runs TypeScript: each `.effect` file is compiled in
+   memory when it loads. It runs under the runtime that runs the command, Node 22.18 or later,
    Deno or Bun.
 
    ```sh
-   effect-lang app.effect [arguments]       # without type checking
-   effect-lang --check app.effect           # tsc first, through the content mapper
-   effect-lang watch app.effect             # again after each change
-   node --import @effect-lang/cli app.ts    # a TypeScript entry point that imports .effect files
+   effect-lang app.effect [arguments]               # without type checking
+   effect-lang --check app.effect                   # tsc first, through the content mapper
+   effect-lang watch app.effect                     # again after each change
+   node --import @effect-lang/core/register app.ts  # a TypeScript entry point that imports .effect files
    ```
 
    Under Bun, stack traces show lines of the generated code, because Bun ignores the source maps of plugins
@@ -92,8 +95,7 @@ bun add -d @effect-lang/content-mapper @effect-lang/vite-plugin @effect-lang/cli
    install `editors/zed` as a dev extension. Both run the project's TypeScript 7 language server.
 
 5. Format: `effect-lang fmt <files or directories>` formats `.effect` files in the style of Prettier. Both editor
-   extensions format with the compiler of the project's
-   `@effect-lang/content-mapper`. To turn that off, set `effectLang.format.enable` to `false` in VS Code, or add
+   extensions format with the project's `@effect-lang/core`. To turn that off, set `effectLang.format.enable` to `false` in VS Code, or add
    `"language_servers": ["!effect-lang-format", "..."]` to the `Effect Lang` language settings in Zed.
 
    There is no configuration file of its own. `printWidth`, `tabWidth`, `useTabs`, `semi`, `singleQuote` and

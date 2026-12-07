@@ -1,5 +1,5 @@
-// Lets Node, Deno and Bun import .effect files, as `node --import @effect-lang/cli app.effect`
-// does. Each file is compiled in memory when it is loaded; nothing is written to disk.
+// Lets Node, Deno and Bun import .effect files, as `node --import @effect-lang/core/register
+// app.effect` does. Each file is compiled in memory when it is loaded; nothing is written to disk.
 // A namespace import: Bun's `node:module` has neither function.
 import * as nodeModule from "node:module";
 import { fileURLToPath } from "node:url";

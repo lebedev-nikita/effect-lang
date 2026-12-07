@@ -1,6 +1,6 @@
 {
   "name": "@effect-lang/vite-plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compiles .effect modules in Vite, Vite+, Vitest and vp pack",
   "keywords": [
     "compiler",
@@ -46,6 +46,6 @@
     "vite": ">=8.0.0"
   },
   "engines": {
-    "node": ">=20.19"
+    "node": ">=22.18"
   }
 }
